@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -47,6 +47,8 @@ import {
   loadCities as loadLocationCities,
   loadCountries as loadLocationCountries,
   loadProvinces as loadLocationProvinces,
+  loadNearbySuburbs,
+  placeCoordinate,
 } from "./services/locationData";
 import {
   addAccountRole,
@@ -8127,7 +8129,7 @@ function DropdownField({
                 <TextInput
                   value={query}
                   onChangeText={setQuery}
-                  autoFocus
+                  autoFocus={options.length > 15}
                   style={s.dropdownSearchInput}
                   placeholder={`Search ${label.toLowerCase()}`}
                   placeholderTextColor={C.muted}
@@ -8204,7 +8206,8 @@ function FormLabel({ children, required = false }) {
   );
 }
 
-function TeamRegionFields({ value, onChange, required = false }) {
+function TeamRegionFields({ value, onChange, required = false, onCoordinate }) {
+  const [suburbs, setSuburbs] = useState([]);
   const [countries, setCountries] = useState(fallbackCountries());
   const [provinces, setProvinces] = useState(() =>
     fallbackProvinces(value.country),
@@ -8219,12 +8222,7 @@ function TeamRegionFields({ value, onChange, required = false }) {
     let active = true;
     loadLocationCountries()
       .then((items) => active && setCountries(items))
-      .catch(() => {
-        if (active)
-          setLocationListMessage(
-            "Showing saved nearby places. More places will appear when the connection improves.",
-          );
-      })
+      .catch(() => {})
       .finally(() => active && setLoadingLevel(""));
     return () => {
       active = false;
@@ -8292,6 +8290,24 @@ function TeamRegionFields({ value, onChange, required = false }) {
     };
   }, [value.country, value.province, provinces]);
 
+  useEffect(() => {
+    setSuburbs([]);
+    const centre = placeCoordinate(value.country, value.province, value.city);
+    if (!centre) return;
+    onCoordinate?.(centre);
+    let active = true;
+    loadNearbySuburbs(centre)
+      .then((items) => active && setSuburbs(items))
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [value.country, value.province, value.city]);
+  const typed = (value.suburb || "").trim().toLowerCase();
+  const suburbChoices = suburbs
+    .filter((item) => !typed || item.name.toLowerCase().includes(typed))
+    .slice(0, 12);
+
   return (
     <>
       <DropdownField
@@ -8339,13 +8355,48 @@ function TeamRegionFields({ value, onChange, required = false }) {
         <AppText style={s.locationListMessage}>{locationListMessage}</AppText>
       ) : null}
       <FormLabel required={required}>Suburb or local area</FormLabel>
+      {suburbChoices.length && value.city ? (
+        <View style={s.suburbChips}>
+          {suburbChoices.map((item) => {
+            const picked = item.name === value.suburb;
+            return (
+              <Pressable
+                key={item.name}
+                onPress={() => {
+                  onChange({ ...value, suburb: item.name });
+                  onCoordinate?.({
+                    latitude: item.latitude,
+                    longitude: item.longitude,
+                  });
+                }}
+                style={[s.formChoice, picked && s.formChoiceActive]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: picked }}
+              >
+                <AppText
+                  style={[s.formChoiceText, picked && s.formChoiceTextActive]}
+                >
+                  {item.name}
+                </AppText>
+              </Pressable>
+            );
+          })}
+          <AppText style={[s.meta, { width: "100%" }]}>
+            Places © OpenStreetMap contributors, GeoNames
+          </AppText>
+        </View>
+      ) : null}
       <TextInput
         value={value.suburb}
         onChangeText={(suburb) => onChange({ ...value, suburb })}
         editable={Boolean(value.city)}
         style={[s.formInput, !value.city && s.buttonDisabled]}
         placeholder={
-          value.city ? "For example, Highfield" : "Choose a city first"
+          value.city
+            ? suburbChoices.length
+              ? "Tap one above, or type it"
+              : "For example, Highfield"
+            : "Choose a city first"
         }
         placeholderTextColor={C.muted}
       />
@@ -8767,7 +8818,10 @@ function CreateTeamScreenV2({ close, onCreateTeam }) {
   ];
 
   return (
-    <View style={{ flex: 1 }}>
+    <KeyboardAvoidingView
+      style={{ flex: 1 }}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+    >
       <View style={s.subHeader}>
         <Pressable
           onPress={goBack}
@@ -8866,7 +8920,14 @@ function CreateTeamScreenV2({ close, onCreateTeam }) {
             {locationMessage ? (
               <AppText style={s.liveLocationMessage}>{locationMessage}</AppText>
             ) : null}
-            <TeamRegionFields value={location} onChange={setLocation} required />
+            <TeamRegionFields
+              value={location}
+              onChange={setLocation}
+              required
+              onCoordinate={(coordinate) => {
+                if (!groundTouched) setGroundCoordinate(coordinate);
+              }}
+            />
           </View>
         )}
 
@@ -9141,7 +9202,7 @@ function CreateTeamScreenV2({ close, onCreateTeam }) {
           </Pressable>
         )}
       </View>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -12903,6 +12964,7 @@ function More({
           Everything that supports the team away from the pitch.
         </AppText>
       </View>
+      <RoleBarSection />
       <View style={s.roleSummary}>
         <View style={s.roleSummaryAvatar}>
           <AppText style={s.roleSummaryInitial}>{role[0]}</AppText>
@@ -15032,6 +15094,19 @@ function PlayerAppearanceEntry({ data, update, close }) {
   );
 }
 
+// Signed-in role switcher lives in More (not pinned above every screen).
+const RoleBarContext = createContext(null);
+function RoleBarSection() {
+  const bar = useContext(RoleBarContext);
+  if (!bar) return null;
+  return (
+    <View style={s.roleBarSection}>
+      <AppText style={s.settingsGroupTitle}>YOUR ROLES</AppText>
+      {bar}
+    </View>
+  );
+}
+
 function AccountRoleBar({ roles, activeRole, onSwitch, onAdd, onRemove }) {
   const [mode, setMode] = useState("switch");
   const [busyRole, setBusyRole] = useState(null);
@@ -15734,6 +15809,7 @@ function RoleWorkspace({
           contentContainerStyle={{ paddingBottom: 12 }}
         >
           <RoleHeader role={role} title="Account & tools" />
+          <RoleBarSection />
           <View style={s.communityListSection}>
           <RoleAction
             icon="person-circle-outline"
@@ -17414,15 +17490,19 @@ function App() {
           </Pressable>
         </View>
       ) : null}
-      {authSession.type === "account" ? (
-        <AccountRoleBar
-          roles={accountRoles}
-          activeRole={userRole}
-          onSwitch={switchRole}
-          onAdd={addRole}
-          onRemove={removeRole}
-        />
-      ) : null}
+      <RoleBarContext.Provider
+        value={
+          authSession.type === "account" ? (
+            <AccountRoleBar
+              roles={accountRoles}
+              activeRole={userRole}
+              onSwitch={switchRole}
+              onAdd={addRole}
+              onRemove={removeRole}
+            />
+          ) : null
+        }
+      >
       <Animated.View
         style={[
           s.screenStage,
@@ -17441,6 +17521,7 @@ function App() {
       >
         {screens[tab]}
       </Animated.View>
+      </RoleBarContext.Provider>
       <View style={s.bottomNav}>
         {navItems.map((x) => {
           const active = tab === x[0];
@@ -17494,6 +17575,8 @@ function App() {
 // React Native 0.88 removed StyleSheet.absoluteFillObject, so we keep our own.
 const ABSOLUTE_FILL = { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 };
 const s = StyleSheet.create({
+  suburbChips: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 10 },
+  roleBarSection: { marginHorizontal: 12, marginTop: 12, gap: 6 },
   teamStepIntro: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 14 },
   teamStepTitle: {
     color: C.ink,
@@ -17925,10 +18008,11 @@ const s = StyleSheet.create({
   },
   guestBarButtonText: { color: C.gold, fontSize: 12, fontFamily: F.bold },
   accountRoleBar: {
-    minHeight: 48,
+    minHeight: 56,
     backgroundColor: C.white,
-    borderBottomWidth: 1,
-    borderBottomColor: C.line,
+    borderWidth: 1,
+    borderColor: C.line,
+    borderRadius: 8,
     flexDirection: "row",
     alignItems: "stretch",
   },
@@ -18259,13 +18343,13 @@ const s = StyleSheet.create({
   communityHomeActions: {
     width: "100%",
     maxWidth: 620,
-    flexDirection: "row",
-    gap: 8,
+    flexDirection: "column",
+    gap: 10,
     marginTop: 18,
   },
   communityPrimaryAction: {
-    flex: 1,
     minHeight: 56,
+    paddingHorizontal: 14,
     borderRadius: 3,
     backgroundColor: C.gold,
     flexDirection: "row",
@@ -18279,10 +18363,12 @@ const s = StyleSheet.create({
     fontFamily: F.bold,
   },
   communitySecondaryAction: {
-    flex: 1,
     minHeight: 56,
+    paddingHorizontal: 14,
     borderRadius: 3,
-    backgroundColor: C.red,
+    backgroundColor: "transparent",
+    borderWidth: 2,
+    borderColor: C.white,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -18940,15 +19026,16 @@ const s = StyleSheet.create({
   dropdownValueDisabled: { color: "#817887" },
   dropdownBackdrop: {
     flex: 1,
-    justifyContent: "flex-end",
+    justifyContent: "flex-start",
     paddingHorizontal: 12,
+    paddingTop: Platform.OS === "ios" ? 64 : 32,
     paddingBottom: 12,
     backgroundColor: "#17131DB8",
   },
   dropdownSheet: {
     width: "100%",
     maxWidth: 520,
-    maxHeight: "72%",
+    maxHeight: "60%",
     alignSelf: "center",
     borderRadius: 14,
     backgroundColor: C.white,

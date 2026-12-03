@@ -1,26 +1,34 @@
 import AsyncStorage from "./storage";
+import { ZIMBABWE_PLACES } from "./zimbabwePlaces";
 
 const API_ROOT = "https://countriesnow.space/api/v0.1";
 const CACHE_PREFIX = "grassroots_location_v1";
 const memoryCache = new Map();
 
 const FALLBACK = {
-  Zimbabwe: {
-    Harare: ["Harare", "Chitungwiza", "Epworth"],
-    Bulawayo: ["Bulawayo"],
-    Manicaland: ["Mutare", "Rusape", "Chipinge", "Nyanga"],
-    "Mashonaland Central": ["Bindura", "Shamva", "Mazowe"],
-    "Mashonaland East": ["Marondera", "Murehwa", "Mutoko"],
-    "Mashonaland West": ["Chinhoyi", "Kadoma", "Kariba", "Chegutu"],
-    Masvingo: ["Masvingo", "Chiredzi", "Triangle"],
-    "Matabeleland North": ["Hwange", "Victoria Falls", "Lupane"],
-    "Matabeleland South": ["Gwanda", "Beitbridge", "Plumtree"],
-    Midlands: ["Gweru", "Kwekwe", "Zvishavane", "Shurugwi"],
-  },
+  Zimbabwe: Object.fromEntries(
+    Object.entries(ZIMBABWE_PLACES).map(([province, towns]) => [
+      province,
+      towns.map(([name]) => name),
+    ]),
+  ),
   Botswana: {},
   Mozambique: {},
   "South Africa": {},
   Zambia: {},
+};
+
+// GPS for a Zimbabwe town from the built-in GeoNames list, or null.
+export const placeCoordinate = (country, province, city) => {
+  if (country !== "Zimbabwe" || !city) return null;
+  const lists = province
+    ? [ZIMBABWE_PLACES[province] || []]
+    : Object.values(ZIMBABWE_PLACES);
+  for (const list of lists) {
+    const hit = list.find(([name]) => name === city);
+    if (hit && hit[1] != null) return { latitude: hit[1], longitude: hit[2] };
+  }
+  return null;
 };
 
 const cacheKey = (...parts) =>
@@ -94,6 +102,7 @@ export async function loadCountries() {
 }
 
 export async function loadProvinces(country) {
+  if (country === "Zimbabwe") return fallbackProvinces(country);
   const key = cacheKey("provinces", country);
   const cached = await readCache(key);
   if (cached) return cached;
@@ -112,6 +121,7 @@ export async function loadProvinces(country) {
 }
 
 export async function loadCities(country, provinceApiName) {
+  if (country === "Zimbabwe") return fallbackCities(country, provinceApiName);
   const key = cacheKey("cities", country, provinceApiName);
   const cached = await readCache(key);
   if (cached) return cached;
@@ -123,4 +133,52 @@ export async function loadCities(country, provinceApiName) {
   const cities = alphabetical(data);
   await writeCache(key, cities);
   return cities;
+}
+
+// ---- OpenStreetMap (free, no key). Data © OpenStreetMap contributors, ODbL. ----
+// Runs on the phone; results are cached so each area is only fetched once.
+const OVERPASS = "https://overpass-api.de/api/interpreter";
+const overpass = async (query) => {
+  const controller =
+    typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timeout = controller ? setTimeout(() => controller.abort(), 15000) : null;
+  try {
+    const response = await fetch(OVERPASS, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: `data=${encodeURIComponent(query)}`,
+      signal: controller?.signal,
+    });
+    if (!response.ok) throw new Error("Map data unavailable");
+    const payload = await response.json();
+    return Array.isArray(payload?.elements) ? payload.elements : [];
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
+};
+const pointOf = (element) =>
+  element.lat != null
+    ? { latitude: element.lat, longitude: element.lon }
+    : element.center
+      ? { latitude: element.center.lat, longitude: element.center.lon }
+      : null;
+const roundKey = (value) => Number(value).toFixed(2);
+
+// Suburbs / neighbourhoods within ~15 km of a town centre.
+export async function loadNearbySuburbs(coordinate) {
+  if (!coordinate) return [];
+  const key = cacheKey("suburbs", roundKey(coordinate.latitude), roundKey(coordinate.longitude));
+  const cached = await readCache(key);
+  if (cached) return cached;
+  const { latitude, longitude } = coordinate;
+  const elements = await overpass(
+    `[out:json][timeout:20];node["place"~"^(suburb|neighbourhood|quarter|village)$"]["name"](around:15000,${latitude},${longitude});out body 400;`,
+  );
+  const seen = new Set();
+  const suburbs = elements
+    .map((element) => ({ name: element.tags?.name?.trim(), ...pointOf(element) }))
+    .filter((item) => item.name && item.latitude != null && !seen.has(item.name) && seen.add(item.name))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  if (suburbs.length) await writeCache(key, suburbs);
+  return suburbs;
 }
