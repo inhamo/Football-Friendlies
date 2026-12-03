@@ -13,7 +13,8 @@
       "backgroundColor": "#0B1F4B"
     },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "usesAppleSignIn": true
     },
     "android": {
       "adaptiveIcon": {
@@ -43,7 +44,8 @@
         {
           "locationWhenInUsePermission": "Allow Grassroots to use your location to place your team and home ground on the map."
         }
-      ]
+      ],
+      "expo-apple-authentication"
     ]
   }
 }

@@ -40,6 +40,11 @@ import Svg, {
   Text as SvgText,
 } from "react-native-svg";
 import GroundMap from "./components/GroundMap";
+import * as AppleAuthentication from "expo-apple-authentication";
+import {
+  appleSignInAvailable,
+  googleSignInAvailable,
+} from "./services/socialSignIn";
 import DateField from "./components/DateField";
 import {
   fallbackCities,
@@ -55,6 +60,8 @@ import {
 import {
   addAccountRole,
   createAccount,
+  deleteAccount,
+  signInWithProvider,
   createGuestSession,
   getCurrentSession,
   initializeDatabase,
@@ -530,8 +537,27 @@ function NotFoundPage({ onHome, onOpenLegal }) {
   );
 }
 
+// "Delete my account" (Apple App Store rule 5.1.1(v)). Shown to signed-in accounts.
+const DeleteAccountContext = createContext(null);
+function DeleteAccountAction() {
+  const onDelete = useContext(DeleteAccountContext);
+  if (!onDelete) return null;
+  return (
+    <Pressable
+      onPress={onDelete}
+      style={s.deleteAccountButton}
+      accessibilityRole="button"
+      accessibilityLabel="Delete my account"
+    >
+      <Ionicons name="trash-outline" size={20} color={C.danger} />
+      <AppText style={s.deleteAccountText}>Delete my account</AppText>
+    </Pressable>
+  );
+}
+
 function SignOutAction({ onSignOut, compact = false }) {
   return (
+    <>
     <Pressable
       onPress={onSignOut}
       style={[s.moreSignOut, compact && s.moreSignOutCompact]}
@@ -544,6 +570,8 @@ function SignOutAction({ onSignOut, compact = false }) {
         <AppText style={s.moreSignOutCopy}>Return to the sign-in screen</AppText>
       </View>
     </Pressable>
+    <DeleteAccountAction />
+    </>
   );
 }
 
@@ -13020,6 +13048,7 @@ function More({
             </AppText>
           </View>
         </Pressable>
+        <DeleteAccountAction />
       </View>
     </ScrollView>
   );
@@ -13120,6 +13149,24 @@ function AuthGateway({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const setAuthError = (message) => setError(message);
+  const [appleReady, setAppleReady] = useState(false);
+  useEffect(() => {
+    appleSignInAvailable().then(setAppleReady).catch(() => {});
+  }, []);
+  const socialSignIn = async (kind) => {
+    setError("");
+    if (mode === "signup" && !role)
+      return setAuthError("Choose your main football role first.");
+    setBusy(true);
+    try {
+      const session = await signInWithProvider(kind, role || "Player");
+      if (session) onAuthenticated(session);
+    } catch (problem) {
+      setAuthError(problem?.message || "Sign-in did not finish. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const submit = async () => {
     setError("");
@@ -13445,6 +13492,39 @@ function AuthGateway({
             </>
           ) : null}
 
+          {appleReady || googleSignInAvailable() ? (
+            <View style={s.socialBlock}>
+              {appleReady ? (
+                <AppleAuthentication.AppleAuthenticationButton
+                  buttonType={
+                    isSignup
+                      ? AppleAuthentication.AppleAuthenticationButtonType.SIGN_UP
+                      : AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN
+                  }
+                  buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+                  cornerRadius={8}
+                  style={s.appleButton}
+                  onPress={() => !busy && socialSignIn("apple")}
+                />
+              ) : null}
+              {googleSignInAvailable() ? (
+                <Pressable
+                  onPress={() => socialSignIn("google")}
+                  disabled={busy}
+                  style={[s.googleButton, busy && s.buttonDisabled]}
+                  accessibilityRole="button"
+                >
+                  <Ionicons name="logo-google" size={20} color={C.ink} />
+                  <AppText style={s.googleButtonText}>Continue with Google</AppText>
+                </Pressable>
+              ) : null}
+              <View style={s.socialDivider}>
+                <View style={s.socialDividerLine} />
+                <AppText style={s.meta}>or use phone / email</AppText>
+                <View style={s.socialDividerLine} />
+              </View>
+            </View>
+          ) : null}
           <AppText style={s.authFieldLabel}>Use</AppText>
           {contactPicker}
           <AppText style={s.authFieldLabel}>
@@ -13463,7 +13543,7 @@ function AuthGateway({
                 autoComplete="tel"
               />
               <AppText style={s.authFieldHelp}>
-                No SMS charge or verification code. Keep your password safe.
+                Keep your password safe. Google or Apple sign-in is safer.
               </AppText>
             </>
           ) : (
@@ -16683,6 +16763,32 @@ function App() {
     setTab("Home");
     setTeamFinderRequested(false);
   };
+  const runDeleteAccount = async () => {
+    try {
+      await deleteAccount();
+      await signOut();
+      Alert.alert("Account deleted", "Your account and profile were removed.");
+    } catch (problem) {
+      showActionError(
+        "Your account was not deleted.",
+        problem?.message || "The delete did not finish.",
+        "Check your connection and try again.",
+      );
+    }
+  };
+  const confirmDeleteAccount = () => {
+    const message =
+      "This permanently deletes your Grassroots account and profile. Teams you created stay for your teammates. This cannot be undone.";
+    if (Platform.OS === "web") {
+      if (typeof globalThis.confirm !== "function" || globalThis.confirm(message))
+        runDeleteAccount();
+      return;
+    }
+    Alert.alert("Delete your account?", message, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: runDeleteAccount },
+    ]);
+  };
   const confirmSignOut = () => {
     if (Platform.OS === "web") {
       const confirmed =
@@ -17604,6 +17710,9 @@ function App() {
           </Pressable>
         </View>
       ) : null}
+      <DeleteAccountContext.Provider
+        value={authSession.type === "account" ? confirmDeleteAccount : null}
+      >
       <RoleBarContext.Provider
         value={
           authSession.type === "account" ? (
@@ -17636,6 +17745,7 @@ function App() {
         {screens[tab]}
       </Animated.View>
       </RoleBarContext.Provider>
+      </DeleteAccountContext.Provider>
       <View style={s.bottomNav}>
         {navItems.map((x) => {
           const active = tab === x[0];
@@ -17689,6 +17799,34 @@ function App() {
 // React Native 0.88 removed StyleSheet.absoluteFillObject, so we keep our own.
 const ABSOLUTE_FILL = { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 };
 const s = StyleSheet.create({
+  deleteAccountButton: {
+    minHeight: 52,
+    marginTop: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: C.danger,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  deleteAccountText: { color: C.danger, fontFamily: F.bold, fontSize: 16 },
+  socialBlock: { gap: 10, marginTop: 10, marginBottom: 4 },
+  appleButton: { width: "100%", height: 52 },
+  googleButton: {
+    minHeight: 52,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#747775",
+    backgroundColor: C.white,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+  },
+  googleButtonText: { color: "#1F1F1F", fontFamily: F.bold, fontSize: 16 },
+  socialDivider: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 6 },
+  socialDividerLine: { flex: 1, height: 1, backgroundColor: C.line },
   statsMetricRow: { flexDirection: "row", gap: 8, paddingVertical: 10 },
   statsFilterToggle: {
     minHeight: 50,

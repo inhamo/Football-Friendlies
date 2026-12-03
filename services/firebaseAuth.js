@@ -1,7 +1,13 @@
 import {
   EmailAuthProvider,
+  GoogleAuthProvider,
+  OAuthProvider,
   createUserWithEmailAndPassword,
+  deleteUser,
   linkWithCredential,
+  linkWithPopup,
+  signInWithCredential,
+  signInWithPopup,
   reload,
   signInAnonymously,
   signInWithEmailAndPassword,
@@ -9,10 +15,15 @@ import {
   updateProfile,
 } from "firebase/auth";
 import {
+  collection,
+  deleteDoc,
   doc,
   getDoc,
+  getDocs,
+  query,
   serverTimestamp,
   setDoc,
+  where,
 } from "firebase/firestore";
 import {
   firebaseAuth,
@@ -20,6 +31,7 @@ import {
   firestore,
 } from "./firebaseClient";
 import { FIREBASE_CONFIGURATION_ERROR } from "./firebaseConfig";
+import { getAppleToken, getGoogleToken, signOutSocial } from "./socialSignIn";
 import {
   isPhoneAuthEmail,
   normalizeZimbabwePhone,
@@ -61,6 +73,10 @@ function readableAuthError(error) {
       return "Your password must be at least 8 characters.";
     case "auth/network-request-failed":
       return "We couldn't connect. Check your internet connection and try again.";
+    case "auth/account-exists-with-different-credential":
+      return "This email already has an account. Sign in the way you did before.";
+    case "auth/requires-recent-login":
+      return "For safety, sign out, sign in again, then delete your account.";
     case "auth/too-many-requests":
       return "Too many attempts. Wait a few minutes, then try again.";
     default:
@@ -91,7 +107,9 @@ async function writeUserProfile(user, values = {}) {
       phoneNumber: phoneNumber || null,
       primaryRole,
       roles,
-      authProvider: user.isAnonymous
+      authProvider: values.authProvider
+        ? values.authProvider
+        : user.isAnonymous
         ? "anonymous"
         : phoneNumber
           ? "phone_password"
@@ -323,4 +341,84 @@ export async function removeAccountRole(role) {
 export async function signOut() {
   if (firebaseConfigured && firebaseAuth.currentUser)
     await firebaseSignOut(firebaseAuth);
+  await signOutSocial();
+}
+
+// ---- Google / Apple sign-in (free; the phone or Google/Apple verifies the person) ----
+// If the person was exploring as a guest, their guest account is upgraded so
+// nothing they did is lost.
+export async function signInWithProvider(kind, role) {
+  if (!firebaseConfigured) throw new Error(FIREBASE_CONFIGURATION_ERROR);
+  const token = kind === "apple" ? await getAppleToken() : await getGoogleToken();
+  if (!token) return null; // cancelled
+  try {
+    const current = firebaseAuth.currentUser;
+    let result;
+    if (token.popup) {
+      const provider = new GoogleAuthProvider();
+      try {
+        result = current?.isAnonymous
+          ? await linkWithPopup(current, provider)
+          : await signInWithPopup(firebaseAuth, provider);
+      } catch (error) {
+        if (error?.code !== "auth/credential-already-in-use") throw error;
+        result = await signInWithPopup(firebaseAuth, provider);
+      }
+    } else {
+      const credential =
+        kind === "apple"
+          ? new OAuthProvider("apple.com").credential({
+              idToken: token.idToken,
+              rawNonce: token.rawNonce,
+            })
+          : GoogleAuthProvider.credential(token.idToken);
+      if (current?.isAnonymous) {
+        try {
+          result = await linkWithCredential(current, credential);
+        } catch (error) {
+          if (error?.code !== "auth/credential-already-in-use") throw error;
+          result = await signInWithCredential(firebaseAuth, credential);
+        }
+      } else {
+        result = await signInWithCredential(firebaseAuth, credential);
+      }
+    }
+    const user = result.user;
+    if (token.name && !user.displayName)
+      await updateProfile(user, { displayName: token.name }).catch(() => {});
+    let profile = await readUserProfile(user.uid);
+    if (!profile?.roles?.length || !profile?.displayName) {
+      await writeUserProfile(user, {
+        displayName: profile?.displayName || token.name || user.displayName || "",
+        primaryRole: profile?.primaryRole || role || "Player",
+        roles: profile?.roles?.length ? profile.roles : [role || "Player"],
+        authProvider: kind,
+        ...(profile ? {} : { createdAt: serverTimestamp() }),
+      });
+      profile = await readUserProfile(user.uid);
+    }
+    return accountSession(user, profile);
+  } catch (error) {
+    throw new Error(readableAuthError(error));
+  }
+}
+
+// Apple requires in-app account deletion. Removes the person's profile
+// records and their login. Teams they created stay for their teammates.
+export async function deleteAccount() {
+  if (!firebaseConfigured) throw new Error(FIREBASE_CONFIGURATION_ERROR);
+  const user = firebaseAuth.currentUser;
+  if (!user) return;
+  try {
+    const owned = await getDocs(
+      query(collection(firestore, "publicProfiles"), where("ownerId", "==", user.uid)),
+    );
+    await Promise.all(owned.docs.map((item) => deleteDoc(item.ref)));
+    await deleteDoc(doc(firestore, "publicProfiles", user.uid)).catch(() => {});
+    await deleteDoc(doc(firestore, "users", user.uid));
+    await deleteUser(user);
+    await signOutSocial();
+  } catch (error) {
+    throw new Error(readableAuthError(error));
+  }
 }
