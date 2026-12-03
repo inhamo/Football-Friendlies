@@ -747,60 +747,6 @@ const initialRoleData = {
     availability: false,
   },
 };
-const formationLayouts = {
-  "4-3-3": [
-    [50, 89],
-    [16, 70],
-    [38, 74],
-    [62, 74],
-    [84, 70],
-    [24, 50],
-    [50, 54],
-    [76, 50],
-    [20, 25],
-    [50, 20],
-    [80, 25],
-  ],
-  "4-4-2": [
-    [50, 89],
-    [16, 70],
-    [38, 74],
-    [62, 74],
-    [84, 70],
-    [16, 48],
-    [38, 51],
-    [62, 51],
-    [84, 48],
-    [35, 23],
-    [65, 23],
-  ],
-  "3-5-2": [
-    [50, 89],
-    [25, 72],
-    [50, 75],
-    [75, 72],
-    [12, 48],
-    [32, 53],
-    [50, 48],
-    [68, 53],
-    [88, 48],
-    [35, 22],
-    [65, 22],
-  ],
-  "5-4-1": [
-    [50, 89],
-    [10, 69],
-    [30, 74],
-    [50, 76],
-    [70, 74],
-    [90, 69],
-    [17, 47],
-    [39, 52],
-    [61, 52],
-    [83, 47],
-    [50, 20],
-  ],
-};
 const secondaryPositionsByPrimary = {
   Goalkeeper: ["Sweeper keeper"],
   Defender: ["Centre back", "Left back", "Right back", "Wing back"],
@@ -815,18 +761,6 @@ const secondaryPositionsByPrimary = {
 };
 const fixtures = [];
 const communityFixtures = [];
-const lineupPlayers = [];
-const benchPlayers = [];
-const emptyFormationSlots = Array.from({ length: 11 }, (_, index) => ({
-  number: index + 1,
-  name: "",
-  empty: true,
-}));
-const emptyBenchSlots = Array.from({ length: 5 }, (_, index) => ({
-  number: index + 12,
-  name: "",
-  empty: true,
-}));
 const table = [];
 const displayName = (value, fallback = "Player") =>
   String(value || fallback).trim() || fallback;
@@ -959,6 +893,29 @@ const teamLocationLabel = (location) =>
     .join(", ");
 
 const FOOTBALL_CATEGORIES = ["Men's", "Women's", "Mixed/Open"];
+// Average of the 1–5 stars teams gave a referee after matches.
+const refereeRatingSummary = (refereeId, reviews = []) => {
+  const ratings = reviews
+    .filter((review) => review.refereeId === refereeId)
+    .map((review) => Number(review.refereeRating || 0))
+    .filter((value) => value > 0);
+  if (!ratings.length) return null;
+  const avg = ratings.reduce((sum, value) => sum + value, 0) / ratings.length;
+  return { avg: Math.round(avg * 10) / 10, count: ratings.length };
+};
+function RatingLine({ summary }) {
+  if (!summary)
+    return <AppText style={s.meta}>No ratings yet</AppText>;
+  return (
+    <View style={s.ratingLine}>
+      <Ionicons name="star" size={15} color={C.gold} />
+      <AppText style={s.ratingText}>
+        {summary.avg.toFixed(1)} · {summary.count}{" "}
+        {summary.count === 1 ? "rating" : "ratings"}
+      </AppText>
+    </View>
+  );
+}
 const ONLINE_WINDOW_MS = 10 * 60 * 1000;
 const timeValueMs = (value) =>
   value?.toMillis?.() ??
@@ -3555,6 +3512,7 @@ function PersonSearchCard({
   teamName = "",
   action,
   secondaryAction,
+  rating,
 }) {
   const details = [
     profile.role === "Referee"
@@ -3588,6 +3546,7 @@ function PersonSearchCard({
         </AppText>
         <AppText style={s.personSearchName}>{profile.name}</AppText>
         <AppText style={s.meta}>{details.join(" · ")}</AppText>
+        {rating !== undefined ? <RatingLine summary={rating} /> : null}
         {teamName ? (
           <AppText style={s.personSearchTeam}>{teamName}</AppText>
         ) : null}
@@ -3613,15 +3572,11 @@ function PostMatchFeedback({ match, close, onSave }) {
           <Ionicons name="close" size={23} />
         </Pressable>
         <View style={{ marginLeft: 14 }}>
-          <AppText style={s.headerTitle}>POST MATCH</AppText>
-          <AppText style={s.headerSub}>PRIVATE QUALITY FEEDBACK</AppText>
+          <AppText style={s.headerTitle}>After the game</AppText>
         </View>
       </View>
       <View style={s.formIntro}>
-        <AppText style={s.screenTitle}>How was the game?</AppText>
-        <AppText style={s.body}>
-          Rate the referee and record praise or concerns about the other team.
-        </AppText>
+        <AppText style={s.screenTitle}>How was the referee?</AppText>
         {match.refereeId ? (
           <>
             <AppText style={s.formLabel}>
@@ -4416,10 +4371,17 @@ function CommunityMatches({
           </View>
         </View>
         <View style={s.communityListSection}>
-          {nearbyReferees.map((profile) => (
+          {[...nearbyReferees]
+            .map((profile) => ({
+              profile,
+              rating: refereeRatingSummary(profile.ownerId, matchReviews),
+            }))
+            .sort((a, b) => (b.rating?.avg || 0) - (a.rating?.avg || 0))
+            .map(({ profile, rating }) => (
             <PersonSearchCard
               key={profile.id}
               profile={profile}
+              rating={rating}
               status={
                 profile.refereePath === "Association registered"
                   ? "ASSOCIATION REGISTERED"
@@ -4866,7 +4828,14 @@ function CommunityMatches({
                       style={s.resultListAction}
                     >
                       <AppText style={s.communitySeeAll}>
-                        REVIEW CONDUCT
+                        {result.match.refereeId &&
+                        !matchReviews.some(
+                          (review) =>
+                            review.matchId === result.match.id &&
+                            review.teamId === team?.id,
+                        )
+                          ? "Rate the referee"
+                          : "Review the game"}
                       </AppText>
                     </Pressable>
                   ) : null}
@@ -4888,349 +4857,111 @@ function CommunityMatches({
   );
 }
 
-function DraggablePitchPlayer({
-  player,
-  index,
-  position,
-  custom,
-  pitchSize,
-  goalkeeper,
-  selectedBench,
-  benchName,
-  onSwap,
-  onMove,
-  onDragStateChange,
-}) {
-  const drag = useRef(new Animated.ValueXY()).current;
-  const positionRef = useRef(position);
-  const pitchRef = useRef(pitchSize);
-  const customRef = useRef(custom);
-  positionRef.current = position;
-  pitchRef.current = pitchSize;
-  customRef.current = custom;
-  const responder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => customRef.current,
-      onStartShouldSetPanResponderCapture: () => customRef.current,
-      onMoveShouldSetPanResponder: (_, gesture) =>
-        customRef.current &&
-        (Math.abs(gesture.dx) > 2 || Math.abs(gesture.dy) > 2),
-      onMoveShouldSetPanResponderCapture: (_, gesture) =>
-        customRef.current &&
-        (Math.abs(gesture.dx) > 2 || Math.abs(gesture.dy) > 2),
-      onPanResponderGrant: () => onDragStateChange?.(true),
-      onPanResponderMove: (_, gesture) =>
-        drag.setValue({ x: gesture.dx, y: gesture.dy }),
-      onPanResponderRelease: (_, gesture) => {
-        const x = Math.max(
-          7,
-          Math.min(
-            93,
-            positionRef.current[0] +
-              (gesture.dx / Math.max(1, pitchRef.current.width)) * 100,
-          ),
-        );
-        const y = Math.max(
-          7,
-          Math.min(
-            93,
-            positionRef.current[1] +
-              (gesture.dy / Math.max(1, pitchRef.current.height)) * 100,
-          ),
-        );
-        drag.setValue({ x: 0, y: 0 });
-        onMove(index, x, y);
-        onDragStateChange?.(false);
-      },
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderTerminate: () => {
-        drag.setValue({ x: 0, y: 0 });
-        onDragStateChange?.(false);
-      },
-      onShouldBlockNativeResponder: () => customRef.current,
-    }),
-  ).current;
-  return (
-    <Animated.View
-      {...responder.panHandlers}
-      style={[
-        s.lineupPlayer,
-        {
-          left: `${position[0]}%`,
-          top: `${position[1]}%`,
-          zIndex: custom ? 2 : 1,
-          transform: drag.getTranslateTransform(),
-        },
-      ]}
-    >
-      <Pressable
-        disabled={custom}
-        onPress={() => onSwap(index)}
-        accessibilityRole="button"
-        accessibilityLabel={
-          custom
-            ? `Drag ${player.name || "empty slot"}, number ${player.number}`
-            : selectedBench == null
-              ? `${player.name || "Empty slot"}, number ${player.number}`
-              : `Replace ${player.name || "empty slot"} with ${benchName || "empty slot"}`
-        }
-      >
-        <View
-          style={[
-            s.lineupPlayerDisc,
-            goalkeeper && s.lineupGoalkeeperDisc,
-            custom && s.lineupPlayerDiscSelected,
-          ]}
-        >
-          <AppText style={s.lineupPlayerNumber}>{player.number}</AppText>
-        </View>
-        <AppText style={s.lineupPlayerName}>{player.name || "Open"}</AppText>
-      </Pressable>
-    </Animated.View>
+// Squad = the people who signed up for the team (not a formation).
+function SquadList({ team, members = [], joinRequests = [], publicProfiles = [], onAccept }) {
+  const [accepting, setAccepting] = useState(null);
+  const sorted = [...members].sort((a, b) =>
+    String(a.name || "").localeCompare(String(b.name || "")),
   );
-}
-
-function CommunitySquad({ team, onSave, rosterProfiles = [] }) {
-  const savedLineup = team?.lineup;
-  const rosterPlayers = rosterProfiles.map((profile, index) => ({
-    number: Number(profile.shirtNumber || index + 1),
-    name: profile.name || "Player",
-    ownerId: profile.ownerId,
-  }));
-  const rosterStarters = [...rosterPlayers, ...emptyFormationSlots].slice(
-    0,
-    11,
-  );
-  const rosterBench = [...rosterPlayers.slice(11), ...emptyBenchSlots].slice(
-    0,
-    5,
-  );
-  const [formation, setFormation] = useState(savedLineup?.formation || "4-4-2");
-  const [starters, setStarters] = useState(
-    savedLineup?.starters?.length
-      ? savedLineup.starters
-      : lineupPlayers.length
-        ? lineupPlayers
-        : rosterStarters,
-  );
-  const [bench, setBench] = useState(
-    savedLineup?.bench?.length
-      ? savedLineup.bench
-      : benchPlayers.length
-        ? benchPlayers
-        : rosterBench,
-  );
-  const [selectedBench, setSelectedBench] = useState(null);
-  const [pitchSize, setPitchSize] = useState({ width: 1, height: 510 });
-  const [draggingPlayer, setDraggingPlayer] = useState(false);
-  const [customLayout, setCustomLayout] = useState(
-    savedLineup?.customLayout?.length
-      ? savedLineup.customLayout
-      : formationLayouts["4-4-2"].map((position) => [...position]),
-  );
-  const [saved, setSaved] = useState(false);
-  const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    if (!team?.lineup) return;
-    setFormation(team.lineup.formation || "4-4-2");
-    setStarters(
-      team.lineup.starters?.length ? team.lineup.starters : emptyFormationSlots,
+  const invite = () => {
+    const text = `Join ${team?.name || "our team"} on Grassroots: open the app, go to Teams, search "${team?.name || ""}" and tap Join.`;
+    Linking.openURL(`https://wa.me/?text=${encodeURIComponent(text)}`).catch(
+      () => {},
     );
-    setBench(team.lineup.bench?.length ? team.lineup.bench : emptyBenchSlots);
-    setCustomLayout(
-      team.lineup.customLayout?.length
-        ? team.lineup.customLayout
-        : formationLayouts["4-4-2"].map((position) => [...position]),
-    );
-    setSaved(true);
-  }, [team?.id, team?.lineup]);
-  useEffect(() => {
-    if (team?.lineup || !rosterPlayers.length) return;
-    setStarters(rosterStarters);
-    setBench(rosterBench);
-  }, [team?.id, rosterProfiles.map((profile) => profile.id).join("|")]);
-  const layout =
-    formation === "Custom" ? customLayout : formationLayouts[formation];
-  const swapPlayer = (index) => {
-    if (selectedBench == null) return;
-    const nextStarters = [...starters];
-    const nextBench = [...bench];
-    const outgoing = nextStarters[index];
-    nextStarters[index] = nextBench[selectedBench];
-    nextBench[selectedBench] = outgoing;
-    setStarters(nextStarters);
-    setBench(nextBench);
-    setSelectedBench(null);
-    setSaved(false);
-  };
-  const moveCustomPlayer = (playerIndex, x, y) => {
-    setCustomLayout((current) =>
-      current.map((position, index) =>
-        index === playerIndex ? [x, y] : position,
-      ),
-    );
-    setSaved(false);
   };
   return (
     <ScrollView
       showsVerticalScrollIndicator={false}
-      scrollEnabled={!draggingPlayer}
-      contentContainerStyle={{ paddingBottom: 28 }}
+      contentContainerStyle={{ paddingBottom: 30 }}
     >
-      <BrandHeader title="SQUAD" />
-      <View style={s.lineupIntro}>
-        <View>
-          <AppText style={s.screenTitle}>Team formation</AppText>
-          <AppText style={s.body}>
-            Formation slots stay visible before players are added.
-          </AppText>
-        </View>
-      </View>
-      <View style={s.lineupSection}>
-        <AppText style={s.lineupSectionTitle}>FORMATION</AppText>
-        <View style={s.formationOptions}>
-          {["4-3-3", "4-4-2", "3-5-2", "5-4-1", "Custom"].map((item) => (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ selected: formation === item }}
-              key={item}
-              onPress={() => {
-                if (item === "Custom" && formation !== "Custom") {
-                  setCustomLayout(layout.map((position) => [...position]));
-                }
-                setFormation(item);
-                setSaved(false);
-              }}
-              style={[
-                s.formationButton,
-                formation === item && s.formationButtonActive,
-              ]}
-            >
-              <AppText
-                style={[
-                  s.formationButtonText,
-                  formation === item && s.formationButtonTextActive,
-                ]}
-              >
-                {item}
-              </AppText>
-            </Pressable>
-          ))}
-        </View>
-        {formation === "Custom" ? (
-          <View style={s.customFormationHint}>
-            <Ionicons name="hand-left-outline" size={18} color={C.red} />
-            <View style={{ flex: 1 }}>
-              <AppText style={s.team}>Press and drag any player</AppText>
-              <AppText style={s.meta}>
-                Release anywhere on the board to build your shape.
-              </AppText>
-            </View>
-          </View>
+      <BrandHeader title="Squad" />
+      <View style={s.squadHead}>
+        <AppText style={s.screenTitle}>
+          {team ? `${sorted.length} ${sorted.length === 1 ? "player" : "players"}` : "No team yet"}
+        </AppText>
+        {team ? (
+          <Pressable
+            onPress={invite}
+            style={s.whatsAppButton}
+            accessibilityRole="button"
+          >
+            <Ionicons name="logo-whatsapp" size={20} color={C.white} />
+            <AppText style={s.whatsAppButtonText}>Invite on WhatsApp</AppText>
+          </Pressable>
         ) : null}
-        <View
-          onLayout={(event) => setPitchSize(event.nativeEvent.layout)}
-          style={s.lineupPitch}
-          accessibilityLabel="Formation pitch"
-        >
-          <View style={s.pitchHalfLine} />
-          <View style={s.pitchCircle} />
-          <View style={s.pitchTopBox} />
-          <View style={s.pitchBottomBox} />
-          {starters.map((player, index) => (
-            <DraggablePitchPlayer
-              key={`${player.number}-${player.name}`}
-              player={player}
-              index={index}
-              position={layout[index]}
-              custom={formation === "Custom"}
-              pitchSize={pitchSize}
-              goalkeeper={index === 0}
-              selectedBench={selectedBench}
-              benchName={bench[selectedBench]?.name}
-              onSwap={swapPlayer}
-              onMove={moveCustomPlayer}
-              onDragStateChange={setDraggingPlayer}
-            />
-          ))}
-        </View>
-        <View style={s.benchHeader}>
-          <AppText style={s.lineupSectionTitle}>BENCH</AppText>
-          <AppText style={s.benchHint}>
-            {selectedBench == null
-              ? "tap a substitute"
-              : `replace with ${bench[selectedBench]?.name}`}
-          </AppText>
-        </View>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={s.benchRow}
-        >
-          {bench.map((player, index) => (
-            <Pressable
-              key={`${player.number}-${player.name}`}
-              onPress={() =>
-                setSelectedBench(selectedBench === index ? null : index)
-              }
-              accessibilityRole="button"
-              accessibilityState={{ selected: selectedBench === index }}
-              style={s.benchPlayer}
-            >
-              <View
-                style={[
-                  s.benchDisc,
-                  selectedBench === index && s.benchDiscSelected,
-                ]}
-              >
-                <AppText style={s.benchNumber}>{player.number}</AppText>
+      </View>
+      {joinRequests.length ? (
+        <View style={s.teamsSection}>
+          <AppText style={s.teamsSectionTitle}>Waiting to join</AppText>
+          {joinRequests.map((request) => {
+            const profile = publicProfiles.find(
+              (item) => item.id === request.playerProfileId,
+            );
+            if (!profile) return null;
+            return (
+              <View key={request.id} style={s.playerRow}>
+                <View style={s.playerAvatar}>
+                  <AppText style={s.playerAvatarText}>
+                    {initials(profile.name)}
+                  </AppText>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <AppText style={s.team}>{profile.name}</AppText>
+                  <AppText style={s.meta}>{profile.position || "Player"}</AppText>
+                </View>
+                <Pressable
+                  disabled={accepting === request.id}
+                  onPress={async () => {
+                    setAccepting(request.id);
+                    try {
+                      await onAccept(request, profile);
+                    } catch {
+                      showActionError(
+                        "The player was not added.",
+                        "The squad update did not finish.",
+                        "Check your connection and press Accept again.",
+                      );
+                    } finally {
+                      setAccepting(null);
+                    }
+                  }}
+                  style={[s.challengeButton, accepting === request.id && s.buttonDisabled]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Accept ${profile.name}`}
+                >
+                  <AppText style={s.buttonText}>
+                    {accepting === request.id ? "Adding…" : "Accept"}
+                  </AppText>
+                </Pressable>
               </View>
-              <AppText style={s.benchName}>{player.name || "Open"}</AppText>
-            </Pressable>
-          ))}
-        </ScrollView>
-        <Pressable
-          disabled={saving}
-          style={[
-            s.saveLineupButton,
-            saved && s.saveLineupButtonSaved,
-            saving && s.buttonDisabled,
-          ]}
-          onPress={async () => {
-            if (!team?.id) {
-              Alert.alert(
-                "Create your team first",
-                "A team is needed before a lineup can be saved.",
-              );
-              return;
-            }
-            setSaving(true);
-            try {
-              await onSave({
-                lineup: { formation, starters, bench, customLayout },
-              });
-              setSaved(true);
-            } catch (error) {
-              showActionError(
-                "The lineup was not saved.",
-                "The lineup save did not finish.",
-                "Check your connection and press Save lineup again.",
-              );
-            } finally {
-              setSaving(false);
-            }
-          }}
-          accessibilityRole="button"
-        >
-          <Ionicons
-            name={saved ? "checkmark-circle" : "save-outline"}
-            size={18}
-            color="white"
-          />
-          <AppText style={s.saveLineupText}>
-            {saving ? "SAVING" : saved ? "LINEUP SAVED" : "SAVE LINEUP"}
+            );
+          })}
+        </View>
+      ) : null}
+      <View style={s.teamsSection}>
+        <AppText style={s.teamsSectionTitle}>Players</AppText>
+        {sorted.length ? (
+          sorted.map((profile) => (
+            <View key={profile.id} style={s.playerRow}>
+              <View style={s.playerAvatar}>
+                <AppText style={s.playerAvatarText}>
+                  {profile.shirtNumber || initials(profile.name)}
+                </AppText>
+              </View>
+              <View style={{ flex: 1 }}>
+                <AppText style={s.team}>{profile.name || "Player"}</AppText>
+                <AppText style={s.meta}>
+                  {[profile.position, profile.area].filter(Boolean).join(" · ") ||
+                    "Player"}
+                </AppText>
+              </View>
+            </View>
+          ))
+        ) : (
+          <AppText style={s.body}>
+            No players yet. Invite them on WhatsApp.
           </AppText>
-        </Pressable>
+        )}
       </View>
     </ScrollView>
   );
@@ -6601,6 +6332,7 @@ function Community({
 }) {
   const [tab, setTab] = useState(statsOnly ? "Stats" : "My team");
   const [fullView, setFullView] = useState(null);
+  const [showStatsFilters, setShowStatsFilters] = useState(false);
   const openFull = (view) => {
     setFullView(view);
     setTab(view === "Online" ? "Nearby" : view);
@@ -6873,8 +6605,7 @@ function Community({
               <Ionicons name="arrow-back" size={23} color={C.ink} />
             </Pressable>
             <View style={{ flex: 1, marginLeft: 14 }}>
-              <AppText style={s.headerTitle}>STATS</AppText>
-              <AppText style={s.headerSub}>PUBLIC FOOTBALL RECORDS</AppText>
+              <AppText style={s.headerTitle}>Stats</AppText>
             </View>
           </View>
         ) : null}
@@ -7185,17 +6916,6 @@ function Community({
           )}
           {tab === "Stats" && (
             <>
-              <View style={s.statsScopeHeader}>
-                <View style={s.statsScopeIcon}>
-                  <Ionicons name="podium-outline" size={22} color={C.red} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <AppText style={s.team}>Public football statistics</AppText>
-                  <AppText style={s.body}>
-                    Teams and players, built from confirmed records.
-                  </AppText>
-                </View>
-              </View>
               <StatsChoiceControl
                 options={["Teams", "Players"]}
                 value={statsLevel}
@@ -7204,78 +6924,104 @@ function Community({
                   setRankingTeam(null);
                 }}
               />
-              <StatsPeriodControl
-                value={rankingPeriod}
-                onChange={(period) => {
-                  setRankingPeriod(period);
-                  setRankingTeam(null);
-                }}
-              />
-              {statsLevel === "Teams" ? (
-                <>
-                  <AppText style={s.statsFilterLabel}>CATEGORY</AppText>
-                  <StatsChoiceControl
-                    options={["All categories", ...FOOTBALL_CATEGORIES]}
-                    value={categoryFilter}
-                    onChange={(category) => {
-                      setCategoryFilter(category);
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <View style={s.statsMetricRow}>
+                  {(statsLevel === "Teams"
+                    ? ["Ranking", "Goals", "Cards", "Trophies", "Fastest to 100"]
+                    : ["Goals", "Assists", "Appearances", "Minutes", "Cards"]
+                  ).map((metric) => {
+                    const active =
+                      (statsLevel === "Teams" ? teamMetric : playerMetric) ===
+                      metric;
+                    return (
+                      <Pressable
+                        key={metric}
+                        onPress={() => {
+                          if (statsLevel === "Teams") setTeamMetric(metric);
+                          else setPlayerMetric(metric);
+                          setRankingTeam(null);
+                        }}
+                        style={[s.formChoice, active && s.formChoiceActive]}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                      >
+                        <AppText
+                          style={[
+                            s.formChoiceText,
+                            active && s.formChoiceTextActive,
+                          ]}
+                        >
+                          {metric === "Ranking" ? "Points" : metric}
+                        </AppText>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </ScrollView>
+              <Pressable
+                onPress={() => setShowStatsFilters((open) => !open)}
+                style={s.statsFilterToggle}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: showStatsFilters }}
+              >
+                <Ionicons name="options-outline" size={20} color={C.red} />
+                <AppText style={[s.statsFilterSummary, { flex: 1 }]} numberOfLines={1}>
+                  {[
+                    rankingPeriod,
+                    statsLevel === "Teams" ? categoryFilter : null,
+                    regionFilter,
+                    ageFilter,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </AppText>
+                <AppText style={s.teamsViewAllText}>
+                  {showStatsFilters ? "Done" : "Filters"}
+                </AppText>
+              </Pressable>
+              {showStatsFilters ? (
+                <View style={s.statsFilterPanel}>
+                  <AppText style={s.statsFilterLabel}>WHEN</AppText>
+                  <StatsPeriodControl
+                    value={rankingPeriod}
+                    onChange={(period) => {
+                      setRankingPeriod(period);
                       setRankingTeam(null);
                     }}
                   />
-                </>
+                  {statsLevel === "Teams" ? (
+                    <>
+                      <AppText style={s.statsFilterLabel}>CATEGORY</AppText>
+                      <StatsChoiceControl
+                        options={["All categories", ...FOOTBALL_CATEGORIES]}
+                        value={categoryFilter}
+                        onChange={(category) => {
+                          setCategoryFilter(category);
+                          setRankingTeam(null);
+                        }}
+                      />
+                    </>
+                  ) : null}
+                  <AppText style={s.statsFilterLabel}>REGION</AppText>
+                  <StatsChoiceControl
+                    options={regionOptions}
+                    value={regionFilter}
+                    onChange={(region) => {
+                      setRegionFilter(region);
+                      setRankingTeam(null);
+                    }}
+                  />
+                  <AppText style={s.statsFilterLabel}>AGE GROUP</AppText>
+                  <StatsChoiceControl
+                    options={ageOptions}
+                    value={ageFilter}
+                    onChange={(age) => {
+                      setAgeFilter(age);
+                      setRankingTeam(null);
+                    }}
+                  />
+                </View>
               ) : null}
-              <AppText style={s.statsFilterLabel}>REGION</AppText>
-              <StatsChoiceControl
-                options={regionOptions}
-                value={regionFilter}
-                onChange={(region) => {
-                  setRegionFilter(region);
-                  setRankingTeam(null);
-                }}
-              />
-              <AppText style={s.statsFilterLabel}>AGE GROUP</AppText>
-              <StatsChoiceControl
-                options={ageOptions}
-                value={ageFilter}
-                onChange={(age) => {
-                  setAgeFilter(age);
-                  setRankingTeam(null);
-                }}
-              />
-              {statsLevel === "Teams" ? (
-                <>
-                  <AppText style={s.statsFilterLabel}>TEAM RECORD</AppText>
-                  <StatsChoiceControl
-                    options={[
-                      "Ranking",
-                      "Goals",
-                      "Cards",
-                      "Fastest to 100",
-                      "Trophies",
-                    ]}
-                    value={teamMetric}
-                    onChange={(metric) => {
-                      setTeamMetric(metric);
-                      setRankingTeam(null);
-                    }}
-                  />
-                </>
-              ) : (
-                <>
-                  <AppText style={s.statsFilterLabel}>PLAYER RECORD</AppText>
-                  <StatsChoiceControl
-                    options={[
-                      "Goals",
-                      "Assists",
-                      "Appearances",
-                      "Minutes",
-                      "Cards",
-                    ]}
-                    value={playerMetric}
-                    onChange={setPlayerMetric}
-                  />
-                </>
-              )}
               {statsLevel === "Teams" && rankingTeam ? (
                 <>
                   <Pressable
@@ -11954,8 +11700,7 @@ function GrassrootsHub({
           <Ionicons name="arrow-back" size={23} />
         </Pressable>
         <View style={{ flex: 1, marginLeft: 14 }}>
-          <AppText style={s.headerTitle}>GRASSROOTS HUB</AppText>
-          <AppText style={s.headerSub}>BUILT FOR THE FOOTBALL YOU HAVE</AppText>
+          <AppText style={s.headerTitle}>Grassroots Hub</AppText>
         </View>
       </View>
       <ScrollView
@@ -11984,13 +11729,6 @@ function GrassrootsHub({
       </ScrollView>
       {view === "Trust" ? (
         <View style={s.communityListSection}>
-          <View style={s.grassrootsLead}>
-            <AppText style={s.screenTitle}>Reliability, not popularity</AppText>
-            <AppText style={s.body}>
-              This uses completed fixtures and verified problems, never
-              anonymous star ratings.
-            </AppText>
-          </View>
           <View style={s.profileRecordStrip}>
             {[
               [completed, "PLAYED"],
@@ -12011,72 +11749,30 @@ function GrassrootsHub({
               <AppText style={s.team}>Fixture completion</AppText>
               <AppText style={s.meta}>
                 {reliabilityBase
-                  ? `${completed} of ${reliabilityBase} decided fixtures completed`
-                  : "Starts after your first completed or cancelled fixture"}
+                  ? `${completed} of ${reliabilityBase} games played`
+                  : "No games yet"}
               </AppText>
             </View>
             <AppText style={s.reliabilityValue}>{completionRate}%</AppText>
           </View>
-          <AppText style={s.settingsGroupTitle}>VERIFIED RECORD</AppText>
           {[
-            [
-              "checkmark-done-outline",
-              "Recovery",
-              `${recoveryMatches} completed match${recoveryMatches === 1 ? "" : "es"} since the latest recorded problem`,
-            ],
-            [
-              "time-outline",
-              "Cancelled with notice",
-              `${withNotice} cancellation${withNotice === 1 ? "" : "s"} with at least 24 hours’ notice`,
-            ],
-            [
-              "alert-circle-outline",
-              "Late cancellations",
-              `${lateCancellations} cancellation${lateCancellations === 1 ? "" : "s"} with less than 24 hours’ notice`,
-            ],
-            [
-              "people-outline",
-              "Mutually agreed",
-              `${mutuallyAgreed} cancellation${mutuallyAgreed === 1 ? "" : "s"} agreed by both teams · no penalty`,
-            ],
-            [
-              "close-circle-outline",
-              "Confirmed no-shows",
-              `${confirmedNoShows} opponent-confirmed no-show${confirmedNoShows === 1 ? "" : "s"}`,
-            ],
-            [
-              "hourglass-outline",
-              "Overdue corrections",
-              `${overdueDisputes} unresolved correction${overdueDisputes === 1 ? "" : "s"} past the 48-hour deadline · both teams accountable`,
-            ],
-          ].map(([icon, title, copy]) => (
+            ["Cancelled early", withNotice],
+            ["Cancelled late", lateCancellations],
+            ["Agreed cancellations", mutuallyAgreed],
+            ["No-shows", confirmedNoShows],
+            ["Overdue corrections", overdueDisputes],
+          ].map(([title, value]) => (
             <View style={s.settingRow} key={title}>
-              <View style={s.utilityIcon}>
-                <Ionicons name={icon} size={20} color={C.red} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <AppText style={s.team}>{title}</AppText>
-                <AppText style={s.meta}>{copy}</AppText>
-              </View>
+              <AppText style={[s.team, { flex: 1 }]}>{title}</AppText>
+              <AppText style={s.reliabilityValue}>{value}</AppText>
             </View>
           ))}
-          <View style={s.profilePrivacyNote}>
-            <Ionicons name="shield-checkmark-outline" size={21} color={C.red} />
-            <AppText style={[s.body, { flex: 1 }]}>
-              Facilities, league membership and association registration are not
-              required to build a strong record.
-            </AppText>
-          </View>
         </View>
       ) : null}
       {view === "Grounds" ? (
         <View style={s.communityListSection}>
           <View style={s.grassrootsLead}>
-            <AppText style={s.screenTitle}>Add somewhere people play</AppText>
-            <AppText style={s.body}>
-              An open field, school ground or landmark is enough. Leave
-              facilities empty when none exist.
-            </AppText>
+            <AppText style={s.screenTitle}>Add a place to play</AppText>
           </View>
           {[
             ["Ground or field name", "name", "e.g. Field behind the shops"],
@@ -12253,11 +11949,7 @@ function GrassrootsHub({
       {view === "Rules" ? (
         <View style={s.communityListSection}>
           <View style={s.grassrootsLead}>
-            <AppText style={s.screenTitle}>Agree the game you can play</AppText>
-            <AppText style={s.body}>
-              These are practical defaults, not association laws. Both teams can
-              change them for one match.
-            </AppText>
+            <AppText style={s.screenTitle}>Your team's match rules</AppText>
           </View>
           <ProfileChoiceGroup
             label="Quick preset"
@@ -12436,17 +12128,12 @@ function GrassrootsHub({
             <AppText style={s.saveLineupText}>QUICK EXIT</AppText>
           </Pressable>
           <View style={s.grassrootsLead}>
-            <AppText style={s.screenTitle}>A private way to speak up</AppText>
+            <AppText style={s.screenTitle}>Report a problem</AppText>
             <AppText style={s.body}>
-              Reports are visible only to the person who submits them for now.
-              In immediate danger, contact trusted local help directly.
+              In danger right now? Call someone you trust or the police first.
             </AppText>
           </View>
           <AppText style={s.settingsGroupTitle}>TRUSTED TEAM CONTACT</AppText>
-          <AppText style={s.body}>
-            This can be any trusted adult chosen by the team. Formal
-            certification is not required.
-          </AppText>
           <TextInput
             value={safetyContact.name}
             onChangeText={(name) =>
@@ -12557,25 +12244,12 @@ function GrassrootsHub({
           >
             <AppText style={s.saveLineupText}>SAVE PRIVATE REPORT</AppText>
           </Pressable>
-          <View style={s.profilePrivacyNote}>
-            <Ionicons name="list-outline" size={21} color={C.red} />
-            <AppText style={[s.body, { flex: 1 }]}>
-              After submission, the report is marked received. An audit entry
-              records who submitted it and when. Future authorised handlers must
-              add their view and action to the same trail.
-            </AppText>
-          </View>
         </View>
       ) : null}
       {view === "Opportunities" ? (
         <View style={s.communityListSection}>
           <View style={s.grassrootsLead}>
-            <AppText style={s.screenTitle}>
-              Local football opportunities
-            </AppText>
-            <AppText style={s.body}>
-              Post one clear need. People respond through private in-app chat.
-            </AppText>
+            <AppText style={s.screenTitle}>Post what you need</AppText>
           </View>
           <ProfileChoiceGroup
             label="Opportunity"
@@ -15017,7 +14691,7 @@ function RoleProfile({ role, data, update, onSaveProfile }) {
 
 const refereeAssignments = [];
 
-function RefereeAssignments({ data, update, assignments = [], onRespond }) {
+function RefereeAssignments({ data, update, assignments = [], onRespond, rating }) {
   const [busyId, setBusyId] = useState(null);
   const ranked = assignments.map((assignment) => ({
     ...assignment,
@@ -15031,6 +14705,10 @@ function RefereeAssignments({ data, update, assignments = [], onRespond }) {
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: 28 }}>
       <RoleHeader role="Referee" title="Paid appointments" />
+      <View style={s.teamsSection}>
+        <AppText style={s.teamsSectionTitle}>Your rating</AppText>
+        <RatingLine summary={rating} />
+      </View>
       <View style={s.communityListSection}>
         <View style={s.profilePrivacyNote}>
           <Ionicons name="options-outline" size={21} color={C.red} />
@@ -15428,6 +15106,7 @@ function RoleWorkspace({
   leagues = [],
   onStartDirectChat,
   onOpenPublicRoute,
+  matchReviews = [],
 }) {
   const [detail, setDetail] = useState(null);
   const [draft, setDraft] = useState("");
@@ -15921,6 +15600,7 @@ function RoleWorkspace({
       <RefereeAssignments
         data={data}
         update={update}
+        rating={refereeRatingSummary(currentUid, matchReviews)}
         assignments={refereeAssignments.filter(
           (assignment) =>
             assignment.refereeId === currentUid &&
@@ -17590,14 +17270,26 @@ function App() {
             />
           ),
           Squad: (
-            <CommunitySquad
+            <SquadList
               team={activeTeam}
-              onSave={updateTeam}
-              rosterProfiles={publicProfiles.filter(
+              members={publicProfiles.filter(
                 (profile) =>
                   profile.role === "Player" &&
                   activeTeam?.memberIds?.includes(profile.ownerId),
               )}
+              joinRequests={teamJoinRequests.filter(
+                (request) =>
+                  request.teamId === activeTeam?.id &&
+                  !playerAssignments.some(
+                    (assignment) =>
+                      assignment.userId ===
+                      publicProfiles.find(
+                        (profile) => profile.id === request.playerProfileId,
+                      )?.ownerId,
+                  ),
+              )}
+              publicProfiles={publicProfiles}
+              onAccept={acceptTeamJoinRequest}
             />
           ),
           More: (
@@ -17682,6 +17374,7 @@ function App() {
                 leagues={leagues}
                 onStartDirectChat={startDirectChat}
                 onOpenPublicRoute={openPublicRoute}
+                matchReviews={matchReviews}
               />
             ),
         };
@@ -17788,6 +17481,31 @@ function App() {
 // React Native 0.88 removed StyleSheet.absoluteFillObject, so we keep our own.
 const ABSOLUTE_FILL = { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 };
 const s = StyleSheet.create({
+  statsMetricRow: { flexDirection: "row", gap: 8, paddingVertical: 10 },
+  statsFilterToggle: {
+    minHeight: 50,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: C.line,
+    backgroundColor: C.white,
+    marginBottom: 10,
+  },
+  statsFilterSummary: { color: C.ink, fontFamily: F.medium, fontSize: 15 },
+  statsFilterPanel: {
+    padding: 12,
+    borderRadius: 8,
+    backgroundColor: C.white,
+    borderWidth: 1,
+    borderColor: C.line,
+    marginBottom: 12,
+  },
+  ratingLine: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 3 },
+  ratingText: { color: C.ink, fontFamily: F.bold, fontSize: 14 },
+  squadHead: { marginHorizontal: 12, marginTop: 14, gap: 10 },
   teamsHero: {
     marginHorizontal: 12,
     marginTop: 12,
@@ -18385,16 +18103,6 @@ const s = StyleSheet.create({
     alignItems: "center",
     gap: 8,
     marginBottom: 18,
-  },
-  pitchCircle: {
-    position: "absolute",
-    top: 255,
-    left: "38%",
-    width: 90,
-    height: 90,
-    borderRadius: 45,
-    borderWidth: 2,
-    borderColor: "#ffffffaa",
   },
   communityFixtureRow: {
     minHeight: 108,
@@ -19004,144 +18712,6 @@ const s = StyleSheet.create({
     marginBottom: 3,
   },
   entityCreateCopy: { fontSize: 9, lineHeight: 13, color: C.muted },
-  lineupIntro: {
-    paddingHorizontal: 16,
-    paddingTop: 4,
-    paddingBottom: 18,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  lineupSection: { paddingHorizontal: 16 },
-  lineupSectionTitle: {
-    color: C.ink,
-    fontSize: 12,
-    fontFamily: F.black,
-    letterSpacing: 1.1,
-  },
-  formationOptions: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    marginTop: 12,
-    marginBottom: 18,
-  },
-  formationButton: {
-    minWidth: 70,
-    minHeight: 44,
-    paddingHorizontal: 14,
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: C.line,
-    backgroundColor: "white",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  formationButtonActive: { backgroundColor: C.redDark, borderColor: C.redDark },
-  formationButtonText: { color: C.ink, fontSize: 12, fontFamily: F.bold },
-  formationButtonTextActive: { color: "white" },
-  lineupPitch: {
-    height: 510,
-    borderRadius: 14,
-    borderWidth: 3,
-    borderColor: "#5E8B6A",
-    backgroundColor: "#183F29",
-    overflow: "hidden",
-    position: "relative",
-  },
-  pitchHalfLine: {
-    position: "absolute",
-    top: "50%",
-    left: 0,
-    right: 0,
-    height: 2,
-    backgroundColor: "#FFFFFF55",
-  },
-  pitchCircle: {
-    position: "absolute",
-    width: 94,
-    height: 94,
-    borderRadius: 47,
-    borderWidth: 2,
-    borderColor: "#FFFFFF55",
-    left: "50%",
-    top: "50%",
-    transform: [{ translateX: -47 }, { translateY: -47 }],
-  },
-  pitchTopBox: {
-    position: "absolute",
-    width: "46%",
-    height: 74,
-    left: "27%",
-    top: 0,
-    borderLeftWidth: 2,
-    borderRightWidth: 2,
-    borderBottomWidth: 2,
-    borderColor: "#FFFFFF55",
-  },
-  pitchBottomBox: {
-    position: "absolute",
-    width: "46%",
-    height: 74,
-    left: "27%",
-    bottom: 0,
-    borderLeftWidth: 2,
-    borderRightWidth: 2,
-    borderTopWidth: 2,
-    borderColor: "#FFFFFF55",
-  },
-  lineupPlayer: {
-    position: "absolute",
-    width: 70,
-    alignItems: "center",
-    marginLeft: -35,
-    marginTop: -28,
-  },
-  lineupPlayerDisc: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: C.gold,
-    borderWidth: 2,
-    borderColor: "white",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  lineupGoalkeeperDisc: { backgroundColor: "#D9532B" },
-  lineupPlayerNumber: { color: C.redDark, fontSize: 12, fontFamily: F.black },
-  lineupPlayerName: {
-    color: "white",
-    fontSize: 8,
-    lineHeight: 14,
-    fontFamily: F.bold,
-    backgroundColor: "#102B1D",
-    paddingHorizontal: 5,
-    borderRadius: 4,
-    marginTop: 3,
-  },
-  benchHeader: {
-    marginTop: 18,
-    marginBottom: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  benchHint: { color: C.red, fontSize: 10, fontFamily: F.bold },
-  benchRow: { gap: 15, paddingHorizontal: 4, paddingBottom: 8 },
-  benchPlayer: { width: 56, alignItems: "center", gap: 7 },
-  benchDisc: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: "white",
-    borderWidth: 2,
-    borderColor: C.line,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  benchDiscSelected: { backgroundColor: C.gold, borderColor: C.redDark },
-  benchNumber: { color: C.ink, fontSize: 12, fontFamily: F.black },
-  benchName: { color: C.muted, fontSize: 9, fontFamily: F.bold },
   saveLineupButton: {
     minHeight: 54,
     borderRadius: 4,
@@ -19867,23 +19437,6 @@ const s = StyleSheet.create({
     lineHeight: 12,
     fontFamily: F.medium,
     textAlign: "center",
-  },
-  customFormationHint: {
-    minHeight: 64,
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: C.red,
-    backgroundColor: "white",
-    paddingHorizontal: 12,
-    marginBottom: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-  lineupPlayerDiscSelected: {
-    backgroundColor: "white",
-    borderColor: C.gold,
-    borderWidth: 4,
   },
   crestPreview: {
     width: 58,
