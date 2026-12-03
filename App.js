@@ -17,6 +17,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Linking,
+  AppState,
   useWindowDimensions,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
@@ -86,6 +87,7 @@ import {
   loadCommunityGrounds,
   loadAvailabilityPosts,
   loadDiscoverableTeams,
+  touchTeamPresence,
   loadLeagueRecords,
   loadMatchReviews,
   loadNotifications,
@@ -957,6 +959,12 @@ const teamLocationLabel = (location) =>
     .join(", ");
 
 const FOOTBALL_CATEGORIES = ["Men's", "Women's", "Mixed/Open"];
+const ONLINE_WINDOW_MS = 10 * 60 * 1000;
+const timeValueMs = (value) =>
+  value?.toMillis?.() ??
+  (value?.seconds != null ? value.seconds * 1000 : value ? Date.parse(value) : 0);
+const teamIsOnline = (team) =>
+  Date.now() - (timeValueMs(team?.lastActiveAt) || 0) < ONLINE_WINDOW_MS;
 const footballCategory = (record) =>
   record?.teamCategory || record?.competitionCategory || "Mixed/Open";
 const sameFootballCategory = (first, second) =>
@@ -1604,8 +1612,14 @@ function PostAvailabilityFlow({ close, team, onPublish, matches = [] }) {
   const [publishing, setPublishing] = useState(false);
   const [customTime, setCustomTime] = useState(false);
   const problem = availabilityProblem(post, matches, team?.id);
-  const homeBlocked = consecutiveHomeMatches(matches, team?.id) >= 3;
+  const hostRule = canTeamHost(team, matches);
+  const homeBlocked = !hostRule.ok;
+  const travelBlocked = mustTeamHost(team, matches);
   useEffect(() => {
+    if (travelBlocked && post.venue === "Can travel") {
+      setPost((current) => ({ ...current, venue: "Can host", published: false }));
+      return;
+    }
     if (homeBlocked && post.venue === "Can host") {
       setPost((current) => ({
         ...current,
@@ -1613,7 +1627,7 @@ function PostAvailabilityFlow({ close, team, onPublish, matches = [] }) {
         published: false,
       }));
     }
-  }, [homeBlocked, post.venue, setPost]);
+  }, [homeBlocked, travelBlocked, post.venue, setPost]);
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: 30 }}>
       <View style={s.subHeader}>
@@ -1705,7 +1719,10 @@ function PostAvailabilityFlow({ close, team, onPublish, matches = [] }) {
           {["Can host", "Can travel", "Either"].map((item) => (
             <Pressable
               key={item}
-              disabled={item === "Can host" && homeBlocked}
+              disabled={
+                (item === "Can host" && homeBlocked) ||
+                (item === "Can travel" && travelBlocked)
+              }
               onPress={() =>
                 setPost((current) => ({
                   ...current,
@@ -1716,7 +1733,9 @@ function PostAvailabilityFlow({ close, team, onPublish, matches = [] }) {
               style={[
                 s.formChoice,
                 post.venue === item && s.formChoiceActive,
-                item === "Can host" && homeBlocked && s.buttonDisabled,
+                ((item === "Can host" && homeBlocked) ||
+                  (item === "Can travel" && travelBlocked)) &&
+                  s.buttonDisabled,
               ]}
             >
               <AppText
@@ -1730,10 +1749,11 @@ function PostAvailabilityFlow({ close, team, onPublish, matches = [] }) {
             </Pressable>
           ))}
         </View>
-        {homeBlocked ? (
+        {homeBlocked || travelBlocked ? (
           <AppText style={s.formHelp}>
-            Hosting is paused after three home matches. Your next listing must
-            be travel or either.
+            {homeBlocked
+              ? `${hostRule.reason}.`
+              : `${team?.name || "Your team"} travelled the last 3 games.`}
           </AppText>
         ) : null}
         <View style={s.availabilityPreview}>
@@ -5239,17 +5259,17 @@ function nextAvailableDate(days = []) {
   return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}-${String(next.getDate()).padStart(2, "0")}`;
 }
 
-function consecutiveHomeMatches(matches = [], teamId = "") {
+// Home/away fairness. A team with no home ground can't host; a team that
+// hosted 3 in a row must travel; a team (with a ground) that travelled 3 in a
+// row must host. If both teams end up blocked, both choices stay open.
+function recentSideStreak(matches = [], teamId = "", side = "home") {
   if (!teamId) return 0;
   const recent = matches
     .filter(
       (match) =>
-        [
-          "confirmed",
-          "result_pending",
-          "result_disputed",
-          "completed",
-        ].includes(match.status) && match.participantTeamIds?.includes(teamId),
+        ["confirmed", "result_pending", "result_disputed", "completed"].includes(
+          match.status,
+        ) && match.participantTeamIds?.includes(teamId),
     )
     .sort((first, second) =>
       `${second.matchDate || ""} ${second.kickoff || ""}`.localeCompare(
@@ -5258,10 +5278,43 @@ function consecutiveHomeMatches(matches = [], teamId = "") {
     );
   let streak = 0;
   for (const match of recent) {
-    if (match.homeTeamId !== teamId) break;
+    const isHome = match.homeTeamId === teamId;
+    if ((side === "home") !== isHome) break;
     streak += 1;
   }
   return streak;
+}
+const teamHasGround = (team) =>
+  Boolean(team?.ground?.name?.trim() || team?.ground?.pinned);
+function canTeamHost(team, matches) {
+  if (!team) return { ok: true, reason: "" };
+  if (!teamHasGround(team))
+    return { ok: false, reason: `${team.name || "This team"} has no home ground` };
+  if (recentSideStreak(matches, team.id, "home") >= 3)
+    return { ok: false, reason: `${team.name || "This team"} hosted the last 3 games` };
+  return { ok: true, reason: "" };
+}
+function mustTeamHost(team, matches) {
+  return (
+    teamHasGround(team) && recentSideStreak(matches, team?.id, "away") >= 3
+  );
+}
+function venueRules(ownTeam, opponent, matches = []) {
+  const own = canTeamHost(ownTeam, matches);
+  const opp = canTeamHost(opponent, matches);
+  let ownCanHost = own.ok && !(opponent && mustTeamHost(opponent, matches));
+  let oppCanHost = opp.ok && !mustTeamHost(ownTeam, matches);
+  let reason = !own.ok ? own.reason : !opp.ok ? opp.reason : "";
+  if (!reason && mustTeamHost(ownTeam, matches))
+    reason = `${ownTeam?.name || "Your team"} travelled the last 3 games`;
+  if (!reason && opponent && mustTeamHost(opponent, matches))
+    reason = `${opponent.name} travelled the last 3 games`;
+  if (!ownCanHost && !oppCanHost) {
+    ownCanHost = true;
+    oppCanHost = true;
+    reason = "";
+  }
+  return { ownCanHost, oppCanHost, reason };
 }
 
 function ChallengeWizard({
@@ -5311,8 +5364,9 @@ function ChallengeWizard({
   const [refereeBudget, setRefereeBudget] = useState(
     existingRequest?.terms?.refereeBudget || "25",
   );
-  const ownHomeBlocked = consecutiveHomeMatches(matches, ownTeam?.id) >= 3;
-  const opponentHomeBlocked = consecutiveHomeMatches(matches, team?.id) >= 3;
+  const venueRule = venueRules(ownTeam, team, matches);
+  const ownHomeBlocked = !venueRule.ownCanHost;
+  const opponentHomeBlocked = !venueRule.oppCanHost;
   const [homeTeamId, setHomeTeamId] = useState(
     existingRequest?.terms?.homeTeamId ||
       (ownHomeBlocked
@@ -5521,12 +5575,8 @@ function ChallengeWizard({
               </Pressable>
             ))}
           </View>
-          {ownHomeBlocked || opponentHomeBlocked ? (
-            <AppText style={s.formHelp}>
-              {ownHomeBlocked
-                ? `${ownTeam?.name} hosted the last three matches and must travel next.`
-                : `${team?.name} hosted the last three matches and must travel next.`}
-            </AppText>
+          {venueRule.reason ? (
+            <AppText style={s.formHelp}>{venueRule.reason}.</AppText>
           ) : null}
           <AppText style={s.formLabel}>Each team pays</AppText>
           <View style={s.moneyInput}>
@@ -5764,10 +5814,13 @@ function FriendlyFinder({
   const [venue, setVenue] = useState("Either");
   const [status, setStatus] = useState("setup");
   const [results, setResults] = useState([]);
-  const homeBlocked = consecutiveHomeMatches(matches, ownTeam?.id) >= 3;
+  const hostRule = canTeamHost(ownTeam, matches);
+  const homeBlocked = !hostRule.ok;
+  const travelBlocked = mustTeamHost(ownTeam, matches);
   useEffect(() => {
     if (homeBlocked && venue === "Can host") setVenue("Can travel");
-  }, [homeBlocked, venue]);
+    if (travelBlocked && venue === "Can travel") setVenue("Can host");
+  }, [homeBlocked, travelBlocked, venue]);
   const runMatch = () => {
     setStatus("matching");
     const available = Array.from({ length: 16 }, (_, index) => ({
@@ -6063,19 +6116,27 @@ function FriendlyFinder({
           <Ionicons name="arrow-back" size={23} />
         </Pressable>
         <View style={{ marginLeft: 14 }}>
-          <AppText style={s.headerTitle}>FIND A FRIENDLY</AppText>
-          <AppText style={s.headerSub}>FAIR MATCHING</AppText>
+          <AppText style={s.headerTitle}>Find a friendly</AppText>
         </View>
       </View>
       {status === "setup" ? (
         <View style={s.formIntro}>
-          <AppText style={s.screenTitle}>What game do you need?</AppText>
-          <AppText style={s.body}>
-            We compare availability, travel, playing level, cost and verified
-            behaviour.
-          </AppText>
+          <AppText style={s.screenTitle}>When do you want to play?</AppText>
           {[
-            ["Day", ["Saturday", "Sunday"], day, setDay],
+            [
+              "Day",
+              [
+                "Saturday",
+                "Sunday",
+                "Monday",
+                "Tuesday",
+                "Wednesday",
+                "Thursday",
+                "Friday",
+              ],
+              day,
+              setDay,
+            ],
             ["Kick-off", ["Morning", "Afternoon", "Evening"], time, setTime],
             ["Venue", ["Can host", "Can travel", "Either"], venue, setVenue],
           ].map(([label, choices, value, setter]) => (
@@ -6086,15 +6147,17 @@ function FriendlyFinder({
                   <Pressable
                     key={choice}
                     disabled={
-                      label === "Venue" && choice === "Can host" && homeBlocked
+                      label === "Venue" &&
+                      ((choice === "Can host" && homeBlocked) ||
+                        (choice === "Can travel" && travelBlocked))
                     }
                     onPress={() => setter(choice)}
                     style={[
                       s.formChoice,
                       value === choice && s.formChoiceActive,
                       label === "Venue" &&
-                        choice === "Can host" &&
-                        homeBlocked &&
+                        ((choice === "Can host" && homeBlocked) ||
+                          (choice === "Can travel" && travelBlocked)) &&
                         s.buttonDisabled,
                     ]}
                   >
@@ -6109,24 +6172,15 @@ function FriendlyFinder({
                   </Pressable>
                 ))}
               </View>
-              {label === "Venue" && homeBlocked ? (
+              {label === "Venue" && (homeBlocked || travelBlocked) ? (
                 <AppText style={s.formHelp}>
-                  Hosting is paused because your team hosted its last three
-                  matches.
+                  {homeBlocked
+                    ? `${hostRule.reason}.`
+                    : `${ownTeam?.name || "Your team"} travelled the last 3 games.`}
                 </AppText>
               ) : null}
             </View>
           ))}
-          <View style={s.adaptiveAreaCard}>
-            <Ionicons name="location-outline" size={21} color={C.red} />
-            <View style={{ flex: 1 }}>
-              <AppText style={s.team}>Local area adjusts automatically</AppText>
-              <AppText style={s.body}>
-                Search starts nearby. It expands after suitable local opponents
-                have been played, while struggling teams stay mostly local.
-              </AppText>
-            </View>
-          </View>
           <Pressable onPress={runMatch} style={s.saveLineupButton}>
             <Ionicons name="search" color="white" size={18} />
             <AppText style={s.saveLineupText}>FIND TEAMS</AppText>
@@ -6136,43 +6190,14 @@ function FriendlyFinder({
       {status === "matching" ? (
         <View style={s.matchingPanel}>
           <HoneycombLoader />
-          <AppText style={s.screenTitle}>Finding the right game</AppText>
-          <AppText style={s.body}>
-            Checking teams that can genuinely play {day.toLowerCase()}{" "}
-            {time.toLowerCase()}.
-          </AppText>
+          <AppText style={s.screenTitle}>Finding a game…</AppText>
         </View>
       ) : null}
       {status === "results" ? (
         <View style={s.communityListSection}>
-          <AppText style={s.screenTitle}>Best available teams</AppText>
-          <AppText style={s.body}>
-            Ranked privately by fit. Reliability percentages remain hidden.
+          <AppText style={s.screenTitle}>
+            {results.length ? "Teams you can play" : "No teams found yet"}
           </AppText>
-          {results[0]?.policy ? (
-            <View style={s.searchPolicyCard}>
-              <Ionicons name="compass-outline" size={20} color={C.red} />
-              <View style={{ flex: 1 }}>
-                <AppText style={s.team}>
-                  {results[0].policy.onboarding
-                    ? "First matches stay close to home"
-                    : results[0].policy.struggling
-                      ? "Mostly familiar, competitive local games"
-                      : results[0].policy.strong
-                        ? "A wider challenge pool is open"
-                        : results[0].policy.localExhausted
-                          ? "Local pool played, search widened"
-                          : "Nearby teams first"}
-                </AppText>
-                <AppText style={s.body}>
-                  Searching up to {results[0].policy.radiusKm} km ·{" "}
-                  {results[0].policy.recentlyPlayedLocal} of{" "}
-                  {results[0].policy.localPoolSize} suitable local teams played
-                  recently
-                </AppText>
-              </View>
-            </View>
-          ) : null}
           {results.map(({ opponent }, index) => (
             <View key={opponent.id} style={s.friendlyResult}>
               <View style={s.friendlyResultTop}>
@@ -6215,7 +6240,6 @@ function FriendlyFinder({
                         ? `Travel distance ${opponent.distanceKm} km`
                         : "Same area, exact distance not added"}
                     </AppText>
-                    <AppText style={s.meta}>Compatible playing level</AppText>
                   </>
                 )}
               </View>
@@ -6492,6 +6516,72 @@ function PublicTeamStatsProfile({ team, matches = [], leagues = [], period }) {
   );
 }
 
+function OnlineBadge() {
+  return (
+    <View style={s.onlineBadge}>
+      <View style={s.onlineDot} />
+      <AppText style={s.onlineText}>Online now</AppText>
+    </View>
+  );
+}
+
+function TeamsPreviewSection({ title, count, live, viewLabel = "View all", onViewAll, children }) {
+  return (
+    <View style={s.teamsSection}>
+      <View style={s.teamsSectionHead}>
+        {live ? <View style={s.onlineDot} /> : null}
+        <AppText style={[s.teamsSectionTitle, { flex: 1 }]}>{title}</AppText>
+        {onViewAll ? (
+          <Pressable
+            onPress={onViewAll}
+            style={s.teamsViewAll}
+            accessibilityRole="button"
+            accessibilityLabel={`${viewLabel} ${title}`}
+          >
+            <AppText style={s.teamsViewAllText}>
+              {viewLabel}
+              {count ? ` (${count})` : ""}
+            </AppText>
+            <Ionicons name="chevron-forward" size={16} color={C.red} />
+          </Pressable>
+        ) : null}
+      </View>
+      {children}
+    </View>
+  );
+}
+
+function TeamMiniRow({ item, online, status, onChallenge }) {
+  return (
+    <View style={s.teamMiniRow}>
+      <CrestPreview
+        shape={item.crest?.shape || 0}
+        color={item.crest?.color || C.redDark}
+        label={item.crest?.label || initials(item.name)}
+        small
+      />
+      <View style={{ flex: 1 }}>
+        <AppText style={s.team} numberOfLines={1}>
+          {item.name}
+        </AppText>
+        {online ? <OnlineBadge /> : null}
+        <AppText style={s.meta} numberOfLines={1}>
+          {item.area || "Area not added"}
+        </AppText>
+      </View>
+      <Pressable
+        disabled={Boolean(status)}
+        onPress={onChallenge}
+        style={[s.challengeButton, status && s.buttonDisabled]}
+        accessibilityRole="button"
+        accessibilityLabel={`Challenge ${item.name}`}
+      >
+        <AppText style={s.buttonText}>{status || "Challenge"}</AppText>
+      </Pressable>
+    </View>
+  );
+}
+
 function Community({
   statsOnly = false,
   close,
@@ -6510,6 +6600,11 @@ function Community({
   publicProfiles = [],
 }) {
   const [tab, setTab] = useState(statsOnly ? "Stats" : "My team");
+  const [fullView, setFullView] = useState(null);
+  const openFull = (view) => {
+    setFullView(view);
+    setTab(view === "Online" ? "Nearby" : view);
+  };
   const [finder, setFinder] = useState(false);
   const [challengeTeam, setChallengeTeam] = useState(null);
   const [creatingTeam, setCreatingTeam] = useState(
@@ -6559,6 +6654,17 @@ function Community({
     );
     return Number(secondAvailable) - Number(firstAvailable);
   });
+  const onlineTeams = visibleTeams.filter(teamIsOnline);
+  const challengeStatus = (item) => {
+    const request = challenges.find(
+      (challenge) =>
+        ["pending", "negotiating", "accepted"].includes(challenge.status) &&
+        [challenge.senderTeamId, challenge.recipientTeamId].includes(team?.id) &&
+        [challenge.senderTeamId, challenge.recipientTeamId].includes(item.id),
+    );
+    if (!request) return null;
+    return request.recipientTeamId === team?.id ? "Received" : "Sent";
+  };
   const allRankingTeams = [
     ...new Map(
       [team, ...teams].filter(Boolean).map((item) => [item.id, item]),
@@ -6772,11 +6878,32 @@ function Community({
             </View>
           </View>
         ) : null}
-        {!statsOnly ? (
+        {!statsOnly && fullView ? (
+          <View style={s.subHeader}>
+            <Pressable
+              onPress={() => setFullView(null)}
+              accessibilityRole="button"
+              accessibilityLabel="Back to Teams"
+              hitSlop={12}
+            >
+              <Ionicons name="arrow-back" size={25} />
+            </Pressable>
+            <View style={{ flex: 1, marginLeft: 14 }}>
+              <AppText style={s.headerTitle}>
+                {fullView === "Online"
+                  ? "Online now"
+                  : fullView === "Nearby"
+                    ? "Nearby teams"
+                    : fullView}
+              </AppText>
+            </View>
+          </View>
+        ) : null}
+        {!statsOnly && !fullView ? (
           <>
             <View style={s.subHeader}>
               {close ? (
-                <Pressable onPress={close}>
+                <Pressable onPress={close} accessibilityLabel="Back">
                   <Ionicons name="arrow-back" size={23} />
                 </Pressable>
               ) : (
@@ -6785,47 +6912,121 @@ function Community({
                 </View>
               )}
               <View style={{ flex: 1, marginLeft: 12 }}>
-                <AppText style={s.headerTitle}>TEAMS</AppText>
-                <AppText style={s.headerSub}>
-                  DISCOVER. CHALLENGE. PLAY.
+                <AppText style={s.headerTitle}>Grassroots</AppText>
+              </View>
+            </View>
+            <View style={s.teamsHero}>
+              <AppText style={s.teamsHeroTitle}>Find your next game.</AppText>
+              <MotionPressable
+                onPress={() => setFinder(true)}
+                style={s.teamsHeroCta}
+                accessibilityRole="button"
+              >
+                <Ionicons name="football-outline" size={22} color={C.redDark} />
+                <AppText style={s.teamsHeroCtaText}>Find a friendly</AppText>
+              </MotionPressable>
+              <MotionPressable
+                onPress={() => setPostingAvailability(true)}
+                style={s.teamsHeroSecondary}
+                accessibilityRole="button"
+              >
+                <Ionicons name="calendar-outline" size={20} color={C.white} />
+                <AppText style={s.teamsHeroSecondaryText}>
+                  Post availability
                 </AppText>
-              </View>
-              <Ionicons name="add-circle-outline" size={25} />
+              </MotionPressable>
             </View>
-            <View style={s.darkHead}>
-              <Label>GRASSROOTS ZIMBABWE</Label>
-              <AppText style={s.heroTitle}>Find your{`\n`}next game.</AppText>
-              <AppText style={[s.body, { color: "#aaa" }]}>
-                Join a league or arrange a friendly with teams near you.
-              </AppText>
-              <View style={s.actionRow}>
-                <Pressable
-                  onPress={() => setFinder(true)}
-                  style={[s.primary, { backgroundColor: "#383838" }]}
-                >
-                  <AppText style={s.primaryText}>Find friendly</AppText>
-                </Pressable>
-              </View>
-            </View>
-            <View style={s.tabs}>
-              {["Nearby", "Rankings", "My team"].map((t) => (
-                <Pressable
-                  onPress={() => setTab(t)}
-                  key={t}
-                  style={[s.tab, tab === t && s.tabActive]}
-                >
-                  <AppText style={s.tabText}>{t}</AppText>
-                </Pressable>
-              ))}
-            </View>
+            {onlineTeams.length ? (
+              <TeamsPreviewSection
+                title="Online now"
+                live
+                count={onlineTeams.length}
+                onViewAll={() => openFull("Online")}
+              >
+                {onlineTeams.slice(0, 3).map((item) => (
+                  <TeamMiniRow
+                    key={item.id}
+                    item={item}
+                    online
+                    status={challengeStatus(item)}
+                    onChallenge={() => setChallengeTeam(item)}
+                  />
+                ))}
+              </TeamsPreviewSection>
+            ) : null}
+            <TeamsPreviewSection
+              title="Nearby teams"
+              count={visibleTeams.length}
+              onViewAll={() => openFull("Nearby")}
+            >
+              {visibleTeams.length ? (
+                visibleTeams.slice(0, 3).map((item) => (
+                  <TeamMiniRow
+                    key={item.id}
+                    item={item}
+                    online={teamIsOnline(item)}
+                    status={challengeStatus(item)}
+                    onChallenge={() => setChallengeTeam(item)}
+                  />
+                ))
+              ) : (
+                <AppText style={s.body}>No other teams yet.</AppText>
+              )}
+            </TeamsPreviewSection>
+            <TeamsPreviewSection
+              title="Rankings"
+              onViewAll={() => openFull("Rankings")}
+            >
+              {standingsTeams.length ? (
+                standingsTeams.slice(0, 5).map((candidate, index) => (
+                  <View key={candidate.id} style={s.teamsRankRow}>
+                    <AppText style={s.teamsRankPos}>{index + 1}</AppText>
+                    <AppText style={[s.team, { flex: 1 }]} numberOfLines={1}>
+                      {candidate.name}
+                    </AppText>
+                    <AppText style={s.teamsRankPts}>
+                      {teamStatsForPeriod(candidate, matches, "All time")
+                        .points || 0}{" "}
+                      pts
+                    </AppText>
+                  </View>
+                ))
+              ) : (
+                <AppText style={s.body}>
+                  Rankings start after the first result.
+                </AppText>
+              )}
+            </TeamsPreviewSection>
+            {team ? (
+              <TeamsPreviewSection
+                title="My team"
+                viewLabel="Open"
+                onViewAll={() => openFull("My team")}
+              >
+                <View style={s.teamDiscoveryProfile}>
+                  <CrestPreview
+                    shape={team.crest?.shape || 0}
+                    color={team.crest?.color || C.red}
+                    label={team.crest?.label || initials(team.name)}
+                    small
+                  />
+                  <View style={{ flex: 1 }}>
+                    <AppText style={s.team}>{team.name}</AppText>
+                    <AppText style={s.meta}>
+                      {team.stats?.matches ?? 0} matches ·{" "}
+                      {team.stats?.wins ?? 0} wins
+                    </AppText>
+                  </View>
+                </View>
+              </TeamsPreviewSection>
+            ) : null}
           </>
         ) : null}
+        {statsOnly || fullView ? (
         <View style={s.content}>
           {tab === "Nearby" && (
             <>
-              <Label>NEAR YOU</Label>
-              <AppText style={s.h2}>Teams ready to play</AppText>
-              {visibleTeams.map((item) => {
+              {(fullView === "Online" ? onlineTeams : visibleTeams).map((item) => {
                 const availability = availabilityPosts.find(
                   (post) => post.teamId === item.id,
                 );
@@ -6873,6 +7074,7 @@ function Community({
                       />
                       <View style={{ flex: 1 }}>
                         <AppText style={s.team}>{item.name}</AppText>
+                        {teamIsOnline(item) ? <OnlineBadge /> : null}
                         <AppText style={s.meta}>
                           {item.area || "Area not added"} ·{" "}
                           {footballCategory(item)} · {item.stats?.players ?? 0}{" "}
@@ -6941,37 +7143,11 @@ function Community({
                   </AppText>
                 </View>
               ) : null}
-              <View style={s.friendly}>
-                <Ionicons name="hand-left" color="white" size={26} />
-                <AppText style={s.storyTitle}>Just looking for a game?</AppText>
-                <AppText style={s.heroBody}>
-                  Post your preferred day and area. Nearby teams can challenge
-                  you.
-                </AppText>
-                <Pressable
-                  style={[s.outlineButton, { backgroundColor: "white" }]}
-                  onPress={() => setPostingAvailability(true)}
-                >
-                  <AppText style={s.buttonText}>Post availability</AppText>
-                </Pressable>
-              </View>
             </>
           )}
           {tab === "Rankings" && (
             <>
-              <View style={s.statsScopeHeader}>
-                <View style={s.statsScopeIcon}>
-                  <Ionicons name="podium-outline" size={22} color={C.red} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <AppText style={s.team}>Team rankings</AppText>
-                  <AppText style={s.body}>
-                    Confirmed results only. Detailed records are in More, then
-                    Stats.
-                  </AppText>
-                </View>
-              </View>
-              <AppText style={s.statsFilterLabel}>CATEGORY</AppText>
+                            <AppText style={s.statsFilterLabel}>CATEGORY</AppText>
               <StatsChoiceControl
                 options={["All categories", ...FOOTBALL_CATEGORIES]}
                 value={categoryFilter}
@@ -7328,6 +7504,7 @@ function Community({
             </>
           ) : null}
         </View>
+        ) : null}
       </ScrollView>
     </>
   );
@@ -8742,7 +8919,7 @@ function CreateTeamScreenV2({ close, onCreateTeam }) {
           label: initials(submittedTeamName),
         },
         kits,
-        ground: { name: "", coordinate: groundCoordinate },
+        ground: { name: "", coordinate: groundCoordinate, pinned: groundTouched },
       });
       setSavedTeamName(submittedTeamName);
       setSaved(true);
@@ -16515,6 +16692,42 @@ function App() {
     (!roleHydrated && !startupTimedOut) ||
     (!dataHydrated && !startupTimedOut) ||
     (!teamHydrated && !startupTimedOut);
+  // "Online now": while a coach has the app open, mark their team active.
+  const presenceUid =
+    authSession?.type === "account" ? authSession.user?.id : authSession?.id;
+  const presenceTeamId =
+    userRole === "Coach" &&
+    activeTeam?.id &&
+    activeTeam.adminIds?.includes(presenceUid)
+      ? activeTeam.id
+      : null;
+  useEffect(() => {
+    if (!presenceTeamId) return;
+    const touch = () => {
+      if (AppState.currentState === "active")
+        touchTeamPresence(presenceTeamId).catch(() => {});
+    };
+    touch();
+    const timer = setInterval(touch, 4 * 60 * 1000);
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") touch();
+    });
+    return () => {
+      clearInterval(timer);
+      sub?.remove?.();
+    };
+  }, [presenceTeamId]);
+  // Keep the Teams page fresh so "Online now" stays true.
+  useEffect(() => {
+    if (tab !== "Teams" || userRole !== "Coach") return;
+    const refresh = () =>
+      loadDiscoverableTeams()
+        .then((teams) => teams?.length && setDiscoverableTeams(teams))
+        .catch(() => {});
+    const timer = setInterval(refresh, 60 * 1000);
+    return () => clearInterval(timer);
+  }, [tab, userRole]);
+
   if (uiLoading) return <AppLoader />;
   const openPublicRoute = (route) => {
     if (Platform.OS === "web" && globalThis.history?.pushState) {
@@ -17575,6 +17788,70 @@ function App() {
 // React Native 0.88 removed StyleSheet.absoluteFillObject, so we keep our own.
 const ABSOLUTE_FILL = { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 };
 const s = StyleSheet.create({
+  teamsHero: {
+    marginHorizontal: 12,
+    marginTop: 12,
+    padding: 18,
+    borderRadius: 12,
+    backgroundColor: C.shell,
+    gap: 10,
+  },
+  teamsHeroTitle: { color: C.white, fontFamily: F.score, fontSize: 32, lineHeight: 36 },
+  teamsHeroCta: {
+    minHeight: 58,
+    borderRadius: 6,
+    backgroundColor: C.gold,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  teamsHeroCtaText: { color: C.redDark, fontFamily: F.bold, fontSize: 18 },
+  teamsHeroSecondary: {
+    minHeight: 52,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: C.white,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  teamsHeroSecondaryText: { color: C.white, fontFamily: F.bold, fontSize: 16 },
+  teamsSection: {
+    marginHorizontal: 12,
+    marginTop: 14,
+    padding: 14,
+    borderRadius: 10,
+    backgroundColor: C.white,
+    borderWidth: 1,
+    borderColor: C.line,
+    gap: 10,
+  },
+  teamsSectionHead: { flexDirection: "row", alignItems: "center", gap: 8 },
+  teamsSectionTitle: { color: C.ink, fontFamily: F.bold, fontSize: 19 },
+  teamsViewAll: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+    minHeight: 44,
+    paddingHorizontal: 6,
+  },
+  teamsViewAllText: { color: C.red, fontFamily: F.bold, fontSize: 15 },
+  teamMiniRow: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 56 },
+  teamsRankRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    minHeight: 40,
+    borderBottomWidth: 1,
+    borderBottomColor: C.line,
+  },
+  teamsRankPos: { width: 24, color: C.muted, fontFamily: F.score, fontSize: 20 },
+  teamsRankPts: { color: C.ink, fontFamily: F.bold, fontSize: 15 },
+  onlineBadge: { flexDirection: "row", alignItems: "center", gap: 5 },
+  onlineDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: C.green },
+  onlineText: { color: C.green, fontFamily: F.bold, fontSize: 13 },
   suburbChips: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 10 },
   roleBarSection: { marginHorizontal: 12, marginTop: 12, gap: 6 },
   teamStepIntro: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 14 },
@@ -17766,26 +18043,6 @@ const s = StyleSheet.create({
     letterSpacing: 1.15,
     color: C.red,
   },
-  heroTitle: {
-    fontSize: 48,
-    lineHeight: 44,
-    color: "white",
-    fontFamily: F.score,
-    letterSpacing: -1.8,
-    marginVertical: 10,
-  },
-  heroBody: { color: "#F4F4F0", fontSize: 13, lineHeight: 19, maxWidth: 290 },
-  primary: {
-    alignSelf: "flex-start",
-    marginTop: 14,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 4,
-    backgroundColor: C.red,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
   primaryText: { color: "white", fontFamily: F.bold, fontSize: 12 },
   content: { paddingHorizontal: 16, paddingVertical: 20 },
   h2: {
@@ -17802,13 +18059,6 @@ const s = StyleSheet.create({
     color: "white",
     marginVertical: 5,
   },
-  storyTitle: {
-    fontSize: 22,
-    lineHeight: 25,
-    fontFamily: F.extra,
-    color: C.ink,
-    marginVertical: 6,
-  },
   body: { fontSize: 13, color: C.muted, lineHeight: 19 },
   meta: {
     fontSize: 9,
@@ -17816,7 +18066,6 @@ const s = StyleSheet.create({
     letterSpacing: 0.45,
     fontFamily: F.medium,
   },
-  darkHead: { backgroundColor: C.ink, padding: 22 },
   wideButton: {
     backgroundColor: C.red,
     borderRadius: 4,
@@ -17839,21 +18088,6 @@ const s = StyleSheet.create({
     marginBottom: 8,
   },
   buttonText: { fontSize: 12, fontFamily: F.bold },
-  tabs: {
-    height: 50,
-    flexDirection: "row",
-    borderBottomWidth: 1,
-    borderColor: C.line,
-  },
-  tab: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    borderBottomWidth: 3,
-    borderColor: "transparent",
-  },
-  tabActive: { borderColor: C.red },
-  tabText: { fontSize: 12, fontFamily: F.semibold, color: C.muted },
   team: { fontSize: 13, lineHeight: 18, fontFamily: F.bold },
   subHeader: {
     height: 66,
@@ -17861,7 +18095,6 @@ const s = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
   },
-  actionRow: { flexDirection: "row", gap: 8 },
   league: {
     padding: 12,
     backgroundColor: "white",
@@ -17887,18 +18120,6 @@ const s = StyleSheet.create({
     borderRadius: 4,
     paddingVertical: 8,
     paddingHorizontal: 13,
-  },
-  friendly: {
-    marginTop: 14,
-    padding: 18,
-    borderRadius: 15,
-    backgroundColor: C.red,
-  },
-  friendly: {
-    marginTop: 14,
-    padding: 18,
-    borderRadius: 15,
-    backgroundColor: C.red,
   },
   standingsRow: {
     minHeight: 48,
@@ -20516,31 +20737,6 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 34,
-  },
-  adaptiveAreaCard: {
-    minHeight: 78,
-    marginTop: 14,
-    padding: 13,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: C.line,
-    backgroundColor: "#F0F2F6",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 11,
-  },
-  searchPolicyCard: {
-    minHeight: 76,
-    marginTop: 14,
-    marginBottom: 8,
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: C.line,
-    backgroundColor: C.white,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
   },
   friendlyResult: {
     paddingVertical: 16,

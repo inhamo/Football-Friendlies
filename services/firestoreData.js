@@ -217,6 +217,14 @@ export async function loadDiscoverableTeams() {
   return records(await getDocs(collection(firestore, COLLECTIONS.teams)));
 }
 
+// "Online now": a coach's app marks their team active every few minutes.
+export async function touchTeamPresence(teamId) {
+  if (!firebaseConfigured || !teamId) return;
+  await updateDoc(doc(firestore, COLLECTIONS.teams, teamId), {
+    lastActiveAt: serverTimestamp(),
+  });
+}
+
 export async function loadTeamRecord(teamId) {
   if (!firebaseConfigured || !teamId) return null;
   const snapshot = await getDoc(doc(firestore, COLLECTIONS.teams, teamId));
