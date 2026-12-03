@@ -89,6 +89,8 @@ import {
   loadAvailabilityPosts,
   loadDiscoverableTeams,
   touchTeamPresence,
+  seedTestTeams,
+  deleteTestTeams,
   loadLeagueRecords,
   loadMatchReviews,
   loadNotifications,
@@ -12815,6 +12817,7 @@ function More({
   onSubmitSafetyReport,
   onStartDirectChat,
   onOpenPublicRoute,
+  onRefreshTeams,
 }) {
   const [section, setSection] = useState(null);
   useEffect(() => {
@@ -12970,6 +12973,7 @@ function More({
         </AppText>
       </View>
       <RoleBarSection />
+      <TestDataPanel uid={currentUid} onChanged={onRefreshTeams} />
       <View style={s.roleSummary}>
         <View style={s.roleSummaryAvatar}>
           <AppText style={s.roleSummaryInitial}>{role[0]}</AppText>
@@ -15100,6 +15104,51 @@ function PlayerAppearanceEntry({ data, update, close }) {
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
+  );
+}
+
+// DEVELOPMENT ONLY (hidden in App Store builds): create / delete 10 test teams.
+function TestDataPanel({ uid, onChanged }) {
+  const [busy, setBusy] = useState("");
+  if (!__DEV__) return null;
+  const run = async (kind) => {
+    setBusy(kind);
+    try {
+      if (kind === "add") await seedTestTeams(uid);
+      else await deleteTestTeams(uid);
+      await onChanged?.();
+      Alert.alert(
+        kind === "add" ? "10 test teams added" : "Test teams deleted",
+        kind === "add" ? "Open the Teams tab." : "",
+      );
+    } catch (error) {
+      Alert.alert("Test data failed", error?.message || "Try again.");
+    } finally {
+      setBusy("");
+    }
+  };
+  return (
+    <View style={[s.teamsSection, { borderColor: C.gold, borderWidth: 2 }]}>
+      <AppText style={s.teamsSectionTitle}>Test data (development only)</AppText>
+      <Pressable
+        onPress={() => run("add")}
+        disabled={Boolean(busy)}
+        style={[s.teamsHeroCta, busy && s.buttonDisabled]}
+      >
+        <AppText style={s.teamsHeroCtaText}>
+          {busy === "add" ? "Adding…" : "Add 10 test teams"}
+        </AppText>
+      </Pressable>
+      <Pressable
+        onPress={() => run("delete")}
+        disabled={Boolean(busy)}
+        style={[s.outlineButton, busy && s.buttonDisabled]}
+      >
+        <AppText style={s.buttonText}>
+          {busy === "delete" ? "Deleting…" : "Delete test teams"}
+        </AppText>
+      </Pressable>
+    </View>
   );
 }
 
@@ -17449,6 +17498,11 @@ function App() {
           More: (
             <More
               role="Coach"
+              onRefreshTeams={() =>
+                loadDiscoverableTeams()
+                  .then((teams) => setDiscoverableTeams(teams || []))
+                  .catch(() => {})
+              }
               onSignOut={confirmSignOut}
               team={activeTeam}
               onCreateTeam={createTeam}
