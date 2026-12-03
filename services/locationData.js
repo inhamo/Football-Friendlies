@@ -182,3 +182,63 @@ export async function loadNearbySuburbs(coordinate) {
   if (suburbs.length) await writeCache(key, suburbs);
   return suburbs;
 }
+
+// Football pitches, sports grounds and schools within ~6 km.
+// Schools are listed so coaches can ask permission to use the field.
+const haversineKm = (a, b) => {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(b.latitude - a.latitude);
+  const dLon = toRad(b.longitude - a.longitude);
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(a.latitude)) * Math.cos(toRad(b.latitude)) * Math.sin(dLon / 2) ** 2;
+  return 6371 * 2 * Math.asin(Math.sqrt(h));
+};
+export async function loadNearbyPlayingPlaces(coordinate, radiusKm = 6) {
+  if (!coordinate) return [];
+  const key = cacheKey("pitches", roundKey(coordinate.latitude), roundKey(coordinate.longitude), radiusKm);
+  const cached = await readCache(key);
+  if (cached) return cached;
+  const { latitude, longitude } = coordinate;
+  const r = Math.round(radiusKm * 1000);
+  const elements = await overpass(
+    `[out:json][timeout:25];(` +
+      `nwr["leisure"="pitch"]["sport"~"soccer|football|multi"](around:${r},${latitude},${longitude});` +
+      `nwr["leisure"~"^(stadium|sports_centre)$"](around:${r},${latitude},${longitude});` +
+      `nwr["amenity"="school"](around:${r},${latitude},${longitude});` +
+      `);out center tags 300;`,
+  );
+  const places = elements
+    .map((element) => {
+      const point = pointOf(element);
+      if (!point) return null;
+      const tags = element.tags || {};
+      const kind =
+        tags.amenity === "school"
+          ? "School"
+          : tags.leisure === "stadium"
+            ? "Stadium"
+            : tags.leisure === "sports_centre"
+              ? "Sports ground"
+              : "Football pitch";
+      return {
+        id: `${element.type}/${element.id}`,
+        name: tags.name || kind,
+        kind,
+        surface: tags.surface || "",
+        ...point,
+        distanceKm: Math.round(haversineKm(coordinate, point) * 10) / 10,
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) =>
+      a.kind === "School" && b.kind !== "School"
+        ? 1
+        : b.kind === "School" && a.kind !== "School"
+          ? -1
+          : a.distanceKm - b.distanceKm,
+    )
+    .slice(0, 60);
+  if (places.length) await writeCache(key, places);
+  return places;
+}

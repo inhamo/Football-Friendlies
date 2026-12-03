@@ -49,6 +49,7 @@ import {
   loadCountries as loadLocationCountries,
   loadProvinces as loadLocationProvinces,
   loadNearbySuburbs,
+  loadNearbyPlayingPlaces,
   placeCoordinate,
 } from "./services/locationData";
 import {
@@ -11524,6 +11525,47 @@ function GrassrootsHub({
 }) {
   const [view, setView] = useState("Trust");
   const [saving, setSaving] = useState(false);
+  const [addingGround, setAddingGround] = useState(false);
+  const [placeFilter, setPlaceFilter] = useState("All");
+  const [places, setPlaces] = useState([]);
+  const [placesState, setPlacesState] = useState("idle");
+  const placesCentre =
+    (team?.ground?.pinned || team?.ground?.name) && team?.ground?.coordinate
+      ? team.ground.coordinate
+      : placeCoordinate(
+          team?.location?.country,
+          team?.location?.province,
+          team?.location?.city,
+        );
+  const placesKey = placesCentre
+    ? `${placesCentre.latitude.toFixed(2)},${placesCentre.longitude.toFixed(2)}`
+    : "";
+  useEffect(() => {
+    if (view !== "Grounds") return;
+    if (!placesCentre) {
+      setPlacesState("nolocation");
+      return;
+    }
+    let active = true;
+    setPlacesState("loading");
+    loadNearbyPlayingPlaces(placesCentre)
+      .then((items) => {
+        if (!active) return;
+        setPlaces(items);
+        setPlacesState("ready");
+      })
+      .catch(() => active && setPlacesState("failed"));
+    return () => {
+      active = false;
+    };
+  }, [view, placesKey]);
+  const shownPlaces = places.filter((place) =>
+    placeFilter === "All"
+      ? true
+      : placeFilter === "Schools"
+        ? place.kind === "School"
+        : place.kind !== "School",
+  );
   const [ground, setGround] = useState({
     name: "",
     area: team?.area || "",
@@ -11772,6 +11814,178 @@ function GrassrootsHub({
       {view === "Grounds" ? (
         <View style={s.communityListSection}>
           <View style={s.grassrootsLead}>
+            <AppText style={s.screenTitle}>Places to play near you</AppText>
+          </View>
+          <View style={s.optionWrap}>
+            {["All", "Pitches", "Schools"].map((item) => (
+              <Pressable
+                key={item}
+                onPress={() => setPlaceFilter(item)}
+                style={[s.formChoice, placeFilter === item && s.formChoiceActive]}
+              >
+                <AppText
+                  style={[
+                    s.formChoiceText,
+                    placeFilter === item && s.formChoiceTextActive,
+                  ]}
+                >
+                  {item}
+                </AppText>
+              </Pressable>
+            ))}
+          </View>
+          {placesState === "loading" ? (
+            <ActivityIndicator color={C.red} style={{ marginVertical: 16 }} />
+          ) : null}
+          {placesState === "nolocation" ? (
+            <AppText style={s.body}>
+              Add your team's town (Team settings) to see places near you.
+            </AppText>
+          ) : null}
+          {placesState === "failed" ? (
+            <AppText style={s.body}>
+              Could not load places. Check your connection and open this page again.
+            </AppText>
+          ) : null}
+          {shownPlaces.slice(0, 25).map((place) => (
+            <View style={s.groundRow} key={place.id}>
+              <View style={s.utilityIcon}>
+                <Ionicons
+                  name={place.kind === "School" ? "school-outline" : "football-outline"}
+                  size={21}
+                  color={C.red}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <AppText style={s.team}>{place.name}</AppText>
+                <AppText style={s.meta}>
+                  {place.kind} · {place.distanceKm} km
+                  {place.kind === "School" ? " · ask permission" : ""}
+                </AppText>
+                <View style={[s.optionWrap, { marginTop: 6 }]}>
+                  <Pressable
+                    onPress={() =>
+                      Linking.openURL(
+                        `https://www.google.com/maps/search/?api=1&query=${place.latitude},${place.longitude}`,
+                      ).catch(() => {})
+                    }
+                    style={s.roleMiniButton}
+                    accessibilityRole="button"
+                  >
+                    <AppText style={s.roleMiniButtonText}>Directions</AppText>
+                  </Pressable>
+                  {role === "Coach" && team && onUpdateTeam ? (
+                    <Pressable
+                      onPress={async () => {
+                        try {
+                          await onUpdateTeam({
+                            ground: {
+                              name: place.name,
+                              coordinate: {
+                                latitude: place.latitude,
+                                longitude: place.longitude,
+                              },
+                              pinned: true,
+                            },
+                          });
+                          Alert.alert("Home ground saved", place.name);
+                        } catch {
+                          showActionError(
+                            "The home ground was not saved.",
+                            "The team update did not finish.",
+                            "Check your connection and try again.",
+                          );
+                        }
+                      }}
+                      style={s.roleMiniButton}
+                      accessibilityRole="button"
+                    >
+                      <AppText style={s.roleMiniButtonText}>
+                        {team.ground?.name === place.name ? "Home ground ✓" : "Set as home"}
+                      </AppText>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+            </View>
+          ))}
+          {placesState === "ready" && !shownPlaces.length ? (
+            <AppText style={s.body}>No places found nearby.</AppText>
+          ) : null}
+          {placesState === "ready" && places.length ? (
+            <AppText style={s.meta}>Map data © OpenStreetMap contributors</AppText>
+          ) : null}
+          <AppText style={s.settingsGroupTitle}>SHARED BY TEAMS</AppText>
+          {nearbyGrounds.map((item) => (
+            <View style={s.groundRow} key={item.id}>
+              <View style={s.utilityIcon}>
+                <Ionicons name="location-outline" size={21} color={C.red} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <AppText style={s.team}>{item.name}</AppText>
+                <AppText style={s.meta}>
+                  {item.area} · {item.landmark || "Ask locally for directions"}
+                </AppText>
+                <AppText style={s.body}>
+                  {item.surface || "Open ground"} ·{" "}
+                  {item.facilities?.length
+                    ? item.facilities.join(", ")
+                    : "No facilities listed"}
+                </AppText>
+                {item.writtenDirections || item.notes ? (
+                  <AppText style={s.body}>
+                    Directions: {item.writtenDirections || item.notes}
+                  </AppText>
+                ) : null}
+                <AppText style={s.meta}>
+                  Last confirmed{" "}
+                  {item.lastConfirmedAt?.toDate
+                    ? item.lastConfirmedAt.toDate().toLocaleDateString()
+                    : item.lastConfirmedAt
+                      ? new Date(item.lastConfirmedAt).toLocaleDateString()
+                      : "not yet"}
+                  {" · "}
+                  {item.confirmations || 0} local confirmation
+                  {item.confirmations === 1 ? "" : "s"}
+                </AppText>
+                <Pressable
+                  style={s.inlineTextButton}
+                  onPress={() =>
+                    onConfirmGround(item)
+                      .then((result) =>
+                        Alert.alert(
+                          result?.created
+                            ? "Ground confirmed"
+                            : "Already confirmed",
+                          result?.created
+                            ? "Your local confirmation is now recorded."
+                            : "You have already confirmed this place.",
+                        ),
+                      )
+                      .catch((error) =>
+                        showActionError(
+                          "The ground was not confirmed.",
+                          error?.message || "The confirmation did not finish.",
+                          "Check that you are nearby, then confirm the ground again.",
+                        ),
+                      )
+                  }
+                >
+                  <AppText style={s.communitySeeAll}>
+                    I CONFIRMED THIS PLACE
+                  </AppText>
+                </Pressable>
+              </View>
+            </View>
+          ))}
+          {!nearbyGrounds.length ? (
+            <View style={s.emptyState}>
+              <AppText style={s.body}>No places shared by teams yet.</AppText>
+            </View>
+          ) : null}
+          {addingGround ? (
+            <>
+          <View style={s.grassrootsLead}>
             <AppText style={s.screenTitle}>Add a place to play</AppText>
           </View>
           {[
@@ -11873,77 +12087,17 @@ function GrassrootsHub({
           >
             <AppText style={s.saveLineupText}>SHARE THIS GROUND</AppText>
           </Pressable>
-          <AppText style={s.settingsGroupTitle}>NEARBY PLACES TO PLAY</AppText>
-          {nearbyGrounds.map((item) => (
-            <View style={s.groundRow} key={item.id}>
-              <View style={s.utilityIcon}>
-                <Ionicons name="location-outline" size={21} color={C.red} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <AppText style={s.team}>{item.name}</AppText>
-                <AppText style={s.meta}>
-                  {item.area} · {item.landmark || "Ask locally for directions"}
-                </AppText>
-                <AppText style={s.body}>
-                  {item.surface || "Open ground"} ·{" "}
-                  {item.facilities?.length
-                    ? item.facilities.join(", ")
-                    : "No facilities listed"}
-                </AppText>
-                {item.writtenDirections || item.notes ? (
-                  <AppText style={s.body}>
-                    Directions: {item.writtenDirections || item.notes}
-                  </AppText>
-                ) : null}
-                <AppText style={s.meta}>
-                  Last confirmed{" "}
-                  {item.lastConfirmedAt?.toDate
-                    ? item.lastConfirmedAt.toDate().toLocaleDateString()
-                    : item.lastConfirmedAt
-                      ? new Date(item.lastConfirmedAt).toLocaleDateString()
-                      : "not yet"}
-                  {" · "}
-                  {item.confirmations || 0} local confirmation
-                  {item.confirmations === 1 ? "" : "s"}
-                </AppText>
-                <Pressable
-                  style={s.inlineTextButton}
-                  onPress={() =>
-                    onConfirmGround(item)
-                      .then((result) =>
-                        Alert.alert(
-                          result?.created
-                            ? "Ground confirmed"
-                            : "Already confirmed",
-                          result?.created
-                            ? "Your local confirmation is now recorded."
-                            : "You have already confirmed this place.",
-                        ),
-                      )
-                      .catch((error) =>
-                        showActionError(
-                          "The ground was not confirmed.",
-                          error?.message || "The confirmation did not finish.",
-                          "Check that you are nearby, then confirm the ground again.",
-                        ),
-                      )
-                  }
-                >
-                  <AppText style={s.communitySeeAll}>
-                    I CONFIRMED THIS PLACE
-                  </AppText>
-                </Pressable>
-              </View>
-            </View>
-          ))}
-          {!nearbyGrounds.length ? (
-            <View style={s.emptyState}>
-              <AppText style={s.team}>No grounds shared yet</AppText>
-              <AppText style={s.body}>
-                Add the first place people use for football in your area.
-              </AppText>
-            </View>
-          ) : null}
+            </>
+          ) : (
+            <Pressable
+              onPress={() => setAddingGround(true)}
+              style={s.outlineButton}
+              accessibilityRole="button"
+            >
+              <Ionicons name="add" size={18} color={C.red} />
+              <AppText style={s.buttonText}>Add a place that's not listed</AppText>
+            </Pressable>
+          )}
         </View>
       ) : null}
       {view === "Rules" ? (
