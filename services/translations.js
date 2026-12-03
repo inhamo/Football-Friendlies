@@ -2,6 +2,12 @@
 // FIRST DRAFT — have a native speaker of each language check every line before release.
 // Keys are the English text in lower case. Anything not listed stays in English.
 const T = {
+  // home card
+  "start with your team.": ["Tanga nechikwata chako.", "Qala ngeqembu lakho."],
+  "create your team first. then find a team to play.": ["Tanga wagadzira chikwata chako. Wozotsvaga chikwata chekutamba nacho.", "Qala wenze iqembu lakho. Bese udinga iqembu ozadlala lalo."],
+  "find your next match.": ["Tsvaga mutambo unotevera.", "Dinga umdlalo olandelayo."],
+  "find a team": ["Tsvaga chikwata", "Dinga iqembu"],
+  "post availability": ["Isa kuti makasununguka", "Thumela ukuthi likhona"],
   // create-team steps
   "what is your team called?": ["Chikwata chenyu chinonzi chii?", "Iqembu lakho libizwa ngokuthini?"],
   "where does your team play?": ["Chikwata chenyu chinotambira kupi?", "Iqembu lakho lidlalela ngaphi?"],

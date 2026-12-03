@@ -948,23 +948,23 @@ const TEAM_REGION_TREE = {
   },
 };
 
-const teamLocationLabel = (location = {}) =>
-  [location.suburb, location.city, location.province, location.country]
+const teamLocationLabel = (location) =>
+  [location?.suburb, location?.city, location?.province, location?.country]
     .map((value) => value?.trim())
     .filter(Boolean)
     .join(", ");
 
 const FOOTBALL_CATEGORIES = ["Men's", "Women's", "Mixed/Open"];
-const footballCategory = (record = {}) =>
-  record.teamCategory || record.competitionCategory || "Mixed/Open";
+const footballCategory = (record) =>
+  record?.teamCategory || record?.competitionCategory || "Mixed/Open";
 const sameFootballCategory = (first, second) =>
   footballCategory(first) === footballCategory(second);
 
-const savedTeamLocation = (team = {}) => ({
-  country: team.location?.country || "Zimbabwe",
-  province: team.location?.province || "",
-  city: team.location?.city || "",
-  suburb: team.location?.suburb || (!team.location ? team.area || "" : ""),
+const savedTeamLocation = (team) => ({
+  country: team?.location?.country || "Zimbabwe",
+  province: team?.location?.province || "",
+  city: team?.location?.city || "",
+  suburb: team?.location?.suburb || (!team?.location ? team?.area || "" : ""),
 });
 
 const locationZone = (area = "") => {
@@ -1821,22 +1821,8 @@ function CommunityHome({
   const [posting, setPosting] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const { width } = useWindowDimensions();
-  const reducedMotion = useReducedMotionPreference();
-  const networkSignal = useRef(new Animated.Value(1)).current;
   const narrowMatches = width < 360;
   const hasTeam = Boolean(team);
-  useEffect(() => {
-    if (reducedMotion) {
-      networkSignal.setValue(1);
-      return;
-    }
-    networkSignal.setValue(0.08);
-    Animated.timing(networkSignal, {
-      toValue: 1,
-      duration: 240,
-      useNativeDriver: Platform.OS !== "web",
-    }).start();
-  }, [networkSignal, reducedMotion]);
   if (posting)
     return (
       <PostAvailabilityFlow
@@ -1873,65 +1859,42 @@ function CommunityHome({
             accessible={false}
           />
           <View style={s.communityWelcomeShade} />
-          <View style={s.communityWelcomeTop}>
-            <View style={s.homeTeamBadge}>
-              {hasTeam ? (
+          {hasTeam ? (
+            <View style={s.communityWelcomeTop}>
+              <View style={s.homeTeamBadge}>
                 <AppText style={s.homeTeamBadgeText}>
                   {initials(team.name)}
                 </AppText>
-              ) : (
-                <Ionicons name="add" color="white" size={22} />
-              )}
-            </View>
-            <View style={{ flex: 1 }}>
-              <AppText style={s.homeGreeting}>
-                {hasTeam ? team.name : "Welcome to Grassroots"}
-              </AppText>
-              <AppText style={s.homeTeamMeta}>
-                {hasTeam ? team.area : "Your football space is ready"}
-              </AppText>
-            </View>
-          </View>
-          <AppText style={s.communityWelcomeTitle}>
-            {hasTeam ? "Build the next match." : "Start with your first team."}
-          </AppText>
-          <AppText style={s.communityWelcomeBody}>
-            {hasTeam
-              ? "Find the right opponent by distance, availability and playing level."
-              : "Create the team, share availability and make the first connection."}
-          </AppText>
-          <View style={s.homeNetworkRail}>
-            {[
-              ["location-outline", "NEARBY"],
-              ["stats-chart-outline", "LEVEL"],
-              ["calendar-outline", "READY"],
-            ].map(([icon, label], index) => (
-              <React.Fragment key={label}>
-                {index ? (
-                  <View style={s.homeNetworkLineClip}>
-                    <Animated.View
-                      style={[
-                        s.homeNetworkLine,
-                        { transform: [{ scaleX: networkSignal }] },
-                      ]}
-                    />
-                  </View>
+              </View>
+              <View style={{ flex: 1 }}>
+                <AppText style={s.homeGreeting} numberOfLines={1}>
+                  {team.name}
+                </AppText>
+                {team.area ? (
+                  <AppText style={s.homeTeamMeta} numberOfLines={1}>
+                    {team.area}
+                  </AppText>
                 ) : null}
-                <View style={s.homeNetworkPoint}>
-                  <Ionicons name={icon} color={C.gold} size={14} />
-                  <AppText style={s.homeNetworkLabel}>{label}</AppText>
-                </View>
-              </React.Fragment>
-            ))}
-          </View>
+              </View>
+            </View>
+          ) : null}
+          <AppText style={s.communityWelcomeTitle}>
+            {hasTeam ? "Find your next match." : "Start with your team."}
+          </AppText>
+          {hasTeam ? null : (
+            <AppText style={s.communityWelcomeBody}>
+              Create your team first. Then find a team to play.
+            </AppText>
+          )}
           <View style={s.communityHomeActions}>
             {hasTeam ? (
               <>
                 <MotionPressable
                   style={s.communityPrimaryAction}
                   onPress={onFindFriendly}
+                  accessibilityRole="button"
                 >
-                  <Ionicons name="search" color={C.redDark} size={18} />
+                  <Ionicons name="search" color={C.redDark} size={20} />
                   <AppText style={s.communityPrimaryActionText}>
                     Find a team
                   </AppText>
@@ -1939,8 +1902,9 @@ function CommunityHome({
                 <MotionPressable
                   style={s.communitySecondaryAction}
                   onPress={() => setPosting(true)}
+                  accessibilityRole="button"
                 >
-                  <Ionicons name="add" color="white" size={18} />
+                  <Ionicons name="add" color="white" size={20} />
                   <AppText style={s.communitySecondaryActionText}>
                     Post availability
                   </AppText>
@@ -1948,19 +1912,20 @@ function CommunityHome({
               </>
             ) : (
               <MotionPressable
-                style={s.communitySecondaryAction}
+                style={s.communityPrimaryAction}
                 onPress={onOpenTeam}
                 accessibilityRole="button"
                 accessibilityLabel="Create your team"
               >
-                <Ionicons name="add" color="white" size={18} />
-                <AppText style={s.communitySecondaryActionText}>
+                <Ionicons name="add" color={C.redDark} size={22} />
+                <AppText style={s.communityPrimaryActionText}>
                   Create your team
                 </AppText>
               </MotionPressable>
             )}
           </View>
         </View>
+        {!hasTeam && !communityFixtures.length ? null : (
         <View style={s.communityHomeSection}>
           <View style={s.communitySectionHead}>
             <View>
@@ -1998,6 +1963,7 @@ function CommunityHome({
             )}
           </View>
         </View>
+        )}
       </ScrollView>
       <CommunityMatchSheet match={match} close={() => setMatch(null)} />
     </>
@@ -18244,8 +18210,8 @@ const s = StyleSheet.create({
     borderColor: C.line,
   },
   communityWelcome: {
-    minHeight: 410,
     marginHorizontal: 12,
+    marginTop: 14,
     padding: 20,
     borderRadius: 12,
     backgroundColor: C.shell,
@@ -18279,40 +18245,17 @@ const s = StyleSheet.create({
     fontSize: 34,
     lineHeight: 36,
     fontFamily: F.score,
-    letterSpacing: -1.1,
-    marginTop: 34,
+    letterSpacing: -0.5,
+    marginTop: 18,
     maxWidth: 320,
   },
   communityWelcomeBody: {
-    color: "#CAD2E4",
-    fontSize: 13,
-    lineHeight: 19,
+    color: "#E3E8F2",
+    fontSize: 16,
+    lineHeight: 23,
     marginTop: 10,
     maxWidth: 330,
   },
-  homeNetworkRail: {
-    width: "100%",
-    maxWidth: 620,
-    minHeight: 42,
-    marginTop: 20,
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  homeNetworkPoint: { flexDirection: "row", alignItems: "center", gap: 5 },
-  homeNetworkLabel: {
-    color: C.white,
-    fontSize: 8,
-    fontFamily: F.bold,
-    letterSpacing: 0.65,
-  },
-  homeNetworkLineClip: {
-    flex: 1,
-    height: 8,
-    marginHorizontal: 8,
-    overflow: "hidden",
-    justifyContent: "center",
-  },
-  homeNetworkLine: { height: 1, width: "100%", backgroundColor: C.gold },
   communityHomeActions: {
     width: "100%",
     maxWidth: 620,
@@ -18322,7 +18265,7 @@ const s = StyleSheet.create({
   },
   communityPrimaryAction: {
     flex: 1,
-    minHeight: 50,
+    minHeight: 56,
     borderRadius: 3,
     backgroundColor: C.gold,
     flexDirection: "row",
@@ -18332,12 +18275,12 @@ const s = StyleSheet.create({
   },
   communityPrimaryActionText: {
     color: C.redDark,
-    fontSize: 11,
+    fontSize: 16,
     fontFamily: F.bold,
   },
   communitySecondaryAction: {
     flex: 1,
-    minHeight: 50,
+    minHeight: 56,
     borderRadius: 3,
     backgroundColor: C.red,
     flexDirection: "row",
@@ -18347,7 +18290,7 @@ const s = StyleSheet.create({
   },
   communitySecondaryActionText: {
     color: "white",
-    fontSize: 11,
+    fontSize: 16,
     fontFamily: F.bold,
   },
   communityHomeSection: { paddingHorizontal: 16, paddingTop: 30 },
