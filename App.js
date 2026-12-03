@@ -96,8 +96,7 @@ import {
   loadAvailabilityPosts,
   loadDiscoverableTeams,
   touchTeamPresence,
-  seedTestTeams,
-  deleteTestTeams,
+  deleteTeamRecord,
   loadLeagueRecords,
   loadMatchReviews,
   loadNotifications,
@@ -539,6 +538,7 @@ function NotFoundPage({ onHome, onOpenLegal }) {
 
 // "Delete my account" (Apple App Store rule 5.1.1(v)). Shown to signed-in accounts.
 const DeleteAccountContext = createContext(null);
+const DeleteTeamContext = createContext(null);
 function DeleteAccountAction() {
   const onDelete = useContext(DeleteAccountContext);
   if (!onDelete) return null;
@@ -9161,6 +9161,7 @@ function CreateTeamScreenV2({ close, onCreateTeam }) {
 }
 
 function TeamSettingsScreen({ team, close, onUpdateTeam }) {
+  const onDeleteTeam = useContext(DeleteTeamContext);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(team.name || "");
   const [location, setLocation] = useState(savedTeamLocation(team));
@@ -9385,6 +9386,17 @@ function TeamSettingsScreen({ team, close, onUpdateTeam }) {
                 : "SAVE TEAM SETTINGS"}
           </AppText>
         </Pressable>
+        {onDeleteTeam ? (
+          <Pressable
+            onPress={() => onDeleteTeam(team)}
+            style={s.deleteAccountButton}
+            accessibilityRole="button"
+            accessibilityLabel={`Delete ${team.name}`}
+          >
+            <Ionicons name="trash-outline" size={20} color={C.danger} />
+            <AppText style={s.deleteAccountText}>Delete team</AppText>
+          </Pressable>
+        ) : null}
       </View>
     </ScrollView>
   );
@@ -12845,7 +12857,6 @@ function More({
   onSubmitSafetyReport,
   onStartDirectChat,
   onOpenPublicRoute,
-  onRefreshTeams,
 }) {
   const [section, setSection] = useState(null);
   useEffect(() => {
@@ -13001,7 +13012,6 @@ function More({
         </AppText>
       </View>
       <RoleBarSection />
-      <TestDataPanel uid={currentUid} onChanged={onRefreshTeams} />
       <View style={s.roleSummary}>
         <View style={s.roleSummaryAvatar}>
           <AppText style={s.roleSummaryInitial}>{role[0]}</AppText>
@@ -15187,51 +15197,6 @@ function PlayerAppearanceEntry({ data, update, close }) {
   );
 }
 
-// DEVELOPMENT ONLY (hidden in App Store builds): create / delete 10 test teams.
-function TestDataPanel({ uid, onChanged }) {
-  const [busy, setBusy] = useState("");
-  if (!__DEV__) return null;
-  const run = async (kind) => {
-    setBusy(kind);
-    try {
-      if (kind === "add") await seedTestTeams(uid);
-      else await deleteTestTeams(uid);
-      await onChanged?.();
-      Alert.alert(
-        kind === "add" ? "10 test teams added" : "Test teams deleted",
-        kind === "add" ? "Open the Teams tab." : "",
-      );
-    } catch (error) {
-      Alert.alert("Test data failed", error?.message || "Try again.");
-    } finally {
-      setBusy("");
-    }
-  };
-  return (
-    <View style={[s.teamsSection, { borderColor: C.gold, borderWidth: 2 }]}>
-      <AppText style={s.teamsSectionTitle}>Test data (development only)</AppText>
-      <Pressable
-        onPress={() => run("add")}
-        disabled={Boolean(busy)}
-        style={[s.teamsHeroCta, busy && s.buttonDisabled]}
-      >
-        <AppText style={s.teamsHeroCtaText}>
-          {busy === "add" ? "Adding…" : "Add 10 test teams"}
-        </AppText>
-      </Pressable>
-      <Pressable
-        onPress={() => run("delete")}
-        disabled={Boolean(busy)}
-        style={[s.outlineButton, busy && s.buttonDisabled]}
-      >
-        <AppText style={s.buttonText}>
-          {busy === "delete" ? "Deleting…" : "Delete test teams"}
-        </AppText>
-      </Pressable>
-    </View>
-  );
-}
-
 // Signed-in role switcher lives in More (not pinned above every screen).
 const RoleBarContext = createContext(null);
 function RoleBarSection() {
@@ -16763,6 +16728,31 @@ function App() {
     setTab("Home");
     setTeamFinderRequested(false);
   };
+  const confirmDeleteTeam = (team) => {
+    const message = `Delete ${team?.name || "this team"}? Its players are removed from the team. This cannot be undone.`;
+    const run = async () => {
+      try {
+        await deleteTeamRecord(team.id);
+        setActiveTeamId(null);
+        setActiveTeam(null);
+        setTab("Home");
+      } catch (problem) {
+        showActionError(
+          "The team was not deleted.",
+          problem?.message || "The delete did not finish.",
+          "Check your connection and try again.",
+        );
+      }
+    };
+    if (Platform.OS === "web") {
+      if (typeof globalThis.confirm !== "function" || globalThis.confirm(message)) run();
+      return;
+    }
+    Alert.alert("Delete team?", message, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: run },
+    ]);
+  };
   const runDeleteAccount = async () => {
     try {
       await deleteAccount();
@@ -17604,11 +17594,6 @@ function App() {
           More: (
             <More
               role="Coach"
-              onRefreshTeams={() =>
-                loadDiscoverableTeams()
-                  .then((teams) => setDiscoverableTeams(teams || []))
-                  .catch(() => {})
-              }
               onSignOut={confirmSignOut}
               team={activeTeam}
               onCreateTeam={createTeam}
@@ -17713,6 +17698,11 @@ function App() {
       <DeleteAccountContext.Provider
         value={authSession.type === "account" ? confirmDeleteAccount : null}
       >
+      <DeleteTeamContext.Provider
+        value={
+          activeTeam?.adminIds?.includes(currentUid) ? confirmDeleteTeam : null
+        }
+      >
       <RoleBarContext.Provider
         value={
           authSession.type === "account" ? (
@@ -17745,6 +17735,7 @@ function App() {
         {screens[tab]}
       </Animated.View>
       </RoleBarContext.Provider>
+      </DeleteTeamContext.Provider>
       </DeleteAccountContext.Provider>
       <View style={s.bottomNav}>
         {navItems.map((x) => {

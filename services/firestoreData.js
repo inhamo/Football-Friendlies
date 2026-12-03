@@ -12,7 +12,6 @@ import {
   query,
   runTransaction,
   serverTimestamp,
-  Timestamp,
   setDoc,
   updateDoc,
   where,
@@ -2533,70 +2532,14 @@ export async function acceptTeamChallenge(
   };
 }
 
-// ---- DEVELOPMENT ONLY: 10 pretend teams for testing the Teams page. ----
-// Every test team has id "test_<your uid>_<n>" and testData: true, so
-// deleteTestTeams removes exactly these and nothing else.
-const TEST_TEAMS = [
-  ["Highfield United", "Highfield", -17.881, 30.996, [9, 6, 2, 1, 22, 9], 2],
-  ["Glen View Stars", "Glen View", -17.909, 30.969, [8, 5, 1, 2, 17, 10], 5],
-  ["Budiriro FC", "Budiriro", -17.893, 30.925, [10, 4, 3, 3, 15, 13], null],
-  ["Kuwadzana City", "Kuwadzana", -17.832, 30.909, [7, 3, 2, 2, 12, 11], 1],
-  ["Warren Park Rangers", "Warren Park", -17.842, 30.983, [6, 2, 1, 3, 9, 12], null],
-  ["Mufakose Eagles", "Mufakose", -17.872, 30.941, [9, 7, 1, 1, 25, 7], 8],
-  ["Dzivarasekwa Dynamos", "Dzivarasekwa", -17.802, 30.921, [5, 1, 1, 3, 6, 14], null],
-  ["Epworth Warriors", "Epworth", -17.89, 31.148, [8, 4, 2, 2, 14, 10], 3],
-  ["Chitungwiza Lions", "Chitungwiza", -18.013, 31.076, [11, 6, 3, 2, 20, 12], null],
-  ["Mbare Youngsters", "Mbare", -17.861, 31.039, [4, 1, 0, 3, 5, 11], 6],
-];
-
-export async function seedTestTeams(uid) {
+// Delete a team the person manages: memberships first (rules check the team),
+// then the team itself.
+export async function deleteTeamRecord(teamId) {
   requireFirebase();
-  if (!uid) throw new Error("Sign in first (guest is fine).");
-  const now = Date.now();
-  await Promise.all(
-    TEST_TEAMS.map(([name, suburb, latitude, longitude, record, onlineMinsAgo], index) => {
-      const [matches, wins, draws, losses, goalsFor, goalsAgainst] = record;
-      const id = `test_${uid}_${index + 1}`;
-      return setDoc(doc(firestore, COLLECTIONS.teams, id), {
-        id,
-        testData: true,
-        name,
-        ownerId: uid,
-        adminIds: [uid],
-        coachIds: [uid],
-        captainIds: [],
-        memberIds: [uid],
-        area: `${suburb}, Harare`,
-        location: { country: "Zimbabwe", province: "Harare", city: "Harare", suburb },
-        ageGroup: "Senior",
-        teamCategory: "Men's",
-        coachName: `Coach ${suburb}`,
-        crest: { shape: index % 4, color: ["#13306E", "#1E7B3C", "#B3121F", "#E5B611"][index % 4], label: name.split(" ").map((word) => word[0]).join("").slice(0, 2).toUpperCase() },
-        ground: index % 3 === 2
-          ? { name: "", pinned: false }
-          : { name: `${suburb} grounds`, coordinate: { latitude, longitude }, pinned: true },
-        stats: {
-          players: 11 + index,
-          matches, wins, draws, losses, goalsFor, goalsAgainst,
-          yellowCards: index, redCards: index % 2,
-          points: wins * 3 + draws,
-          rankingScore: 1000 + (wins * 3 + draws) * 10,
-          tournamentsPlayed: 0, tournamentsWon: 0, awards: [],
-        },
-        lastActiveAt: onlineMinsAgo == null ? null : Timestamp.fromMillis(now - onlineMinsAgo * 60000),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }),
+  if (!teamId) return;
+  const members = await getDocs(
+    query(collection(firestore, COLLECTIONS.teamMembers), where("teamId", "==", teamId)),
   );
-}
-
-export async function deleteTestTeams(uid) {
-  requireFirebase();
-  if (!uid) return;
-  await Promise.all(
-    TEST_TEAMS.map((_, index) =>
-      deleteDoc(doc(firestore, COLLECTIONS.teams, `test_${uid}_${index + 1}`)),
-    ),
-  );
+  await Promise.all(members.docs.map((item) => deleteDoc(item.ref)));
+  await deleteDoc(doc(firestore, COLLECTIONS.teams, teamId));
 }
