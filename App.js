@@ -312,6 +312,37 @@ const TERMS_SECTIONS = [
   },
 ];
 
+// Public web page required by Google Play: how to delete a Grassroots account.
+const DELETE_ACCOUNT_SECTIONS = [
+  {
+    title: "Delete your account in the app",
+    body: [
+      "Open Grassroots and sign in.",
+      "Tap More at the bottom of the screen.",
+      "Scroll down and tap Delete my account, then confirm.",
+    ],
+  },
+  {
+    title: "No phone? Delete on the web",
+    body: [
+      "Tap the button below to open Grassroots in your browser. Sign in with the same phone number, email, Google or Apple account, go to More and tap Delete my account.",
+    ],
+  },
+  {
+    title: "What is deleted",
+    body: [
+      "Your login, your account details and every player, coach or referee profile you created are deleted straight away and cannot be recovered.",
+    ],
+  },
+  {
+    title: "What is kept",
+    body: [
+      "Teams you created stay for your teammates. If you were the only admin, delete the team first: More, Team, Team settings, Delete team.",
+      "Match results that both teams already confirmed stay in the teams' records.",
+    ],
+  },
+];
+
 const PRIVACY_SECTIONS = [
   {
     title: "Our privacy commitment",
@@ -386,6 +417,8 @@ const publicRouteFromUrl = (url) => {
       return "terms";
     if (["/privacy", "/privacy-policy", "/privacy-policy.html"].includes(normalised))
       return "privacy";
+    if (["/delete-account", "/account-deletion", "/delete"].includes(normalised))
+      return "delete-account";
     // 404 page is parked for now: any other link (Expo Go's exp:// address,
     // friendlies://join-team, unknown web paths) simply opens the app.
     // To bring it back, return "not-found" here.
@@ -423,8 +456,17 @@ function LegalLinks({ onOpen, light = false }) {
 
 function LegalPage({ kind, onClose, onSwitch }) {
   const privacy = kind === "privacy";
-  const sections = privacy ? PRIVACY_SECTIONS : TERMS_SECTIONS;
-  const title = privacy ? "Privacy Policy" : "Terms & Conditions";
+  const deletion = kind === "delete-account";
+  const sections = deletion
+    ? DELETE_ACCOUNT_SECTIONS
+    : privacy
+      ? PRIVACY_SECTIONS
+      : TERMS_SECTIONS;
+  const title = deletion
+    ? "Delete your account"
+    : privacy
+      ? "Privacy Policy"
+      : "Terms & Conditions";
   return (
     <SafeAreaView style={s.legalSafe}>
       <StatusBar barStyle="dark-content" />
@@ -452,15 +494,25 @@ function LegalPage({ kind, onClose, onSwitch }) {
         <View style={s.legalIntro}>
           <View style={s.legalIcon}>
             <Ionicons
-              name={privacy ? "lock-closed-outline" : "document-text-outline"}
+              name={
+                deletion
+                  ? "trash-outline"
+                  : privacy
+                    ? "lock-closed-outline"
+                    : "document-text-outline"
+              }
               size={25}
               color={C.gold}
             />
           </View>
           <AppText style={s.legalTitle}>{title}</AppText>
-          <AppText style={s.legalUpdated}>Effective {LEGAL_EFFECTIVE_DATE}</AppText>
+          {deletion ? null : (
+            <AppText style={s.legalUpdated}>Effective {LEGAL_EFFECTIVE_DATE}</AppText>
+          )}
           <AppText style={s.legalSummary}>
-            {privacy
+            {deletion
+              ? "You can delete your Grassroots account and its data at any time."
+              : privacy
               ? "How Grassroots handles information while helping football communities find and organise one another."
               : "The practical rules that keep Grassroots useful, fair and safe for the football community."}
           </AppText>
@@ -482,6 +534,20 @@ function LegalPage({ kind, onClose, onSwitch }) {
             </View>
           ))}
         </View>
+        {deletion ? (
+          <View style={s.legalSwitchPanel}>
+            <Pressable
+              onPress={onClose}
+              style={s.legalSwitchButton}
+              accessibilityRole="link"
+            >
+              <AppText style={s.legalSwitchButtonText}>
+                Open Grassroots to delete my account
+              </AppText>
+              <Ionicons name="arrow-forward" size={18} color={C.redDark} />
+            </Pressable>
+          </View>
+        ) : null}
         <View style={s.legalSwitchPanel}>
           <AppText style={s.legalSwitchTitle}>
             {privacy ? "Also read the platform rules" : "See how information is handled"}
@@ -625,6 +691,10 @@ function SaveSuccessNotice({ title, detail }) {
     </View>
   );
 }
+// Photos and videos need Firebase Storage (paid Blaze plan). Until it is on,
+// pickers stay hidden so nobody adds media only they can see.
+const MEDIA_UPLOADS_ENABLED = false;
+
 async function choosePlayerClip(data, update) {
   if ((data.videos || []).length >= 8)
     return Alert.alert(
@@ -13781,7 +13851,11 @@ function RefereeProfile({ data, update, onSave, saving = false, saved = false })
   };
   const identity = (
     <View style={s.profileIdentity}>
-      <Pressable onPress={pickImage} style={s.profileImageButton}>
+      <Pressable
+        disabled={!MEDIA_UPLOADS_ENABLED}
+        onPress={pickImage}
+        style={s.profileImageButton}
+      >
         {data.profileImage ? (
           <Image source={{ uri: data.profileImage }} style={s.profileImage} />
         ) : (
@@ -13789,9 +13863,11 @@ function RefereeProfile({ data, update, onSave, saving = false, saved = false })
             {initials(data.name)}
           </AppText>
         )}
-        <View style={s.profileImageEdit}>
-          <Ionicons name="camera" size={14} color="white" />
-        </View>
+        {MEDIA_UPLOADS_ENABLED ? (
+          <View style={s.profileImageEdit}>
+            <Ionicons name="camera" size={14} color="white" />
+          </View>
+        ) : null}
       </Pressable>
       <View style={{ flex: 1 }}>
         <AppText style={s.playerIdentityName}>{data.name}</AppText>
@@ -14149,13 +14225,15 @@ function ProfilePortfolio({ role, data, update, view, setView }) {
                 </Pressable>
               </View>
             ))}
-            <Pressable
-              onPress={() => choosePlayerClip(data, update)}
-              style={s.outlineButton}
-            >
-              <Ionicons name="videocam-outline" size={18} color={C.red} />
-              <AppText style={s.buttonText}>ADD 30-SECOND CLIP</AppText>
-            </Pressable>
+            {MEDIA_UPLOADS_ENABLED ? (
+              <Pressable
+                onPress={() => choosePlayerClip(data, update)}
+                style={s.outlineButton}
+              >
+                <Ionicons name="videocam-outline" size={18} color={C.red} />
+                <AppText style={s.buttonText}>ADD 30-SECOND CLIP</AppText>
+              </Pressable>
+            ) : null}
             <AppText style={s.formLabel}>Shirt number</AppText>
             <TextInput
               value={data.shirtNumber}
@@ -14639,15 +14717,21 @@ function RoleProfile({ role, data, update, onSaveProfile }) {
       />
       <ProfileTabs value={view} onChange={setView} />
       <View style={s.profileIdentity}>
-        <Pressable onPress={pickImage} style={s.profileImageButton}>
+        <Pressable
+        disabled={!MEDIA_UPLOADS_ENABLED}
+        onPress={pickImage}
+        style={s.profileImageButton}
+      >
           {imageUri ? (
             <Image source={{ uri: imageUri }} style={s.profileImage} />
           ) : (
             <AppText style={s.profileImageInitials}>{initials(title)}</AppText>
           )}
-          <View style={s.profileImageEdit}>
-            <Ionicons name="camera" size={14} color="white" />
-          </View>
+          {MEDIA_UPLOADS_ENABLED ? (
+            <View style={s.profileImageEdit}>
+              <Ionicons name="camera" size={14} color="white" />
+            </View>
+          ) : null}
         </Pressable>
         <View style={{ flex: 1 }}>
           <AppText style={s.playerIdentityName}>{title}</AppText>
@@ -14779,6 +14863,7 @@ function RoleProfile({ role, data, update, onSaveProfile }) {
               multiline
               style={[s.formInput, s.profileMultiline]}
             />
+            {MEDIA_UPLOADS_ENABLED ? (
             <Pressable
               onPress={() => choosePlayerClip(data, update)}
               style={s.profileEvidence}
@@ -14792,6 +14877,7 @@ function RoleProfile({ role, data, update, onSaveProfile }) {
               </View>
               <Ionicons name="add" size={21} color={C.red} />
             </Pressable>
+            ) : null}
             <AppText style={s.settingsGroupTitle}>YOUTH LINK & CONSENT</AppText>
             <AppText style={s.body}>
               Exact birth dates, guardian contacts and addresses stay private.
@@ -15923,7 +16009,7 @@ function RoleWorkspace({
             action={() => setDetail("profile")}
             label="OPEN"
           />
-          {playerLike ? (
+          {playerLike && MEDIA_UPLOADS_ENABLED ? (
             <>
               <RoleAction
                 icon="videocam-outline"
@@ -15985,6 +16071,7 @@ function RoleWorkspace({
         {playerLike ? (
           <>
             <View style={s.playerNextActions}>
+              {MEDIA_UPLOADS_ENABLED ? (
               <RoleAction
                 icon="videocam-outline"
                 title="30-second evidence clips"
@@ -15993,6 +16080,7 @@ function RoleWorkspace({
                 label="ADD"
                 style={s.playerNextActionItem}
               />
+              ) : null}
               <RoleAction
                 icon="add-circle-outline"
                 title="Add an appearance"
@@ -16659,7 +16747,14 @@ function App() {
   if (uiLoading) return <AppLoader />;
   const openPublicRoute = (route) => {
     if (Platform.OS === "web" && globalThis.history?.pushState) {
-      const path = route === "terms" ? "/terms" : route === "privacy" ? "/privacy" : "/";
+      const path =
+        route === "terms"
+          ? "/terms"
+          : route === "privacy"
+            ? "/privacy"
+            : route === "delete-account"
+              ? "/delete-account"
+              : "/";
       globalThis.history.pushState({}, "", path);
     }
     setPublicRoute(route);
@@ -16669,7 +16764,11 @@ function App() {
       globalThis.history.pushState({}, "", "/");
     setPublicRoute(null);
   };
-  if (publicRoute === "terms" || publicRoute === "privacy")
+  if (
+    publicRoute === "terms" ||
+    publicRoute === "privacy" ||
+    publicRoute === "delete-account"
+  )
     return (
       <LegalPage
         key={publicRoute}
