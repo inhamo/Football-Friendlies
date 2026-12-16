@@ -263,19 +263,25 @@ service cloud.firestore {
     }
 
     match /matchReviews/{reviewId} {
+      function reviewOk() {
+        return fieldsAtMost(20)
+          && textOk("note", 1000)
+          && (!("refereeRating" in request.resource.data)
+            || (request.resource.data.refereeRating is number
+              && request.resource.data.refereeRating >= 0
+              && request.resource.data.refereeRating <= 5));
+      }
       allow read: if signedIn();
       allow create: if signedIn()
         && request.resource.data.ownerId == request.auth.uid
         && request.auth.uid in get(
           /databases/$(database)/documents/matches/$(request.resource.data.matchId)
         ).data.participantUserIds
-        && fieldsAtMost(20)
-        && textOk("note", 1000)
-        && (!("refereeRating" in request.resource.data)
-          || (request.resource.data.refereeRating is number
-            && request.resource.data.refereeRating >= 0
-            && request.resource.data.refereeRating <= 5));
-      allow update, delete: if isOwner(resource.data.ownerId);
+        && reviewOk();
+      allow update: if isOwner(resource.data.ownerId)
+        && request.resource.data.ownerId == resource.data.ownerId
+        && reviewOk();
+      allow delete: if isOwner(resource.data.ownerId);
     }
 
     match /availabilityPosts/{postId} {

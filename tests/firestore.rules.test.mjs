@@ -121,8 +121,10 @@ describe("referee ratings", () => {
         matchId: "m1",
         refereeRating,
       });
+    await assertFails(review(6)); // new review
     await assertSucceeds(review(4));
-    await assertFails(review(6));
+    await assertFails(review(6)); // editing an existing review
+    await assertSucceeds(review(5));
   });
 });
 
