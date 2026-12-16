@@ -40,6 +40,7 @@ import Svg, {
   Text as SvgText,
 } from "react-native-svg";
 import GroundMap from "./components/GroundMap";
+import { installGlobalCrashHandler, reportCrash } from "./services/crashReport";
 import * as AppleAuthentication from "expo-apple-authentication";
 import {
   appleSignInAvailable,
@@ -13170,7 +13171,7 @@ function AppLoader() {
     <View style={s.loader}>
       <StatusBar barStyle="light-content" />
       <Animated.Image
-        source={require("./assets/grassroots-kickoff.png")}
+        source={require("./assets/grassroots-kickoff.jpg")}
         resizeMode="cover"
         style={[
           s.loaderImage,
@@ -16270,7 +16271,7 @@ function App() {
       if (active) setReady(true);
     }, 3500);
     Promise.allSettled([
-      Asset.loadAsync([require("./assets/grassroots-kickoff.png")]),
+      Asset.loadAsync([require("./assets/grassroots-kickoff.jpg")]),
       new Promise((resolve) => setTimeout(resolve, 900)),
     ]).finally(() => {
       clearTimeout(assetFallback);
@@ -17889,6 +17890,25 @@ function App() {
 // React Native 0.88 removed StyleSheet.absoluteFillObject, so we keep our own.
 const ABSOLUTE_FILL = { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 };
 const s = StyleSheet.create({
+  crashScreen: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 14,
+    padding: 28,
+    backgroundColor: C.shell,
+  },
+  crashTitle: { color: C.white, fontFamily: F.score, fontSize: 30, textAlign: "center" },
+  crashBody: { color: "#E3E8F2", fontSize: 17, lineHeight: 24, textAlign: "center" },
+  crashButton: {
+    minHeight: 56,
+    alignSelf: "stretch",
+    borderRadius: 8,
+    backgroundColor: C.gold,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  crashButtonText: { color: C.redDark, fontFamily: F.bold, fontSize: 17 },
   deleteAccountButton: {
     minHeight: 52,
     marginTop: 10,
@@ -22114,11 +22134,52 @@ const s = StyleSheet.create({
     fontFamily: F.black,
   },
 });
+installGlobalCrashHandler();
+
+// Safety net: if a screen crashes, show a friendly page instead of a blank or
+// red screen, and send a short crash report.
+class CrashBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { failed: false, attempt: 0 };
+  }
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(error, info) {
+    reportCrash(error, `render ${String(info?.componentStack || "").slice(0, 180)}`);
+  }
+  render() {
+    if (!this.state.failed)
+      return <React.Fragment key={this.state.attempt}>{this.props.children}</React.Fragment>;
+    return (
+      <View style={s.crashScreen}>
+        <Ionicons name="football-outline" size={48} color={C.gold} />
+        <Text style={s.crashTitle}>Something went wrong</Text>
+        <Text style={s.crashBody}>
+          Your teams and matches are safe. Tap below to go back to the app.
+        </Text>
+        <Pressable
+          onPress={() =>
+            this.setState((state) => ({ failed: false, attempt: state.attempt + 1 }))
+          }
+          style={s.crashButton}
+          accessibilityRole="button"
+        >
+          <Text style={s.crashButtonText}>Back to Grassroots</Text>
+        </Pressable>
+      </View>
+    );
+  }
+}
+
 export default function FriendliesRoot() {
   return (
     <SafeAreaProvider>
       <UiPrefsProvider>
-        <App />
+        <CrashBoundary>
+          <App />
+        </CrashBoundary>
       </UiPrefsProvider>
     </SafeAreaProvider>
   );

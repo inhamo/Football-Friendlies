@@ -1,0 +1,159 @@
+// Firestore security rules tests. Run with the emulator:
+//   npm run test:rules
+// (GitHub Actions runs this on every push; see .github/workflows/ci.yml)
+import { readFileSync } from "node:fs";
+import { after, before, beforeEach, describe, test } from "node:test";
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+} from "@firebase/rules-unit-testing";
+import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
+
+let env;
+const coach = () => env.authenticatedContext("coach").firestore();
+const other = () => env.authenticatedContext("other").firestore();
+const guest = () => env.unauthenticatedContext().firestore();
+const long = (n) => "x".repeat(n);
+
+const team = (overrides = {}) => ({
+  id: "t1",
+  name: "Mbare Lions",
+  ownerId: "coach",
+  adminIds: ["coach"],
+  memberIds: ["coach"],
+  area: "Mbare, Harare",
+  ...overrides,
+});
+
+before(async () => {
+  env = await initializeTestEnvironment({
+    projectId: "demo-grassroots",
+    firestore: { rules: readFileSync("firestore.rules", "utf8") },
+  });
+});
+after(async () => env?.cleanup());
+beforeEach(async () => env.clearFirestore());
+
+const seed = (path, data) =>
+  env.withSecurityRulesDisabled((context) =>
+    setDoc(doc(context.firestore(), path), data),
+  );
+
+describe("teams", () => {
+  test("signed-out people cannot read teams", async () => {
+    await seed("teams/t1", team());
+    await assertFails(getDoc(doc(guest(), "teams/t1")));
+  });
+  test("a coach can create their own team", async () => {
+    await assertSucceeds(setDoc(doc(coach(), "teams/t1"), team()));
+  });
+  test("cannot create a team owned by someone else", async () => {
+    await assertFails(setDoc(doc(other(), "teams/t1"), team()));
+  });
+  test("team name over 60 characters is rejected", async () => {
+    await assertFails(setDoc(doc(coach(), "teams/t1"), team({ name: long(61) })));
+  });
+  test("empty team name is rejected", async () => {
+    await assertFails(setDoc(doc(coach(), "teams/t1"), team({ name: "" })));
+  });
+  test("non-admins cannot edit a team", async () => {
+    await seed("teams/t1", team());
+    await assertFails(updateDoc(doc(other(), "teams/t1"), { name: "Taken" }));
+  });
+  test("admins can edit within limits, not beyond", async () => {
+    await seed("teams/t1", team());
+    await assertSucceeds(updateDoc(doc(coach(), "teams/t1"), { area: "Highfield" }));
+    await assertFails(updateDoc(doc(coach(), "teams/t1"), { area: long(161) }));
+  });
+});
+
+describe("public profiles", () => {
+  const profile = (overrides = {}) => ({
+    ownerId: "coach",
+    name: "Tendai",
+    bio: "Left back",
+    ...overrides,
+  });
+  test("own profile can be created", async () => {
+    await assertSucceeds(setDoc(doc(coach(), "publicProfiles/p1"), profile()));
+  });
+  test("phone numbers can never be stored publicly", async () => {
+    await assertFails(
+      setDoc(doc(coach(), "publicProfiles/p1"), profile({ phone: "+263770000000" })),
+    );
+  });
+  test("bio over 1000 characters is rejected", async () => {
+    await assertFails(setDoc(doc(coach(), "publicProfiles/p1"), profile({ bio: long(1001) })));
+  });
+});
+
+describe("messages", () => {
+  test("members can send normal messages but not huge ones", async () => {
+    await seed("conversations/c1", { participantIds: ["coach", "other"], scope: "direct" });
+    const send = (text) =>
+      setDoc(doc(coach(), "conversations/c1/messages/m" + text.length), {
+        senderId: "coach",
+        text,
+        createdAt: serverTimestamp(),
+      });
+    await assertSucceeds(send("Game on Sunday?"));
+    await assertFails(send(long(2001)));
+    await assertFails(send(""));
+  });
+  test("outsiders cannot post into a conversation", async () => {
+    await seed("conversations/c1", { participantIds: ["coach"], scope: "direct" });
+    await assertFails(
+      setDoc(doc(other(), "conversations/c1/messages/m1"), {
+        senderId: "other",
+        text: "hi",
+      }),
+    );
+  });
+});
+
+describe("referee ratings", () => {
+  test("ratings must be between 0 and 5", async () => {
+    await seed("matches/m1", { participantUserIds: ["coach"] });
+    const review = (refereeRating) =>
+      setDoc(doc(coach(), "matchReviews/m1_t1"), {
+        ownerId: "coach",
+        matchId: "m1",
+        refereeRating,
+      });
+    await assertSucceeds(review(4));
+    await assertFails(review(6));
+  });
+});
+
+describe("crash reports", () => {
+  const report = (overrides = {}) => ({
+    uid: "coach",
+    message: "Cannot read property x",
+    stack: "at App",
+    context: "render",
+    platform: "android",
+    appVersion: "1.0.0",
+    createdAt: serverTimestamp(),
+    ...overrides,
+  });
+  test("signed-in users can send a report", async () => {
+    await assertSucceeds(setDoc(doc(coach(), "crashReports/r1"), report()));
+  });
+  test("reports cannot be read back from the app", async () => {
+    await seed("crashReports/r1", report({ createdAt: new Date() }));
+    await assertFails(getDoc(doc(coach(), "crashReports/r1")));
+  });
+  test("extra fields and other people's ids are rejected", async () => {
+    await assertFails(setDoc(doc(coach(), "crashReports/r2"), report({ extra: 1 })));
+    await assertFails(setDoc(doc(coach(), "crashReports/r3"), report({ uid: "other" })));
+  });
+});
+
+describe("everything else is closed", () => {
+  test("unknown and removed collections are blocked", async () => {
+    for (const path of ["sponsorships/s1", "scoutReports/s1", "webhookSubscriptions/w1", "random/x"]) {
+      await assertFails(setDoc(doc(coach(), path), { ownerId: "coach" }));
+    }
+  });
+});

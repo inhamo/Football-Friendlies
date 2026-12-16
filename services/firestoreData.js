@@ -16,6 +16,8 @@ import {
   updateDoc,
   where,
   writeBatch,
+  limit,
+  orderBy,
 } from "firebase/firestore";
 import { firebaseConfigured, firestore } from "./firebaseClient";
 import { FIREBASE_CONFIGURATION_ERROR } from "./firebaseConfig";
@@ -212,9 +214,29 @@ export async function createTeamRecord(ownerId, values) {
   return { ...team, id: reference.id };
 }
 
+// Lists load the most recently active records first and stop at a cap, so
+// reads (and cost) stay flat as the app grows.
+export const LIST_LIMITS = {
+  teams: 150,
+  publicProfiles: 200,
+  availabilityPosts: 100,
+  communityGrounds: 150,
+  opportunities: 100,
+};
+const recentRecords = async (name) =>
+  records(
+    await getDocs(
+      query(
+        collection(firestore, COLLECTIONS[name]),
+        orderBy("updatedAt", "desc"),
+        limit(LIST_LIMITS[name]),
+      ),
+    ),
+  );
+
 export async function loadDiscoverableTeams() {
   if (!firebaseConfigured) return [];
-  return records(await getDocs(collection(firestore, COLLECTIONS.teams)));
+  return recentRecords("teams");
 }
 
 // "Online now": a coach's app marks their team active every few minutes.
@@ -309,9 +331,7 @@ export async function savePublicProfile(ownerId, role, data) {
 
 export async function loadPublicProfiles() {
   if (!firebaseConfigured) return [];
-  return records(
-    await getDocs(collection(firestore, COLLECTIONS.publicProfiles)),
-  );
+  return recentRecords("publicProfiles");
 }
 
 export async function saveAvailabilityPost(ownerId, team, values) {
@@ -332,9 +352,7 @@ export async function saveAvailabilityPost(ownerId, team, values) {
 
 export async function loadAvailabilityPosts() {
   if (!firebaseConfigured) return [];
-  return records(
-    await getDocs(collection(firestore, COLLECTIONS.availabilityPosts)),
-  );
+  return recentRecords("availabilityPosts");
 }
 
 export async function requestToJoinTeam(ownerId, team, profileId) {
@@ -412,9 +430,7 @@ export async function confirmCommunityGround(id, actorId) {
 
 export async function loadCommunityGrounds() {
   if (!firebaseConfigured) return [];
-  return records(
-    await getDocs(collection(firestore, COLLECTIONS.communityGrounds)),
-  );
+  return recentRecords("communityGrounds");
 }
 
 const expiryFor = (date) => {
@@ -475,9 +491,7 @@ export async function createOpportunityRecord(ownerId, team, values) {
 export async function loadOpportunities() {
   if (!firebaseConfigured) return [];
   const now = Date.now();
-  return records(
-    await getDocs(collection(firestore, COLLECTIONS.opportunities)),
-  ).map((item) => ({
+  return (await recentRecords("opportunities")).map((item) => ({
     ...item,
     status:
       item.status === "open" &&

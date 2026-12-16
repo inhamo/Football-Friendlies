@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - name: Firestore security rules tests
+        run: npm run test:rules
+      - name: App builds (Android and web)
+        run: |
+          npx expo export -p android --output-dir /tmp/android
+          npx expo export -p web --output-dir /tmp/web
+      - name: Dependency audit (shipped packages, critical only)
+        run: npm audit --omit=dev --audit-level=critical
