@@ -12,4 +12,10 @@ const extra = skip.map((dir) => new RegExp("^" + esc(path.join(__dirname, dir)) 
 const existing = config.resolver.blockList;
 config.resolver.blockList = [].concat(existing || [], extra);
 
+// Keep exported assets out of "node_modules" folders (Cloudflare Pages skips them).
+config.transformer.assetPlugins = [].concat(
+  config.transformer.assetPlugins || [],
+  path.join(__dirname, "scripts", "metro-asset-path.js")
+);
+
 module.exports = config;
