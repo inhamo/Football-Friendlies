@@ -19681,7 +19681,7 @@ const rk = StyleSheet.create({
   posText: { fontSize: 15, fontFamily: F.black, color: C.redDark },
   name: { fontSize: 15, lineHeight: 19, fontFamily: F.bold, color: C.ink },
   sub: { fontSize: 14, fontFamily: F.medium, color: C.muted },
-  cell: { fontVariant: ["tabular-nums"], width: 26, textAlign: "center", fontSize: 15, fontFamily: F.medium, color: C.muted },
+  cell: { fontVariant: ["tabular-nums"], width: 34, textAlign: "center", fontSize: 15, fontFamily: F.medium, color: C.muted },
   points: { fontVariant: ["tabular-nums"], minWidth: 32, textAlign: "center", fontSize: 18, fontFamily: F.black, color: C.redDark },
   open: { flex: 1, fontSize: 16, fontFamily: F.medium, color: C.muted },
 });
