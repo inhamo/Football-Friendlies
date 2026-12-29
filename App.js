@@ -17897,7 +17897,7 @@ function App() {
         <View style={s.guestBar}>
           <View style={s.guestBarIdentity}>
             <Ionicons name="sparkles-outline" size={16} color={C.gold} />
-            <AppText style={s.guestBarText} numberOfLines={1}>Join free and get on the table</AppText>
+            <AppText style={s.guestBarText} numberOfLines={1}>{sportKind === "team" ? "Join free and get on the table" : "Join free and play near you"}</AppText>
           </View>
           <Pressable
             onPress={() => setAuthOpen(true)}
