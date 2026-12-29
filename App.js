@@ -5,15 +5,14 @@ import {
   StyleSheet,
   ScrollView,
   Image,
-  Pressable,
   Modal,
   TextInput,
   StatusBar,
   Animated,
   AccessibilityInfo,
-  Alert,
   PanResponder,
   ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Linking,
@@ -47,7 +46,7 @@ import GroundMap from "./components/GroundMap";
 import PlaceMap from "./components/PlaceMap";
 import SportLoader from "./components/SportLoader";
 import { BOOKABLE_PLACES } from "./services/bookablePlaces";
-import { calendarLink, dateForMessage, dayLabel, gameFromUrl, gameLink, isPast, nextDays } from "./services/games";
+import { calendarLink, dateForMessage, dayKey, dayLabel, gameFromUrl, gameLink, isPast, nextDays } from "./services/games";
 import { installGlobalCrashHandler, reportCrash } from "./services/crashReport";
 import * as AppleAuthentication from "expo-apple-authentication";
 import {
@@ -55,6 +54,11 @@ import {
   googleSignInAvailable,
 } from "./services/socialSignIn";
 import DateField from "./components/DateField";
+import { Alert, DialogHost, toast } from "./components/Dialog";
+import { clearDraft, useDraftState, useKeptDraft } from "./services/drafts";
+import { useBackLayer } from "./services/backLayer";
+import { Pressable } from "./components/Press";
+import { plainError } from "./services/plainError";
 import {
   fallbackCities,
   fallbackCountries,
@@ -228,6 +232,8 @@ const C = {
   green: "#1E7B3C",
   gold: "#E5B611",
   danger: "#B3121F",
+  // the third colour has one job: "this is you" and "this is new"
+  you: "#F2542D",
   shell: "#071433",
   shellRaised: "#13306E",
   shellLine: "#1F3B7A",
@@ -250,6 +256,7 @@ function AppText({ style, children, maxSize, ...props }) {
   const flat = StyleSheet.flatten(style) || {};
   const size = Math.min(readableSize(flat.fontSize, big), maxSize || 999);
   const fix = { fontSize: size };
+  if (Platform.OS === "web" && size >= 20) fix.textWrap = "balance";
   if (flat.lineHeight && flat.fontSize) fix.lineHeight = Math.round((flat.lineHeight * size) / flat.fontSize);
   else if (flat.lineHeight && flat.lineHeight < size * 1.15) fix.lineHeight = Math.round(size * 1.3);
   if (flat.letterSpacing && flat.letterSpacing > 0.6) fix.letterSpacing = 0.3;
@@ -262,6 +269,8 @@ function AppText({ style, children, maxSize, ...props }) {
   );
 }
 
+// New Android phones no longer shrink the page for the keyboard, so both do it here.
+const KEYBOARD_MOVES = Platform.OS === "web" ? undefined : "padding";
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 function useReducedMotionPreference() {
@@ -291,9 +300,10 @@ function MotionPressable({ style, onPressIn, onPressOut, children, ...props }) {
       pressScale.setValue(1);
       return;
     }
-    Animated.timing(pressScale, {
+    Animated.spring(pressScale, {
       toValue,
-      duration,
+      speed: duration < 130 ? 60 : 22,
+      bounciness: duration < 130 ? 0 : 9,
       useNativeDriver: Platform.OS !== "web",
     }).start();
   };
@@ -301,7 +311,7 @@ function MotionPressable({ style, onPressIn, onPressOut, children, ...props }) {
     <AnimatedPressable
       {...props}
       onPressIn={(event) => {
-        settle(0.97, 110);
+        settle(0.96, 110);
         onPressIn?.(event);
       }}
       onPressOut={(event) => {
@@ -689,7 +699,7 @@ function SignOutAction({ onSignOut, compact = false }) {
       accessibilityRole="button"
       accessibilityLabel="Sign out of Grassroots"
     >
-      <Ionicons name="log-out-outline" size={20} color={C.white} />
+      <Ionicons name="log-out-outline" size={20} color={C.danger} />
       <View style={{ flex: 1 }}>
         <AppText style={s.moreSignOutTitle}>Sign out</AppText>
         <AppText style={s.moreSignOutCopy}>Return to the sign-in screen</AppText>
@@ -1420,6 +1430,7 @@ function BrandHeader({
 }
 
 function NotificationInbox({ notifications = [], onClear, close }) {
+  useBackLayer(close);
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: 32 }}>
       <View style={s.subHeader}>
@@ -1658,6 +1669,7 @@ function CommunityMatchSheet({ match, close }) {
 }
 
 function PostAvailabilityFlow({ close, team, onPublish, matches = [] }) {
+  useBackLayer(close);
   const [post, setPost] = usePersistentState(
     `friendlies-team-availability-${team?.id || "draft"}`,
     { date: "", days: [], time: "", venue: "", published: false },
@@ -1846,7 +1858,7 @@ function PostAvailabilityFlow({ close, team, onPublish, matches = [] }) {
             } catch (error) {
               showActionError(
                 "Availability was not published.",
-                error?.message || "The save request did not reach the service.",
+                plainError(error) || "The save request did not reach the service.",
                 "Check the date, time and connection, then publish again.",
               );
             } finally {
@@ -2149,7 +2161,7 @@ function TeamHub({
     return (
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior={KEYBOARD_MOVES}
       >
         <View style={s.subHeader}>
           <Pressable
@@ -2229,7 +2241,7 @@ function TeamHub({
               } catch (error) {
                 showActionError(
                   "The message was not sent.",
-                  error?.message || "The chat connection did not complete the send.",
+                  plainError(error) || "The chat connection did not complete the send.",
                   "Check your connection and press Send again.",
                 );
               } finally {
@@ -2924,6 +2936,7 @@ function RecordMatchWizardV2({ match, close, finish, onSaved }) {
 }
 
 function MatchFlowScreen({ match, close, finish, onSaved }) {
+  useBackLayer(close);
   return (
     <RecordMatchWizardV2
       match={match}
@@ -3194,6 +3207,7 @@ function FixtureAccountabilityScreen({
   onReportNoShow,
   onRespondNoShow,
 }) {
+  useBackLayer(close);
   const [reason, setReason] = useState("Rain");
   const [details, setDetails] = useState("");
   const [proposedDate, setProposedDate] = useState(match.matchDate || "");
@@ -3237,7 +3251,7 @@ function FixtureAccountabilityScreen({
     } catch (error) {
       showActionError(
         "The fixture was not updated.",
-        error?.message || "The update request did not finish.",
+        plainError(error) || "The update request did not finish.",
         "Review the fixture details and try the update again.",
       );
     } finally {
@@ -3714,7 +3728,7 @@ function PostMatchFeedback({ match, close, onSave }) {
             } catch (error) {
               showActionError(
                 "The feedback was not saved.",
-                error?.message || "The save request did not finish.",
+                plainError(error) || "The save request did not finish.",
                 "Keep this screen open and submit the feedback again.",
               );
             } finally {
@@ -4091,7 +4105,7 @@ function CommunityMatches({
                 setResultSaveState("idle");
                 showActionError(
                   "The result was not confirmed.",
-                  error?.message || "The confirmation request did not finish.",
+                  plainError(error) || "The confirmation request did not finish.",
                   "Check the displayed score, then confirm it again.",
                 );
               } finally {
@@ -4198,7 +4212,7 @@ function CommunityMatches({
                     setResultSaveState("idle");
                     showActionError(
                       "The score correction was not sent.",
-                      error?.message || "The correction request did not finish.",
+                      plainError(error) || "The correction request did not finish.",
                       "Check the corrected score and reason, then send it again.",
                     );
                   } finally {
@@ -4342,7 +4356,7 @@ function CommunityMatches({
     return (
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior={KEYBOARD_MOVES}
       >
         <View style={s.subHeader}>
           <Pressable onPress={() => setCaptainChat(null)}>
@@ -4478,7 +4492,7 @@ function CommunityMatches({
                     } catch (error) {
                       showActionError(
                         "The referee request was not sent.",
-                        error?.message || "The request did not finish.",
+                        plainError(error) || "The request did not finish.",
                         "Check the selected referee and connection, then send again.",
                       );
                     }
@@ -4643,7 +4657,7 @@ function CommunityMatches({
                               } catch (error) {
                                 showActionError(
                                   "The game chat did not open.",
-                                  error?.message || "The logistics room is not ready yet.",
+                                  plainError(error) || "The logistics room is not ready yet.",
                                   "Return to the match and open Game chat again.",
                                 );
                               }
@@ -5142,6 +5156,7 @@ function ChallengeWizard({
   matches = [],
 }) {
   const [step, setStep] = useState(1);
+  useBackLayer(() => (step > 1 && step < 4 ? setStep(step - 1) : close()));
   const [day, setDay] = useState(
     existingRequest?.terms?.day ||
       availability?.date ||
@@ -5509,7 +5524,7 @@ function ChallengeWizard({
               } catch (error) {
                 showActionError(
                   "The match request was not sent.",
-                  error?.message || "The request did not finish.",
+                  plainError(error) || "The request did not finish.",
                   "Review the date, venue and terms, then send it again.",
                 );
               } finally {
@@ -5624,6 +5639,7 @@ function FriendlyFinder({
   matches = [],
   availabilityPosts = [],
 }) {
+  useBackLayer(close);
   const [day, setDay] = useState("Sunday");
   const [time, setTime] = useState("Morning");
   const [venue, setVenue] = useState("Either");
@@ -7349,30 +7365,41 @@ function CreateLeagueScreen({
   publicProfiles = [],
   team,
 }) {
-  const [name, setName] = useState("");
+  useBackLayer(close);
+  const draftKey = "league";
+  useKeptDraft(draftKey, () =>
+    toast("We kept what you wrote.", {
+      label: "Start again",
+      run: () => {
+        clearDraft(draftKey);
+        close(false);
+      },
+    }),
+  );
+  const [name, setName] = useDraftState(draftKey, "name", "");
   const [competitionCategory] = useState(footballCategory(team));
-  const [competitionType, setCompetitionType] = useState("Round robin");
-  const [fixtureCycle, setFixtureCycle] = useState("Play once");
-  const [format, setFormat] = useState("11 a side");
-  const [startDate, setStartDate] = useState("");
-  const [kickoffStart, setKickoffStart] = useState("15:00");
-  const [schedulePace, setSchedulePace] = useState("Every 7 days");
-  const [customScheduleDays, setCustomScheduleDays] = useState("");
-  const [baseVenue, setBaseVenue] = useState("");
-  const [venueCount, setVenueCount] = useState("1");
-  const [matchDuration, setMatchDuration] = useState("60");
-  const [minimumRest, setMinimumRest] = useState("30");
-  const [visibility, setVisibility] = useState("Public");
-  const [maxTeams, setMaxTeams] = useState("12");
-  const [joiningFee, setJoiningFee] = useState("");
-  const [sponsor, setSponsor] = useState("");
-  const [maxSponsors, setMaxSponsors] = useState("3");
-  const [preferAppCreators, setPreferAppCreators] = useState(true);
-  const [rulesPreset, setRulesPreset] = useState("Community standard");
-  const [rules, setRules] = useState("");
+  const [competitionType, setCompetitionType] = useDraftState(draftKey, "competitionType", "Round robin");
+  const [fixtureCycle, setFixtureCycle] = useDraftState(draftKey, "fixtureCycle", "Play once");
+  const [format, setFormat] = useDraftState(draftKey, "format", "11 a side");
+  const [startDate, setStartDate] = useDraftState(draftKey, "startDate", "");
+  const [kickoffStart, setKickoffStart] = useDraftState(draftKey, "kickoffStart", "15:00");
+  const [schedulePace, setSchedulePace] = useDraftState(draftKey, "schedulePace", "Every 7 days");
+  const [customScheduleDays, setCustomScheduleDays] = useDraftState(draftKey, "customScheduleDays", "");
+  const [baseVenue, setBaseVenue] = useDraftState(draftKey, "baseVenue", "");
+  const [venueCount, setVenueCount] = useDraftState(draftKey, "venueCount", "1");
+  const [matchDuration, setMatchDuration] = useDraftState(draftKey, "matchDuration", "60");
+  const [minimumRest, setMinimumRest] = useDraftState(draftKey, "minimumRest", "30");
+  const [visibility, setVisibility] = useDraftState(draftKey, "visibility", "Public");
+  const [maxTeams, setMaxTeams] = useDraftState(draftKey, "maxTeams", "12");
+  const [joiningFee, setJoiningFee] = useDraftState(draftKey, "joiningFee", "");
+  const [sponsor, setSponsor] = useDraftState(draftKey, "sponsor", "");
+  const [maxSponsors, setMaxSponsors] = useDraftState(draftKey, "maxSponsors", "3");
+  const [preferAppCreators, setPreferAppCreators] = useDraftState(draftKey, "preferAppCreators", true);
+  const [rulesPreset, setRulesPreset] = useDraftState(draftKey, "rulesPreset", "Community standard");
+  const [rules, setRules] = useDraftState(draftKey, "rules", "");
   const [invite, setInvite] = useState("");
-  const [invited, setInvited] = useState([]);
-  const [awards, setAwards] = useState([
+  const [invited, setInvited] = useDraftState(draftKey, "invited", []);
+  const [awards, setAwards] = useDraftState(draftKey, "awards", [
     { id: "champions", label: "Champions", amount: "" },
     { id: "runners-up", label: "Runners up", amount: "" },
     {
@@ -7826,12 +7853,13 @@ function CreateLeagueScreen({
                 invited,
                 invitedUserIds: invited.map((item) => item.ownerId),
               });
-              Alert.alert("Competition created", `${name.trim()} is ready.`);
+              clearDraft(draftKey);
+      Alert.alert("Competition created", `${name.trim()} is ready.`);
               close();
             } catch (error) {
               showActionError(
                 "The competition was not created.",
-                error?.message || "The competition details could not be saved.",
+                plainError(error) || "The competition details could not be saved.",
                 "Check the required details and connection, then create it again.",
               );
             } finally {
@@ -8574,37 +8602,47 @@ const CREATE_TEAM_STEPS = [
 ];
 
 function CreateTeamScreenV2({ close, onCreateTeam }) {
+  const draftKey = "team";
+  useKeptDraft(draftKey, () =>
+    toast("We kept what you wrote.", {
+      label: "Start again",
+      run: () => {
+        clearDraft(draftKey);
+        close(false);
+      },
+    }),
+  );
   const [step, setStep] = useState(0);
   const facet = useContext(SportContext);
   const facetSport =
     facet.sport && sportInfo(facet.sport).kind === "team" ? facet.sport : null;
-  const [sport, setSport] = useState(facetSport || DEFAULT_SPORT);
-  const [teamName, setTeamName] = useState("");
-  const [coachName, setCoachName] = useState("");
-  const [location, setLocation] = useState(() =>
+  const [sport, setSport] = useDraftState(draftKey, "sport", facetSport || DEFAULT_SPORT);
+  const [teamName, setTeamName] = useDraftState(draftKey, "teamName", "");
+  const [coachName, setCoachName] = useDraftState(draftKey, "coachName", "");
+  const [location, setLocation] = useDraftState(draftKey, "location", () =>
     facet.place && !facet.place.guess
       ? { country: facet.place.country, province: facet.place.province || facet.place.city, city: facet.place.city, suburb: facet.place.suburb || "" }
       : savedTeamLocation(),
   );
-  const [ageGroup, setAgeGroup] = useState("Senior");
-  const [teamCategory, setTeamCategory] = useState("Men's");
-  const [sponsor, setSponsor] = useState("");
-  const [groundCoordinate, setGroundCoordinate] = useState(() =>
+  const [ageGroup, setAgeGroup] = useDraftState(draftKey, "ageGroup", "Senior");
+  const [teamCategory, setTeamCategory] = useDraftState(draftKey, "teamCategory", "Men's");
+  const [sponsor, setSponsor] = useDraftState(draftKey, "sponsor", "");
+  const [groundCoordinate, setGroundCoordinate] = useDraftState(draftKey, "groundCoordinate", () =>
     Number.isFinite(facet.place?.latitude)
       ? { latitude: facet.place.latitude, longitude: facet.place.longitude }
       : { latitude: -17.8249, longitude: 31.053 },
   );
-  const [groundTouched, setGroundTouched] = useState(false);
-  const [badgeColor, setBadgeColor] = useState(C.red);
-  const [badgeShape, setBadgeShape] = useState(0);
-  const [kits, setKits] = useState([null, null, null]);
+  const [groundTouched, setGroundTouched] = useDraftState(draftKey, "groundTouched", false);
+  const [badgeColor, setBadgeColor] = useDraftState(draftKey, "badgeColor", C.red);
+  const [badgeShape, setBadgeShape] = useDraftState(draftKey, "badgeShape", 0);
+  const [kits, setKits] = useDraftState(draftKey, "kits", [null, null, null]);
   const [activeKit, setActiveKit] = useState(null);
-  const [draftKit, setDraftKit] = useState({
+  const [draftKit, setDraftKit] = useDraftState(draftKey, "draftKit", {
     pattern: "Stripes",
     primary: C.red,
     accent: C.gold,
   });
-  const [lookTouched, setLookTouched] = useState(false);
+  const [lookTouched, setLookTouched] = useDraftState(draftKey, "lookTouched", false);
   const [saved, setSaved] = useState(false);
   const [savedTeamName, setSavedTeamName] = useState("");
   const [saving, setSaving] = useState(false);
@@ -8652,6 +8690,7 @@ function CreateTeamScreenV2({ close, onCreateTeam }) {
     scrollRef.current?.scrollTo?.({ y: 0, animated: false });
   };
   const goBack = () => (step === 0 ? close() : goTo(step - 1));
+  useBackLayer(() => (saved ? close() : goBack()));
   const goNext = () => {
     if (!stepReady) return;
     goTo(step + 1);
@@ -8743,6 +8782,7 @@ function CreateTeamScreenV2({ close, onCreateTeam }) {
         kits,
         ground: { name: "", coordinate: groundCoordinate, pinned: groundTouched },
       });
+      clearDraft(draftKey);
       setSavedTeamName(submittedTeamName);
       setSaved(true);
     } catch (error) {
@@ -8820,7 +8860,7 @@ function CreateTeamScreenV2({ close, onCreateTeam }) {
   return (
     <KeyboardAvoidingView
       style={{ flex: 1 }}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      behavior={KEYBOARD_MOVES}
     >
       <View style={s.subHeader}>
         <Pressable
@@ -9216,6 +9256,7 @@ function CreateTeamScreenV2({ close, onCreateTeam }) {
 }
 
 function TeamSettingsScreen({ team, close, onUpdateTeam }) {
+  useBackLayer(close);
   const onDeleteTeam = useContext(DeleteTeamContext);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(team.name || "");
@@ -10141,6 +10182,7 @@ function MoreDetail({
   onStartPlayerChat,
   matches = [],
 }) {
+  useBackLayer(close);
   const [preferences, setPreferences] = useState({
     requests: true,
     squad: true,
@@ -10279,7 +10321,7 @@ function MoreDetail({
     return (
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior={KEYBOARD_MOVES}
       >
         <View style={s.subHeader}>
           <Pressable onPress={() => setSelectedConversation(null)}>
@@ -10397,7 +10439,7 @@ function MoreDetail({
               } catch (error) {
                 showActionError(
                   "The message was not sent.",
-                  error?.message || "The chat connection did not complete the send.",
+                  plainError(error) || "The chat connection did not complete the send.",
                   "Check your connection and press Send again.",
                 );
               } finally {
@@ -11257,7 +11299,7 @@ function MoreDetail({
                         onJoinLeague(item).catch((error) =>
                           showActionError(
                             "The team did not join the competition.",
-                            error?.message || "The join request did not finish.",
+                            plainError(error) || "The join request did not finish.",
                             "Check eligibility and available places, then join again.",
                           ),
                         )
@@ -12061,7 +12103,7 @@ function GrassrootsHub({
                       .catch((error) =>
                         showActionError(
                           "The ground was not confirmed.",
-                          error?.message || "The confirmation did not finish.",
+                          plainError(error) || "The confirmation did not finish.",
                           "Check that you are nearby, then confirm the ground again.",
                         ),
                       )
@@ -12811,7 +12853,7 @@ function GrassrootsHub({
                             .catch((error) =>
                               showActionError(
                                 "The question was not sent.",
-                                error?.message || "The conversation could not be opened.",
+                                plainError(error) || "The conversation could not be opened.",
                                 "Check your connection and send the question again.",
                               ),
                             )
@@ -13100,7 +13142,7 @@ function More({
           accessibilityRole="button"
           accessibilityLabel="Sign out of Grassroots"
         >
-          <Ionicons name="log-out-outline" size={20} color={C.white} />
+          <Ionicons name="log-out-outline" size={20} color={C.danger} />
           <View style={{ flex: 1 }}>
             <AppText style={s.moreSignOutTitle}>Sign out</AppText>
             <AppText style={s.moreSignOutCopy}>
@@ -13141,13 +13183,14 @@ function AuthGateway({
   const [mode, setMode] = useState(canClose ? "signup" : "welcome");
   const [role, setRole] = useState("Player");
   const [contactMethod, setContactMethod] = useState("phone");
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phoneNumber, setPhoneNumber] = useState("");
-  const [phoneCountry, setPhoneCountry] = useState(() => guessPlace()?.iso || "ZW");
+  const [name, setName] = useDraftState("signup", "name", "");
+  const [email, setEmail] = useDraftState("signup", "email", "");
+  const [phoneNumber, setPhoneNumber] = useDraftState("signup", "phoneNumber", "");
+  const [phoneCountry, setPhoneCountry] = useDraftState("signup", "phoneCountry", () => guessPlace()?.iso || "ZW");
   const [choosingCountry, setChoosingCountry] = useState(false);
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  useBackLayer(canClose ? onClose : mode !== "welcome" ? () => setMode("welcome") : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const setAuthError = (message) => setError(message);
@@ -13172,7 +13215,7 @@ function AuthGateway({
       const session = await signInWithProvider(kind, accountRole || "Player");
       if (session) onAuthenticated(session, intent);
     } catch (problem) {
-      setAuthError(problem?.message || "Sign-in did not finish. Try again.");
+      setAuthError(plainError(problem) || "Sign-in did not finish. Try again.");
     } finally {
       setBusy(false);
     }
@@ -13308,7 +13351,7 @@ function AuthGateway({
       <StatusBar barStyle="dark-content" />
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior={KEYBOARD_MOVES}
       >
         <ScrollView
           contentContainerStyle={s.authFormScreen}
@@ -13520,8 +13563,10 @@ function RoleHeader({ role, title }) {
 }
 
 function RoleAction({ icon, title, copy, action, label, complete, style }) {
+  const opens = Boolean(action) && label === "OPEN";
+  const Row = opens ? Pressable : View;
   return (
-    <View style={[s.roleActionRow, style]}>
+    <Row style={[s.roleActionRow, style]} {...(opens ? { onPress: action, accessibilityRole: "button", accessibilityLabel: title } : {})}>
       <View style={s.roleActionIcon}>
         <Ionicons name={icon} size={21} color={complete ? C.green : C.red} />
       </View>
@@ -13529,7 +13574,9 @@ function RoleAction({ icon, title, copy, action, label, complete, style }) {
         <AppText style={s.team}>{title}</AppText>
         <AppText style={s.meta}>{copy}</AppText>
       </View>
-      {action ? (
+      {opens ? (
+        <Ionicons name="chevron-forward" size={20} color={C.muted} />
+      ) : action ? (
         <Pressable
           onPress={action}
           style={[s.roleMiniButton, complete && s.roleMiniButtonDone]}
@@ -13537,7 +13584,7 @@ function RoleAction({ icon, title, copy, action, label, complete, style }) {
           <AppText style={s.roleMiniButtonText}>{label}</AppText>
         </Pressable>
       ) : null}
-    </View>
+    </Row>
   );
 }
 
@@ -14871,7 +14918,7 @@ function RefereeAssignments({ data, update, assignments = [], onRespond, rating 
                   } catch (error) {
                     showActionError(
                       "The referee appointment was not accepted.",
-                      error?.message || "The appointment update did not finish.",
+                      plainError(error) || "The appointment update did not finish.",
                       "Check the fixture and connection, then accept again.",
                     );
                   } finally {
@@ -14943,7 +14990,7 @@ function PlayerAppearanceEntry({ data, update, close }) {
   return (
     <KeyboardAvoidingView
       style={{ flex: 1 }}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      behavior={KEYBOARD_MOVES}
     >
       <ScrollView
         keyboardShouldPersistTaps="handled"
@@ -15322,7 +15369,7 @@ function RoleWorkspace({
       return (
         <KeyboardAvoidingView
           style={{ flex: 1 }}
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          behavior={KEYBOARD_MOVES}
         >
           <View style={s.subHeader}>
             <Pressable onPress={() => setSelectedPrivateChat(null)}>
@@ -15539,7 +15586,7 @@ function RoleWorkspace({
                 } catch (error) {
                   showActionError(
                     "The message was not sent.",
-                    error?.message || "The chat connection did not complete the send.",
+                    plainError(error) || "The chat connection did not complete the send.",
                     "Check your connection and press Send again.",
                   );
                 } finally {
@@ -15845,11 +15892,9 @@ function RoleWorkspace({
             action={() => onOpenPublicRoute("privacy")}
             label="OPEN"
           />
+          <SignOutAction onSignOut={onSignOut} />
           </View>
         </ScrollView>
-        <View style={s.roleMoreFooter}>
-          <SignOutAction onSignOut={onSignOut} compact />
-        </View>
       </View>
     );
   return (
@@ -15938,6 +15983,25 @@ function App() {
   const [placeAsked, setPlaceAsked] = useState(false);
   const [placePickerOpen, setPlacePickerOpen] = useState(false);
   const [placeFormOpen, setPlaceFormOpen] = useState(false);
+  const [listsReady, setListsReady] = useState(false);
+  useEffect(() => {
+    let active = true;
+    AsyncStorage.getItem("grassroots.lists")
+      .then((text) => {
+        const kept = JSON.parse(text || "null");
+        if (!active || !kept) return;
+        setDiscoverableTeams((now) => (now.length ? now : kept.teams || []));
+        setLeagues((now) => (now.length ? now : kept.leagues || []));
+        setCommunityGrounds((now) => (now.length ? now : kept.grounds || []));
+        if (kept.teams?.length) setListsReady(true);
+      })
+      .catch(() => {});
+    const timer = setTimeout(() => setListsReady(true), 9000);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, []);
   const [gameStart, setGameStart] = useState(undefined);
   const [invite, setInvite] = useState(() =>
     Platform.OS === "web" ? gameFromUrl(globalThis.location?.href) : null,
@@ -16217,6 +16281,12 @@ function App() {
           if (savedGrounds) setCommunityGrounds(savedGrounds);
           if (savedOpportunities) setOpportunities(savedOpportunities);
           if (savedMatchReviews) setMatchReviews(savedMatchReviews);
+          setListsReady(true);
+          if (teams)
+            AsyncStorage.setItem(
+              "grassroots.lists",
+              JSON.stringify({ teams: teams.slice(0, 150), leagues: (savedLeagues || []).slice(0, 60), grounds: (savedGrounds || []).slice(0, 100) }),
+            ).catch(() => {});
           const membership = (memberships || []).find(
             (item) => item.status === "active" && item.teamId,
           );
@@ -16678,6 +16748,7 @@ function App() {
     }
   };
   const enterAccount = (session, options) => {
+    clearDraft("signup");
     setAuthSession(session);
     setHasRole(true);
     AsyncStorage.setItem("grassroots.hasRole", "1").catch(() => {});
@@ -16777,7 +16848,7 @@ function App() {
       } catch (problem) {
         showActionError(
           "The team was not deleted.",
-          problem?.message || "The delete did not finish.",
+          plainError(problem) || "The delete did not finish.",
           "Check your connection and try again.",
         );
       }
@@ -16799,7 +16870,7 @@ function App() {
     } catch (problem) {
       showActionError(
         "Your account was not deleted.",
-        problem?.message || "The delete did not finish.",
+        plainError(problem) || "The delete did not finish.",
         "Check your connection and try again.",
       );
     }
@@ -16857,9 +16928,9 @@ function App() {
   };
   // The same five tabs for everyone; Rankings never moves.
   const teamNav = [
+    ["Home", "home-outline"],
     ["Rankings", "podium-outline"],
     ["Teams", "shield-outline"],
-    ["Home", "home"],
     ["Matches", "calendar-outline"],
     ["More", "ellipsis-horizontal"],
   ];
@@ -16867,11 +16938,11 @@ function App() {
     item[0] === "Teams" ? ["Appointments", "flag-outline", "Requests"] : item,
   );
   const facetNav = [
+    ["Home", "home-outline"],
     sportKind === "partner"
       ? ["Partners", "people-outline"]
       : ["Groups", "people-circle-outline"],
     ["Coaches", "ribbon-outline"],
-    ["Home", "home"],
     ["Chat", "chatbubbles-outline"],
     ["More", "ellipsis-horizontal"],
   ];
@@ -17853,12 +17924,6 @@ function App() {
               />
             ),
         };
-  // an extra history step, so Back closes the page instead of leaving
-  const openOver = (show) => {
-    if (Platform.OS === "web")
-      globalThis.history?.pushState?.({ tabDepth: tabTrail.current.length }, "");
-    show();
-  };
   const sportSpace = {
     sport: activeSport,
     openPicker: () => setSportPickerOpen(true),
@@ -17869,11 +17934,12 @@ function App() {
     changeMode,
     leaveMode,
     mode: roleNow,
+    listsReady,
     startTeam: () => changeMode("Coach", "Teams"),
     grounds: communityGrounds,
     addPlace: () =>
-      authSession.type === "guest" ? setAuthOpen(true) : openOver(() => setPlaceFormOpen(true)),
-    makeGame: (spot) => openOver(() => setGameStart(spot || null)),
+      authSession.type === "guest" ? setAuthOpen(true) : setPlaceFormOpen(true),
+    makeGame: (spot) => setGameStart(spot || null),
   };
   if (gameStart !== undefined || placeFormOpen)
     return (
@@ -17954,52 +18020,7 @@ function App() {
       </RoleBarContext.Provider>
       </DeleteTeamContext.Provider>
       </DeleteAccountContext.Provider>
-      <View style={s.bottomNav}>
-        {navItems.map((x) => {
-          const active = tab === x[0];
-          const home = x[0] === "Home";
-          return (
-            <MotionPressable
-              key={x[0]}
-              accessibilityRole="tab"
-              accessibilityLabel={x[0]}
-              accessibilityState={{ selected: active }}
-              onPress={() => openTab(x[0])}
-              style={[
-                s.navItem,
-                active && !home && s.navItemActive,
-                home && s.homeNavItem,
-              ]}
-            >
-              {home ? (
-                <View
-                  style={[s.homeNavCircle, active && s.homeNavCircleActive]}
-                >
-                  <Ionicons name="home" size={24} color={C.redDark} />
-                </View>
-              ) : (
-                <Ionicons
-                  name={x[1]}
-                  size={21}
-                  color={active ? C.gold : C.shellMuted}
-                />
-              )}
-              <AppText
-                maxSize={14}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                style={[
-                  s.navText,
-                  active && s.navTextActive,
-                  home && s.homeNavText,
-                ]}
-              >
-                {x[2] || x[0]}
-              </AppText>
-            </MotionPressable>
-          );
-        })}
-      </View>
+      <Dock items={navItems} tab={tab} onOpen={openTab} />
     </SafeAreaView>
     </SportContext.Provider>
   );
@@ -18073,13 +18094,24 @@ const COACH_PROMISE = [
 ];
 
 function TrainerForm({ initial, defaultSport, profileName, onSave, close }) {
-  const [name, setName] = useState(initial?.name || profileName || "");
-  const [sports, setSports] = useState(initial?.sports || (defaultSport ? [defaultSport] : []));
-  const [area, setArea] = useState(initial?.area || "");
-  const [price, setPrice] = useState(initial?.price || "");
-  const [qualification, setQualification] = useState(initial?.qualification || "");
-  const [bio, setBio] = useState(initial?.bio || "");
-  const [promise, setPromise] = useState(initial?.safeguardingPledge === true);
+  useBackLayer(close);
+  const draftKey = initial ? null : "trainer";
+  useKeptDraft(draftKey, () =>
+    toast("We kept what you wrote.", {
+      label: "Start again",
+      run: () => {
+        clearDraft(draftKey);
+        close(false);
+      },
+    }),
+  );
+  const [name, setName] = useDraftState(draftKey, "name", initial?.name || profileName || "");
+  const [sports, setSports] = useDraftState(draftKey, "sports", initial?.sports || (defaultSport ? [defaultSport] : []));
+  const [area, setArea] = useDraftState(draftKey, "area", initial?.area || "");
+  const [price, setPrice] = useDraftState(draftKey, "price", initial?.price || "");
+  const [qualification, setQualification] = useDraftState(draftKey, "qualification", initial?.qualification || "");
+  const [bio, setBio] = useDraftState(draftKey, "bio", initial?.bio || "");
+  const [promise, setPromise] = useDraftState(draftKey, "promise", initial?.safeguardingPledge === true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const save = async () => {
@@ -18091,19 +18123,20 @@ function TrainerForm({ initial, defaultSport, profileName, onSave, close }) {
     setSaving(true);
     try {
       await onSave({ name, sports, area, price, qualification, bio, safeguardingPledge: true });
+      clearDraft(draftKey);
       close(true);
     } catch (problem) {
       setError(
         problem?.code === "permission-denied"
           ? actionErrorText("You were not registered.", "Coaching is still being switched on.", "Try again later today.")
-          : problem?.message || "You were not registered. Try again.",
+          : plainError(problem) || "You were not registered. Try again.",
       );
     } finally {
       setSaving(false);
     }
   };
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={KEYBOARD_MOVES}>
       <View style={s.subHeader}>
         <Pressable onPress={() => close(false)} accessibilityRole="button" accessibilityLabel="Back" hitSlop={12}>
           <Ionicons name="arrow-back" size={25} />
@@ -18154,18 +18187,29 @@ function TrainerForm({ initial, defaultSport, profileName, onSave, close }) {
 }
 
 function ClassForm({ trainer, defaultSport, onSave, close }) {
+  useBackLayer(close);
   const firstSport = (trainer?.sports || []).includes(defaultSport) ? defaultSport : trainer?.sports?.[0] || DEFAULT_SPORT;
-  const [sport, setSport] = useState(firstSport);
-  const [title, setTitle] = useState("");
-  const [place, setPlace] = useState("");
-  const [area, setArea] = useState(trainer?.area || "");
-  const [days, setDays] = useState(["Sat"]);
-  const [time, setTime] = useState("08:00");
-  const [capacity, setCapacity] = useState("20");
-  const [price, setPrice] = useState(trainer?.price || "");
-  const [level, setLevel] = useState("Beginners");
-  const [ages, setAges] = useState("All ages");
-  const [notes, setNotes] = useState("");
+  const draftKey = "class";
+  useKeptDraft(draftKey, () =>
+    toast("We kept what you wrote.", {
+      label: "Start again",
+      run: () => {
+        clearDraft(draftKey);
+        close(false);
+      },
+    }),
+  );
+  const [sport, setSport] = useDraftState(draftKey, "sport", firstSport);
+  const [title, setTitle] = useDraftState(draftKey, "title", "");
+  const [place, setPlace] = useDraftState(draftKey, "place", "");
+  const [area, setArea] = useDraftState(draftKey, "area", trainer?.area || "");
+  const [days, setDays] = useDraftState(draftKey, "days", ["Sat"]);
+  const [time, setTime] = useDraftState(draftKey, "time", "08:00");
+  const [capacity, setCapacity] = useDraftState(draftKey, "capacity", "20");
+  const [price, setPrice] = useDraftState(draftKey, "price", trainer?.price || "");
+  const [level, setLevel] = useDraftState(draftKey, "level", "Beginners");
+  const [ages, setAges] = useDraftState(draftKey, "ages", "All ages");
+  const [notes, setNotes] = useDraftState(draftKey, "notes", "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const sportChoices = SPORTS.filter((item) => (trainer?.sports || []).includes(item.key));
@@ -18179,15 +18223,16 @@ function ClassForm({ trainer, defaultSport, onSave, close }) {
     setSaving(true);
     try {
       await onSave({ sport, title, place, area, days, time, capacity: spots, price, level, ages, notes });
+      clearDraft(draftKey);
       close(true);
     } catch (problem) {
-      setError(problem?.message || "The class was not posted. Try again.");
+      setError(plainError(problem) || "The class was not posted. Try again.");
     } finally {
       setSaving(false);
     }
   };
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={KEYBOARD_MOVES}>
       <View style={s.subHeader}>
         <Pressable onPress={() => close(false)} accessibilityRole="button" accessibilityLabel="Back" hitSlop={12}>
           <Ionicons name="arrow-back" size={25} />
@@ -18250,16 +18295,27 @@ function ClassForm({ trainer, defaultSport, onSave, close }) {
 }
 
 function PlaceForm({ defaultSports = [], onSave, close }) {
-  const [name, setName] = useState("");
-  const [area, setArea] = useState("");
-  const [landmark, setLandmark] = useState("");
-  const [sports, setSports] = useState(defaultSports);
-  const [placeType, setPlaceType] = useState("Open ground");
-  const [fee, setFee] = useState("Free");
-  const [price, setPrice] = useState("");
-  const [phone, setPhone] = useState("");
-  const [runsPlace, setRunsPlace] = useState(false);
-  const [pin, setPin] = useState(null);
+  useBackLayer(close);
+  const draftKey = "place";
+  useKeptDraft(draftKey, () =>
+    toast("We kept what you wrote.", {
+      label: "Start again",
+      run: () => {
+        clearDraft(draftKey);
+        close(false);
+      },
+    }),
+  );
+  const [name, setName] = useDraftState(draftKey, "name", "");
+  const [area, setArea] = useDraftState(draftKey, "area", "");
+  const [landmark, setLandmark] = useDraftState(draftKey, "landmark", "");
+  const [sports, setSports] = useDraftState(draftKey, "sports", defaultSports);
+  const [placeType, setPlaceType] = useDraftState(draftKey, "placeType", "Open ground");
+  const [fee, setFee] = useDraftState(draftKey, "fee", "Free");
+  const [price, setPrice] = useDraftState(draftKey, "price", "");
+  const [phone, setPhone] = useDraftState(draftKey, "phone", "");
+  const [runsPlace, setRunsPlace] = useDraftState(draftKey, "runsPlace", false);
+  const [pin, setPin] = useDraftState(draftKey, "pin", null);
   const [pinning, setPinning] = useState(false);
   const { place: here } = useContext(SportContext);
   const pinHere = async () => {
@@ -18270,7 +18326,7 @@ function PlaceForm({ defaultSports = [], onSave, close }) {
       setPin({ latitude: found.latitude, longitude: found.longitude });
       if (!area.trim()) setArea([found.suburb, found.city].filter(Boolean).join(", "));
     } catch (problem) {
-      setError(problem?.message || "We could not find you.");
+      setError(plainError(problem) || "We could not find you.");
     } finally {
       setPinning(false);
     }
@@ -18291,15 +18347,16 @@ function PlaceForm({ defaultSports = [], onSave, close }) {
     setSaving(true);
     try {
       await onSave({ name, area: fullArea, landmark, sports, placeType, fee: cost, phone: contact, runsPlace, ...(pin || {}), surface: placeType, access: fee === "Free" ? "Community use" : `Pay: ${cost}` });
+      clearDraft(draftKey);
       close(true);
     } catch (problem) {
-      setError(problem?.message || "The place was not added. Try again.");
+      setError(plainError(problem) || "The place was not added. Try again.");
     } finally {
       setSaving(false);
     }
   };
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={KEYBOARD_MOVES}>
       <View style={s.subHeader}>
         <Pressable onPress={() => close(false)} accessibilityRole="button" accessibilityLabel="Back" hitSlop={12}>
           <Ionicons name="arrow-back" size={25} />
@@ -18383,7 +18440,7 @@ function ClassCard({ item, currentUid, guest, onNeedAccount, onSetMembership, on
     try {
       await action();
     } catch (problem) {
-      setError(problem?.message || "That did not work. Try again.");
+      setError(plainError(problem) || "That did not work. Try again.");
     } finally {
       setBusy(false);
     }
@@ -18557,14 +18614,25 @@ function CoachCard({ trainer, classCount, currentUid, guest, onNeedAccount, onMe
 }
 
 function PartnerForm({ sport, initial, profileName, onSave, onDelete, close }) {
+  useBackLayer(close);
   const info = sportInfo(sport);
-  const [name, setName] = useState(initial?.name || profileName || "");
-  const [level, setLevel] = useState(initial?.level || "Beginner");
-  const [format, setFormat] = useState(initial?.format || "Either");
-  const [area, setArea] = useState(initial?.area || "");
-  const [days, setDays] = useState(initial?.days || ["Sat"]);
-  const [time, setTime] = useState(initial?.time || "07:00");
-  const [note, setNote] = useState(initial?.note || "");
+  const draftKey = initial ? null : `partner-${sport}`;
+  useKeptDraft(draftKey, () =>
+    toast("We kept what you wrote.", {
+      label: "Start again",
+      run: () => {
+        clearDraft(draftKey);
+        close(false);
+      },
+    }),
+  );
+  const [name, setName] = useDraftState(draftKey, "name", initial?.name || profileName || "");
+  const [level, setLevel] = useDraftState(draftKey, "level", initial?.level || "Beginner");
+  const [format, setFormat] = useDraftState(draftKey, "format", initial?.format || "Either");
+  const [area, setArea] = useDraftState(draftKey, "area", initial?.area || "");
+  const [days, setDays] = useDraftState(draftKey, "days", initial?.days || ["Sat"]);
+  const [time, setTime] = useDraftState(draftKey, "time", initial?.time || "07:00");
+  const [note, setNote] = useDraftState(draftKey, "note", initial?.note || "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const save = async () => {
@@ -18575,15 +18643,16 @@ function PartnerForm({ sport, initial, profileName, onSave, onDelete, close }) {
     setSaving(true);
     try {
       await onSave({ sport, name, level, format, area, days, time, note });
+      clearDraft(draftKey);
       close(true);
     } catch (problem) {
-      setError(problem?.message || "Not saved. Try again.");
+      setError(plainError(problem) || "Not saved. Try again.");
     } finally {
       setSaving(false);
     }
   };
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={KEYBOARD_MOVES}>
       <View style={s.subHeader}>
         <Pressable onPress={() => close(false)} accessibilityRole="button" accessibilityLabel="Back" hitSlop={12}>
           <Ionicons name="arrow-back" size={25} />
@@ -18688,19 +18757,30 @@ function PartnerCard({ post, mine, guest, onNeedAccount, onMessage, onEdit }) {
 }
 
 function GroupForm({ sport, profileName, onSave, close }) {
+  useBackLayer(close);
   const info = sportInfo(sport);
   const hint = GROUP_ACTIVITY_HINT[sport] || GROUP_ACTIVITY_HINT.fitness;
-  const [name, setName] = useState("");
-  const [organiserName, setOrganiserName] = useState(profileName || "");
-  const [place, setPlace] = useState("");
-  const [area, setArea] = useState("");
-  const [days, setDays] = useState(["Sat"]);
-  const [time, setTime] = useState("06:00");
-  const [activity, setActivity] = useState("");
-  const [pace, setPace] = useState("All levels");
-  const [price, setPrice] = useState("Free");
-  const [capacity, setCapacity] = useState("50");
-  const [notes, setNotes] = useState("");
+  const draftKey = `group-${sport}`;
+  useKeptDraft(draftKey, () =>
+    toast("We kept what you wrote.", {
+      label: "Start again",
+      run: () => {
+        clearDraft(draftKey);
+        close(false);
+      },
+    }),
+  );
+  const [name, setName] = useDraftState(draftKey, "name", "");
+  const [organiserName, setOrganiserName] = useDraftState(draftKey, "organiserName", profileName || "");
+  const [place, setPlace] = useDraftState(draftKey, "place", "");
+  const [area, setArea] = useDraftState(draftKey, "area", "");
+  const [days, setDays] = useDraftState(draftKey, "days", ["Sat"]);
+  const [time, setTime] = useDraftState(draftKey, "time", "06:00");
+  const [activity, setActivity] = useDraftState(draftKey, "activity", "");
+  const [pace, setPace] = useDraftState(draftKey, "pace", "All levels");
+  const [price, setPrice] = useDraftState(draftKey, "price", "Free");
+  const [capacity, setCapacity] = useDraftState(draftKey, "capacity", "50");
+  const [notes, setNotes] = useDraftState(draftKey, "notes", "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const save = async () => {
@@ -18714,15 +18794,16 @@ function GroupForm({ sport, profileName, onSave, close }) {
     setSaving(true);
     try {
       await onSave({ sport, name, organiserName, place, area, days, time, activity, pace, price, capacity: spots, notes });
+      clearDraft(draftKey);
       close(true);
     } catch (problem) {
-      setError(problem?.message || "The group was not started. Try again.");
+      setError(plainError(problem) || "The group was not started. Try again.");
     } finally {
       setSaving(false);
     }
   };
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={KEYBOARD_MOVES}>
       <View style={s.subHeader}>
         <Pressable onPress={() => close(false)} accessibilityRole="button" accessibilityLabel="Back" hitSlop={12}>
           <Ionicons name="arrow-back" size={25} />
@@ -18777,7 +18858,7 @@ function GroupCard({ item, currentUid, guest, onNeedAccount, onSetMembership, on
   const run = async (action) => {
     setError("");
     setBusy(true);
-    try { await action(); } catch (problem) { setError(problem?.message || "That did not work. Try again."); } finally { setBusy(false); }
+    try { await action(); } catch (problem) { setError(plainError(problem) || "That did not work. Try again."); } finally { setBusy(false); }
   };
   const share = () => {
     const lines = [
@@ -18881,6 +18962,7 @@ function SportIcon({ sport, size = 22, color = C.redDark }) {
 const SportContext = createContext({ sport: null, openPicker: null });
 
 function SportPickerScreen({ current, onPick, onClose }) {
+  useBackLayer(onClose);
   const { width } = useWindowDimensions();
   const columns = width >= 520 ? 4 : 3;
   return (
@@ -19000,6 +19082,7 @@ function PlaceSearch({ onPick }) {
 }
 
 function PlacePickerScreen({ current, firstTime, onPick, onClose }) {
+  useBackLayer(onClose);
   const [locating, setLocating] = useState(false);
   const [error, setError] = useState("");
   const useMyLocation = async () => {
@@ -19009,7 +19092,7 @@ function PlacePickerScreen({ current, firstTime, onPick, onClose }) {
     try {
       onPick(await locateMe());
     } catch (problem) {
-      setError(problem?.message || "We could not find you. Type your town instead.");
+      setError(plainError(problem) || "We could not find you. Type your town instead.");
       setLocating(false);
     }
   };
@@ -19159,7 +19242,7 @@ function WelcomeScreen({ wide, onLookAround, onJoin, onSignIn, onOpenPublicRoute
         <View style={wl.foot}>
           <Pressable onPress={() => onOpenPublicRoute("terms")} style={ex.linkBtn}><AppText style={ex.linkText}>Terms</AppText></Pressable>
           <Pressable onPress={() => onOpenPublicRoute("privacy")} style={ex.linkBtn}><AppText style={ex.linkText}>Privacy</AppText></Pressable>
-          <AppText style={ex.credit}>Made by Layback</AppText>
+          <AppText style={ex.credit}>Made by Layback, a branch of Alone</AppText>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -19167,6 +19250,166 @@ function WelcomeScreen({ wide, onLookAround, onJoin, onSignIn, onOpenPublicRoute
 }
 
 // ---- Explore: the first page for anyone without a team ----
+// The tab bar: floats off the edge, every tab keeps its word, and a gold pill
+// slides to where you are.
+function Dock({ items, tab, onOpen }) {
+  const reducedMotion = useReducedMotionPreference();
+  const [width, setWidth] = useState(0);
+  const index = items.findIndex((item) => item[0] === tab);
+  const at = useRef(new Animated.Value(Math.max(0, index))).current;
+  const each = width / items.length;
+  const [typing, setTyping] = useState(false);
+  useEffect(() => {
+    if (Platform.OS === "web") return undefined;
+    const subs = [Keyboard.addListener("keyboardDidShow", () => setTyping(true)), Keyboard.addListener("keyboardDidHide", () => setTyping(false))];
+    return () => subs.forEach((sub) => sub.remove());
+  }, []);
+  useEffect(() => {
+    if (index < 0) return;
+    if (reducedMotion) at.setValue(index);
+    else Animated.spring(at, { toValue: index, speed: 17, bounciness: 6, useNativeDriver: Platform.OS !== "web" }).start();
+  }, [at, index, reducedMotion]);
+  if (typing) return null;
+  return (
+    <View style={dk.zone}>
+      <View style={dk.bar} accessibilityRole="tablist" onLayout={(event) => setWidth(event.nativeEvent.layout.width - 12)}>
+        {width && index >= 0 ? (
+          <Animated.View style={[dk.pill, { width: each, transform: [{ translateX: Animated.multiply(at, each) }] }]} />
+        ) : null}
+        {items.map((item) => {
+          const active = item[0] === tab;
+          return (
+            <Pressable key={item[0]} onPress={() => onOpen(item[0])} style={dk.item} accessibilityRole="tab" accessibilityLabel={item[0]} accessibilityState={{ selected: active }} aria-selected={active}>
+              <Ionicons name={active ? item[1].replace("-outline", "") : item[1]} size={23} color={active ? C.redDark : C.shellMuted} />
+              <AppText maxSize={each < 62 ? 12.5 : 14} numberOfLines={1} adjustsFontSizeToFit style={[dk.text, active && dk.textOn]}>{item[2] || item[0]}</AppText>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+const dk = StyleSheet.create({
+  zone: { backgroundColor: C.cream, paddingHorizontal: 8, paddingTop: 6, paddingBottom: 10 },
+  bar: { flexDirection: "row", width: "100%", maxWidth: 620, alignSelf: "center", height: 68, padding: 6, borderRadius: 26, borderCurve: "continuous", backgroundColor: C.shell, shadowColor: C.shell, shadowOpacity: 0.28, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 8 },
+  pill: { position: "absolute", left: 6, top: 6, bottom: 6, borderRadius: 20, borderCurve: "continuous", backgroundColor: C.gold },
+  item: { flex: 1, minHeight: 56, alignItems: "center", justifyContent: "center", gap: 2 },
+  text: { fontSize: 13, color: C.white, fontFamily: F.semibold, letterSpacing: -0.3, maxWidth: "100%" },
+  textOn: { color: C.redDark, fontFamily: F.bold },
+});
+
+// Grey rows while a list is on its way: never "empty" when we do not know yet.
+function SkeletonRows({ count = 4 }) {
+  const reducedMotion = useReducedMotionPreference();
+  const glow = useRef(new Animated.Value(0.55)).current;
+  useEffect(() => {
+    if (reducedMotion) return undefined;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(glow, { toValue: 1, duration: 650, useNativeDriver: Platform.OS !== "web" }),
+        Animated.timing(glow, { toValue: 0.55, duration: 650, useNativeDriver: Platform.OS !== "web" }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [glow, reducedMotion]);
+  return (
+    <Animated.View style={{ opacity: glow }} accessible accessibilityLabel="Loading">
+      {Array.from({ length: count }, (_, i) => (
+        <View key={i} style={rk.row}>
+          <View style={[sk.block, { width: 30, height: 30, borderRadius: 15 }]} />
+          <View style={{ flex: 1, gap: 7 }}>
+            <View style={[sk.block, { width: `${62 - i * 7}%` }]} />
+            <View style={[sk.block, { width: "34%", height: 9 }]} />
+          </View>
+          <View style={[sk.block, { width: 30 }]} />
+        </View>
+      ))}
+    </Animated.View>
+  );
+}
+const sk = StyleSheet.create({ block: { height: 13, borderRadius: 7, backgroundColor: "#DDE1EA" } });
+
+// A bottom sheet you can pull down to close.
+function PullSheet({ close, children }) {
+  useBackLayer(close);
+  const y = useRef(new Animated.Value(0)).current;
+  const [held, setHeld] = useState(false);
+  const pan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: (_, move) => move.dy > 4,
+      onPanResponderGrant: () => setHeld(true),
+      onPanResponderMove: (_, move) => y.setValue(Math.max(0, move.dy)),
+      onPanResponderRelease: (_, move) => {
+        setHeld(false);
+        if (move.dy > 110 || move.vy > 0.7) return close();
+        Animated.spring(y, { toValue: 0, speed: 20, bounciness: 6, useNativeDriver: false }).start();
+      },
+      onPanResponderTerminate: () => {
+        setHeld(false);
+        Animated.spring(y, { toValue: 0, useNativeDriver: false }).start();
+      },
+    }),
+  ).current;
+  return (
+    <Animated.View style={[ex.sheet, { transform: [{ translateY: y }] }]}>
+      <View {...pan.panHandlers} style={ex.grab} accessible={false}><View style={ex.grabBar} /></View>
+      <View style={{ flexShrink: 1, pointerEvents: held ? "none" : "auto", userSelect: held ? "none" : "auto" }}>{children}</View>
+    </Animated.View>
+  );
+}
+
+// One week at a time, days as big round buttons.
+function WeekPicker({ value, onChange, weeks = 5 }) {
+  const today = nextDays(1)[0];
+  const monday = (key) => {
+    const date = new Date(`${key}T12:00:00`);
+    date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+    return date;
+  };
+  const first = monday(today);
+  const [week, setWeek] = useState(() => Math.max(0, Math.round((monday(value) - first) / 6048e5)));
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const date = new Date(first);
+    date.setDate(date.getDate() + week * 7 + i);
+    return { key: dayKey(date), number: date.getDate(), name: WEEK_DAYS[i] };
+  });
+  const title = week === 0 ? "This week" : week === 1 ? "Next week" : `${dateForMessage(days[0].key).split(" ").slice(1).join(" ")} to ${dateForMessage(days[6].key).split(" ").slice(1).join(" ")}`;
+  const arrow = (icon, label, step, off) => (
+    <Pressable onPress={() => setWeek((current) => current + step)} disabled={off} style={[ex.weekArrow, off && { opacity: 0.3 }]} accessibilityRole="button" accessibilityLabel={label}>
+      <Ionicons name={icon} size={20} color={C.redDark} />
+    </Pressable>
+  );
+  return (
+    <View style={ex.week}>
+      <View style={ex.weekTop}>
+        <View style={{ flex: 1 }}>
+          <AppText style={ex.placeName}>{title}</AppText>
+          <AppText style={ex.placeSub}>{dayLabel(value)}</AppText>
+        </View>
+        {arrow("arrow-back", "Week before", -1, week === 0)}
+        {arrow("arrow-forward", "Week after", 1, week >= weeks - 1)}
+      </View>
+      <View style={ex.weekDays}>
+        {days.map((day) => {
+          const past = day.key < today;
+          const on = day.key === value;
+          return (
+            <Pressable key={day.key} disabled={past} onPress={() => onChange(day.key)} style={ex.weekDay} accessibilityRole="radio" accessibilityState={{ checked: on, disabled: past }} accessibilityLabel={dateForMessage(day.key)}>
+              <AppText style={[ex.weekName, past && { opacity: 0.4 }]} maxSize={14}>{day.name}</AppText>
+              <View style={[ex.weekDot, on && ex.weekDotOn, past && { opacity: 0.35 }]}>
+                <AppText style={[ex.weekNumber, on && { color: C.white }]} maxSize={17}>{day.number}</AppText>
+              </View>
+              <View style={[ex.weekToday, day.key !== today && { opacity: 0 }]} />
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
 // ---- Rankings: open to everyone, with or without a role ----
 const pointsOrder = (first, second) => {
   const a = first.stats;
@@ -19228,8 +19471,9 @@ const OpenRow = ({ position, onPress }) => (
 
 // Top of the table on every team sport's Home.
 function RankingsPreview({ teams = [], team, leagues = [] }) {
-  const { place, sport, go, startTeam } = useContext(SportContext);
+  const { place, sport, go, startTeam, listsReady } = useContext(SportContext);
   const known = place && !place.guess;
+  const waiting = !listsReady && !teams.length;
   const local = known ? teams.filter((item) => inTown(item.area, place)) : [];
   const pool = local.length ? local : teams;
   const table = rankTeams(pool, (item) => item.stats);
@@ -19248,7 +19492,7 @@ function RankingsPreview({ teams = [], team, leagues = [] }) {
           <RankRow key={entry.team.id} position={index + 1} team={entry.team} stats={entry.stats} mine={entry.team.id === team?.id} onPress={() => go?.("Rankings")} />
         ))}
         {mine > 4 ? <RankRow position={mine + 1} team={table[mine].team} stats={table[mine].stats} mine onPress={() => go?.("Rankings")} /> : null}
-        {Array.from({ length: Math.max(0, 3 - shown.length) }, (_, i) => (
+        {waiting ? <SkeletonRows count={3} /> : Array.from({ length: Math.max(0, 3 - shown.length) }, (_, i) => (
           <OpenRow key={`open-${i}`} position={shown.length + i + 1} onPress={startTeam} />
         ))}
       </View>
@@ -19267,7 +19511,7 @@ function RankingsPreview({ teams = [], team, leagues = [] }) {
 const PLAYER_BOARDS = [["Goals", "goals"], ["Assists", "assists"], ["Matches", "appearances"]];
 
 function RankingsScreen({ start, team, teams = [], leagues = [], matches = [], publicProfiles = [], currentUid, guest, onNeedAccount, onJoinLeague, onCreateLeague, notifications = [] }) {
-  const { place, openPlace, sport, startTeam } = useContext(SportContext);
+  const { place, openPlace, sport, startTeam, listsReady } = useContext(SportContext);
   const known = Boolean(place && !place.guess);
   const [view, setView] = useState(start || "Teams");
   const [board, setBoard] = useState("goals");
@@ -19371,7 +19615,7 @@ function RankingsScreen({ start, team, teams = [], leagues = [], matches = [], p
               <View style={rk.card}>
                 <RankHead />
                 {table.map((entry, index) => <RankRow key={entry.team.id} position={index + 1} team={entry.team} stats={entry.stats} mine={entry.team.id === team?.id} onPress={() => setTeamOpen(entry.team)} />)}
-                {Array.from({ length: Math.max(0, 5 - table.length) }, (_, i) => <OpenRow key={`open-${i}`} position={table.length + i + 1} onPress={startTeam} />)}
+                {!listsReady && !teams.length ? <SkeletonRows count={5} /> : Array.from({ length: Math.max(0, 5 - table.length) }, (_, i) => <OpenRow key={`open-${i}`} position={table.length + i + 1} onPress={startTeam} />)}
               </View>
               <AppText style={ex.hint}>Win 3 points. Draw 1. Both teams must confirm the score.</AppText>
               {!team ? (
@@ -19431,14 +19675,14 @@ const rk = StyleSheet.create({
   headText: { color: C.white, fontSize: 14, fontFamily: F.bold },
   headCell: { width: 34, textAlign: "center" },
   row: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 62, paddingHorizontal: 11, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: "#EDE9DE" },
-  rowMine: { backgroundColor: "#FFF6D9" },
+  rowMine: { backgroundColor: "#FFF1EC", borderLeftWidth: 5, borderLeftColor: C.you, paddingLeft: 6 },
   pos: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: "#EEF2FB" },
   posOpen: { backgroundColor: "transparent", borderWidth: 1.5, borderColor: C.line, borderStyle: "dashed" },
   posText: { fontSize: 15, fontFamily: F.black, color: C.redDark },
   name: { fontSize: 15, lineHeight: 19, fontFamily: F.bold, color: C.ink },
   sub: { fontSize: 14, fontFamily: F.medium, color: C.muted },
-  cell: { width: 26, textAlign: "center", fontSize: 15, fontFamily: F.medium, color: C.muted },
-  points: { minWidth: 32, textAlign: "center", fontSize: 18, fontFamily: F.black, color: C.redDark },
+  cell: { fontVariant: ["tabular-nums"], width: 26, textAlign: "center", fontSize: 15, fontFamily: F.medium, color: C.muted },
+  points: { fontVariant: ["tabular-nums"], minWidth: 32, textAlign: "center", fontSize: 18, fontFamily: F.black, color: C.redDark },
   open: { flex: 1, fontSize: 16, fontFamily: F.medium, color: C.muted },
 });
 
@@ -19524,8 +19768,9 @@ function PlaceSheet({ item, close }) {
   const ask = `Hello, I would like to play ${sportInfo(sport).label.toLowerCase()} at ${item.name}. Which times are free, and what does it cost?`;
   return (
     <Modal visible transparent animationType="slide" onRequestClose={close}>
+      <View style={{ flex: 1, justifyContent: "flex-end" }}>
       <Pressable style={ex.sheetShade} onPress={close} accessibilityLabel="Close" />
-      <View style={ex.sheet}>
+      <PullSheet close={close}>
         <ScrollView contentContainerStyle={{ gap: 12 }} showsVerticalScrollIndicator={false}>
           <View style={ex.sheetTop}>
             <View style={{ flex: 1 }}>
@@ -19570,6 +19815,7 @@ function PlaceSheet({ item, close }) {
           </View>
           {!phone ? <AppText style={ex.credit}>No phone number yet. Ask at the ground before you play.</AppText> : null}
         </ScrollView>
+      </PullSheet>
       </View>
     </Modal>
   );
@@ -19738,6 +19984,7 @@ const gameMessage = (game, link) => {
 };
 
 function GameMaker({ sport, start, close }) {
+  useBackLayer(close);
   const { known, items } = usePlacesToPlay();
   const info = sportInfo(sport);
   const days = nextDays(10);
@@ -19779,7 +20026,7 @@ function GameMaker({ sport, start, close }) {
         {known && choices.length ? strip(choices.map((item) => chip(item.id, item.named === false && item.area ? `${item.name}, ${item.area}` : item.name, !typed.trim() && spot?.id === item.id, () => { setSpot(item); setTyped(""); }))) : null}
         <TextInput value={typed} onChangeText={setTyped} style={[ex.searchInput, { flex: 0 }]} placeholder={choices.length ? "Or type a place" : "Type the place"} placeholderTextColor={C.muted} maxLength={80} accessibilityLabel="Place" />
         <AppText style={ex.askTitle}>Which day?</AppText>
-        {strip(days.map((day) => chip(day, dayLabel(day, true), day === date, () => setDate(day))))}
+        <WeekPicker value={date} onChange={setDate} />
         <AppText style={ex.askTitle}>What time?</AppText>
         {strip(GAME_TIMES.map((item) => chip(item, item, item === time, () => setTime(item))), { ref: timeStrip, onContentSizeChange: (w) => timeStrip.current?.scrollTo?.({ x: (w * GAME_TIMES.indexOf(time)) / GAME_TIMES.length - 90, animated: false }) })}
         <AppText style={ex.askTitle}>How many players?</AppText>
@@ -20008,12 +20255,24 @@ function ExploreHome({
 
 const row = { flexDirection: "row", alignItems: "center" };
 const ex = StyleSheet.create({
+  grab: { height: 26, marginTop: -12, marginBottom: 2, alignItems: "center", justifyContent: "center", cursor: "grab", userSelect: "none", touchAction: "none" },
+  grabBar: { width: 44, height: 5, borderRadius: 3, backgroundColor: "#C9CEDA" },
+  week: { padding: 14, borderRadius: 20, borderCurve: "continuous", backgroundColor: C.white, borderWidth: 1, borderColor: C.line, gap: 12 },
+  weekTop: { flexDirection: "row", alignItems: "center", gap: 8 },
+  weekArrow: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center", backgroundColor: "#EEF2FB" },
+  weekDays: { flexDirection: "row" },
+  weekDay: { flex: 1, alignItems: "center", gap: 6, minHeight: 72 },
+  weekName: { fontSize: 14, fontFamily: F.semibold, color: C.muted },
+  weekDot: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: "#EEF2FB" },
+  weekDotOn: { backgroundColor: C.redDark },
+  weekNumber: { fontSize: 16, fontFamily: F.black, color: C.ink, fontVariant: ["tabular-nums"] },
+  weekToday: { width: 6, height: 6, borderRadius: 3, backgroundColor: C.you },
   gameCard: { flexDirection: "row", alignItems: "center", gap: 14, marginHorizontal: 16, marginTop: 14, padding: 16, borderRadius: 18, backgroundColor: "#FFF6D9", borderWidth: 2, borderColor: C.gold },
   gameTitle: { fontSize: 19, fontFamily: F.black, color: C.redDark, letterSpacing: -0.3 },
   bookTag: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 11, minHeight: 32, borderRadius: 16, backgroundColor: C.gold },
   bookTagText: { fontSize: 14, fontFamily: F.black, color: C.redDark },
   linksRow: { flexDirection: "row", flexWrap: "wrap", columnGap: 22 },
-  sheetShade: { flex: 1, backgroundColor: "rgba(7,20,51,0.55)" },
+  sheetShade: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(7,20,51,0.55)" },
   sheet: { maxHeight: "86%", width: "100%", maxWidth: 620, alignSelf: "center", padding: 18, paddingBottom: 26, borderTopLeftRadius: 24, borderTopRightRadius: 24, backgroundColor: C.cream },
   sheetTop: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
   sheetTitle: { flexShrink: 1, fontSize: 21, lineHeight: 26, fontFamily: F.black, color: C.ink, letterSpacing: -0.3 },
@@ -21057,7 +21316,6 @@ const s = StyleSheet.create({
     borderRadius: 10,
   },
   navItemActive: { backgroundColor: C.shellRaised },
-  homeNavItem: { zIndex: 2 },
   homeNavCircle: {
     width: 54,
     height: 54,
@@ -23865,7 +24123,7 @@ const s = StyleSheet.create({
     height: 17,
     paddingHorizontal: 4,
     borderRadius: 9,
-    backgroundColor: "#B3121F",
+    backgroundColor: C.you,
     borderWidth: 2,
     borderColor: C.shell,
     alignItems: "center",
@@ -23901,7 +24159,7 @@ const s = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: "#B3121F",
+    backgroundColor: C.you,
     borderWidth: 1,
     borderColor: C.white,
   },
@@ -23928,19 +24186,22 @@ const s = StyleSheet.create({
     marginTop: 28,
     marginBottom: 14,
     paddingHorizontal: 14,
-    borderRadius: 10,
-    backgroundColor: "#B42335",
+    borderRadius: 14,
+    borderCurve: "continuous",
+    borderWidth: 1,
+    borderColor: C.line,
+    backgroundColor: C.white,
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
   },
   moreSignOutTitle: {
-    color: C.white,
+    color: C.danger,
     fontSize: 14,
     fontFamily: F.bold,
   },
   moreSignOutCopy: {
-    color: "#FBE9EC",
+    color: C.muted,
     fontSize: 11,
     marginTop: 3,
   },
@@ -24862,12 +25123,18 @@ class CrashBoundary extends React.Component {
   }
 }
 
+// Grassroots is a light app. Without this, phones in dark mode repaint it badly.
+if (Platform.OS === "web" && typeof document !== "undefined") document.documentElement.style.colorScheme = "only light";
+
 export default function FriendliesRoot() {
   return (
     <SafeAreaProvider>
       <UiPrefsProvider>
         <CrashBoundary>
-          <App />
+          <KeyboardAvoidingView style={{ flex: 1 }} behavior={KEYBOARD_MOVES}>
+            <App />
+          </KeyboardAvoidingView>
+          <DialogHost />
         </CrashBoundary>
       </UiPrefsProvider>
     </SafeAreaProvider>

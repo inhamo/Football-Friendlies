@@ -843,6 +843,7 @@ export function laybackLayers(t, vw, vh, ink = "#FFFFFF", head = LB_SKY, small =
   }
   if (u > 0.3) face.ellipse(p[0], p[1], r * (1 + sq * 0.7), r * (1 - sq));
   smallText(soft, "made by", (LB_WORD - 40) / 2, 1180, 300, 22, u, 1.25, 0.03);
+  smallText(soft, "a branch of Alone", (LB_WORD - 40) / 2, -690, 290, 18, u, 1.55, 0.02);
   return [
     { d: soft.d, fill: small },
     { d: body.d, fill: ink },
