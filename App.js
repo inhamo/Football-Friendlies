@@ -10,6 +10,7 @@ import {
   TextInput,
   StatusBar,
   Animated,
+  Easing,
   AccessibilityInfo,
   Alert,
   PanResponder,
@@ -1415,8 +1416,6 @@ function BrandHeader({
   notificationCount = 0,
   onNotifications,
 }) {
-  const [langOpen, setLangOpen] = useState(false);
-  const { lang } = useUiPrefs();
   const facet = useContext(SportContext);
   const helpKey = String(title).toLowerCase();
   return (
@@ -1446,14 +1445,6 @@ function BrandHeader({
           <AppText style={s.brandHeaderSub} numberOfLines={1} maxSize={15}>Zimbabwe</AppText>
         )}
       </View>
-      <MotionPressable
-        onPress={() => setLangOpen(true)}
-        style={s.headerLang}
-        accessibilityRole="button"
-        accessibilityLabel="Language and text size"
-      >
-        <AppText style={s.headerLangText}>{lang.toUpperCase()}</AppText>
-      </MotionPressable>
       <ListenButton text={title} helpKey={helpKey} />
       <MotionPressable
         onPress={onNotifications}
@@ -1475,7 +1466,6 @@ function BrandHeader({
           </View>
         ) : null}
       </MotionPressable>
-      <LanguageSheet visible={langOpen} close={() => setLangOpen(false)} />
     </View>
   );
 }
@@ -13005,6 +12995,7 @@ function More({
   onStartDirectChat,
   onOpenPublicRoute,
 }) {
+  const [langOpen, setLangOpen] = useState(false);
   const [section, setSection] = useState(null);
   useEffect(() => {
     if (sharedLeagueId) setSection("Leagues");
@@ -13135,6 +13126,7 @@ function More({
     ],
     ["trophy-outline", "Leagues", "Join local competitions and view tables"],
     ["settings-outline", "Settings", "Alerts, privacy and team account"],
+    ["language-outline", "Language and text size", "English, Shona or Ndebele; bigger text"],
     [
       "document-text-outline",
       "Terms & Conditions",
@@ -13152,28 +13144,16 @@ function More({
       contentContainerStyle={{ paddingBottom: 24 }}
     >
       <BrandHeader title="MORE" />
-      <View style={s.screenIntro}>
-        <AppText style={s.screenTitle}>Your football tools</AppText>
-        <AppText style={s.body}>
-          Everything that supports the team away from the pitch.
-        </AppText>
-      </View>
       <RoleBarSection />
-      <View style={s.roleSummary}>
-        <View style={s.roleSummaryAvatar}>
-          <AppText style={s.roleSummaryInitial}>{role[0]}</AppText>
-        </View>
-        <View style={{ flex: 1 }}>
-          <AppText style={s.roleSummaryTitle}>Coach workspace</AppText>
-          <AppText style={s.meta}>Team and competition management</AppText>
-        </View>
-      </View>
+      <LanguageSheet visible={langOpen} close={() => setLangOpen(false)} />
       <View style={s.communityListSection}>
         {items.map((item) => (
           <Pressable
             key={item[1]}
             onPress={() =>
-              item[1] === "Terms & Conditions"
+              item[1] === "Language and text size"
+                ? setLangOpen(true)
+                : item[1] === "Terms & Conditions"
                 ? onOpenPublicRoute("terms")
                 : item[1] === "Privacy Policy"
                   ? onOpenPublicRoute("privacy")
@@ -13210,73 +13190,128 @@ function More({
     </ScrollView>
   );
 }
+// The Grassroots opening, in the Layback style: the ball-seed drops in and
+// bounces, the wordmark rises, the slogan follows, then a quiet progress bar
+// and the "by layback" signature. Reduced motion shows the final frame.
 function AppLoader() {
-  const reveal = useRef(new Animated.Value(0)).current;
-  const progress = useRef(new Animated.Value(0.08)).current;
+  const drop = useRef(new Animated.Value(0)).current;
+  const squash = useRef(new Animated.Value(0)).current;
+  const word = useRef(new Animated.Value(0)).current;
+  const slogan = useRef(new Animated.Value(0)).current;
+  const bar = useRef(new Animated.Value(0)).current;
+  const breathe = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    let mounted = true;
-    AccessibilityInfo.isReduceMotionEnabled().then((reduceMotion) => {
-      if (!mounted) return;
-      if (reduceMotion) {
-        reveal.setValue(1);
-        progress.setValue(1);
+    const native = Platform.OS !== "web";
+    const t = (value, toValue, duration, easing = Easing.out(Easing.cubic)) =>
+      Animated.timing(value, { toValue, duration, easing, useNativeDriver: native });
+    let intro;
+    let idle;
+    let progress;
+    AccessibilityInfo.isReduceMotionEnabled().then((reduce) => {
+      if (reduce) {
+        [drop, word, slogan].forEach((value) => value.setValue(1));
         return;
       }
-      Animated.parallel([
-        Animated.timing(reveal, {
-          toValue: 1,
-          duration: 420,
-          useNativeDriver: Platform.OS !== "web",
-        }),
-        Animated.timing(progress, {
-          toValue: 1,
-          duration: 1300,
-          useNativeDriver: Platform.OS !== "web",
-        }),
-      ]).start();
+      progress = Animated.loop(
+        Animated.sequence([t(bar, 1, 1400, Easing.inOut(Easing.cubic)), t(bar, 0, 0)]),
+      );
+      intro = Animated.sequence([
+        t(drop, 1, 520, Easing.in(Easing.quad)),
+        // land: squash, rebound, settle
+        t(squash, 1, 90, Easing.out(Easing.quad)),
+        t(squash, -0.45, 160, Easing.out(Easing.quad)),
+        t(squash, 0, 220, Easing.out(Easing.back(2))),
+        Animated.parallel([
+          t(word, 1, 520, Easing.out(Easing.back(1.3))),
+          Animated.sequence([Animated.delay(260), t(slogan, 1, 420)]),
+        ]),
+      ]);
+      idle = Animated.loop(
+        Animated.sequence([
+          t(breathe, 1, 1300, Easing.inOut(Easing.sin)),
+          t(breathe, 0, 1300, Easing.inOut(Easing.sin)),
+        ]),
+      );
+      progress.start();
+      intro.start(({ finished }) => finished && idle.start());
     });
     return () => {
-      mounted = false;
+      intro?.stop();
+      idle?.stop();
+      progress?.stop();
     };
   }, []);
-  const imageScale = reveal.interpolate({
-    inputRange: [0, 1],
-    outputRange: [1.035, 1],
-  });
+  const seedY = drop.interpolate({ inputRange: [0, 1], outputRange: [-260, 0] });
+  const scaleY = squash.interpolate({ inputRange: [-0.45, 0, 1], outputRange: [1.08, 1, 0.78] });
+  const scaleX = squash.interpolate({ inputRange: [-0.45, 0, 1], outputRange: [0.95, 1, 1.16] });
+  const glow = breathe.interpolate({ inputRange: [0, 1], outputRange: [1, 1.04] });
   return (
-    <View style={s.loader}>
+    <View style={ld.wrap} accessibilityRole="progressbar" accessibilityLabel="Grassroots is loading">
       <StatusBar barStyle="light-content" />
+      <View style={ld.stage}>
+        <Animated.Image
+          source={require("./assets/grassroots-seed.png")}
+          resizeMode="contain"
+          style={[
+            ld.seed,
+            {
+              opacity: drop.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0, 1, 1] }),
+              transform: [
+                { translateY: seedY },
+                { translateY: squash.interpolate({ inputRange: [-0.45, 0, 1], outputRange: [-6, 0, 14] }) },
+                { scaleX },
+                { scaleY: Animated.multiply(scaleY, glow) },
+              ],
+            },
+          ]}
+          accessible={false}
+        />
+      </View>
       <Animated.Image
-        source={require("./assets/grassroots-kickoff.jpg")}
-        resizeMode="cover"
+        source={require("./assets/grassroots-wordmark-white.png")}
+        resizeMode="contain"
         style={[
-          s.loaderImage,
-          { opacity: reveal, transform: [{ scale: imageScale }] },
+          ld.word,
+          {
+            opacity: word,
+            transform: [{ translateY: word.interpolate({ inputRange: [0, 1], outputRange: [24, 0] }) }],
+          },
         ]}
+        accessibilityLabel="Grassroots"
       />
-      <View style={s.loaderShade} />
-      <Animated.View style={[s.loaderContent, { opacity: reveal }]}>
-        <View style={s.loaderWordmark}>
-          <View style={s.loaderMark}>
-            <AppText style={s.loaderMarkText}>G</AppText>
-          </View>
-          <AppText style={s.loaderTitle}>GRASSROOTS</AppText>
-        </View>
-        <View style={s.loaderMessage}>
-          <AppText style={s.loaderHeadline}>Football starts here.</AppText>
-          <AppText style={s.loaderSub}>
-            ZIMBABWE · BUILT FROM THE GROUND UP
-          </AppText>
-          <View style={s.loaderTrack}>
-            <Animated.View
-              style={[s.loaderBar, { transform: [{ scaleX: progress }] }]}
-            />
-          </View>
-        </View>
+      <Animated.Text style={[ld.slogan, { opacity: slogan }]}>
+        FIND YOUR MATCH · MAKE YOUR MARK
+      </Animated.Text>
+      <View style={ld.track}>
+        <Animated.View
+          style={[ld.trackFill, { transform: [{ translateX: bar.interpolate({ inputRange: [0, 1], outputRange: [-60, 150] }) }] }]}
+        />
+      </View>
+      <Animated.View style={[ld.by, { opacity: slogan }]}>
+        <Animated.Text style={ld.byText}>by</Animated.Text>
+        <Image
+          source={require("./assets/layback-wordmark-white.png")}
+          resizeMode="contain"
+          style={ld.byMark}
+          accessibilityLabel="Layback"
+        />
       </Animated.View>
     </View>
   );
 }
+
+const ld = StyleSheet.create({
+  wrap: { flex: 1, minHeight: 480, alignItems: "center", justifyContent: "center", backgroundColor: "#071433", paddingHorizontal: 24 },
+  stage: { height: 200, width: 160, alignItems: "center", justifyContent: "flex-end" },
+  seed: { width: 115, height: 190 },
+  word: { width: 260, height: 52, marginTop: 26 },
+  slogan: { color: "#E5B611", fontSize: 12, fontWeight: "700", letterSpacing: 2.4, marginTop: 12 },
+  track: { width: 150, height: 3, borderRadius: 2, marginTop: 34, overflow: "hidden", backgroundColor: "rgba(229,182,17,0.22)" },
+  trackFill: { width: 60, height: 3, borderRadius: 2, backgroundColor: "#E5B611" },
+  by: { position: "absolute", bottom: 36, flexDirection: "row", alignItems: "center", gap: 8 },
+  byText: { color: "rgba(255,255,255,0.6)", fontSize: 13, fontWeight: "500" },
+  byMark: { width: 86, height: 20 },
+});
 
 const ENTRY_ROLES = [
   ["Coach", "clipboard-outline"],
@@ -13490,22 +13525,6 @@ function AuthGateway({
                   Find teams near you at your level and arrange the match. Join a
                   coach's group class. Football, netball, cricket, rugby and more.
                 </AppText>
-
-                <View style={s.cinematicSignalRow}>
-                  {[
-                    ["location-outline", "LOCATION"],
-                    ["speedometer-outline", "PLAYING LEVEL"],
-                    ["calendar-outline", "AVAILABILITY"],
-                  ].map(([icon, label], index) => (
-                    <React.Fragment key={label}>
-                      {index ? <View style={s.cinematicSignalLine} /> : null}
-                      <View style={s.cinematicSignalItem}>
-                        <Ionicons name={icon} size={15} color={C.gold} />
-                        <AppText style={s.cinematicSignalText}>{label}</AppText>
-                      </View>
-                    </React.Fragment>
-                  ))}
-                </View>
 
                 <View style={[s.cinematicEntry, cinematicWide && s.cinematicEntryWide]}>
                   <Pressable
@@ -15508,6 +15527,8 @@ function RoleWorkspace({
   onOpenPublicRoute,
   matchReviews = [],
 }) {
+  const facetSport = useContext(SportContext).sport || DEFAULT_SPORT;
+  const [roleLangOpen, setRoleLangOpen] = useState(false);
   const [detail, setDetail] = useState(null);
   const [draft, setDraft] = useState("");
   const [saved, setSaved] = useState(false);
@@ -16087,6 +16108,14 @@ function RoleWorkspace({
             </>
           ) : null}
           <RoleAction
+            icon="language-outline"
+            title="Language and text size"
+            copy="English, Shona or Ndebele; bigger text"
+            action={() => setRoleLangOpen(true)}
+            label="OPEN"
+          />
+          <LanguageSheet visible={roleLangOpen} close={() => setRoleLangOpen(false)} />
+          <RoleAction
             icon="document-text-outline"
             title="Terms & Conditions"
             copy="The rules for using Grassroots"
@@ -16119,17 +16148,17 @@ function RoleWorkspace({
           {playerLike
             ? data.club
               ? `Ready for ${data.club}.`
-              : "Find your football."
+              : `Find your ${sportInfo(facetSport).label.toLowerCase()}.`
             : role === "Referee"
               ? "Keep the game fair."
-              : "Find your football."}
+              : `Find your ${sportInfo(facetSport).label.toLowerCase()}.`}
         </AppText>
         <AppText style={s.roleHomeCopy}>
           {playerLike
-            ? "Games, training, club requests and your verified playing record."
+            ? "Games, training, team requests and your verified playing record."
             : role === "Referee"
               ? "Appointments, volunteering and your refereeing record."
-              : "Games, training and your football record."}
+              : "Games, training and your playing record."}
         </AppText>
       </View>
       {onOpenSports ? <SportsEntryCard onPress={onOpenSports} /> : null}
@@ -16831,7 +16860,14 @@ function App() {
     }));
     setUserRole("Player");
   }, [setRoleData, setUserRole, userRole]);
+  // Let the opening play once per start (about two seconds).
+  const [introDone, setIntroDone] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setIntroDone(true), 2100);
+    return () => clearTimeout(timer);
+  }, []);
   const uiLoading =
+    !introDone ||
     (!ready && !startupTimedOut) ||
     (!fontsLoaded && !fontError && !startupTimedOut) ||
     (!roleHydrated && !startupTimedOut) ||
