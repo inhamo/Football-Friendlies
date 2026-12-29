@@ -7929,6 +7929,9 @@ function CrestPreview({
   small = false,
 }) {
   const crest = crestShapes[shape] || crestShapes[0];
+  const { sport } = useContext(SportContext) || {};
+  // a basketball team does not wear a football
+  const ownBall = sport && sport !== "football" && /football/.test(crest.icon);
   return (
     <View
       style={[
@@ -7939,7 +7942,11 @@ function CrestPreview({
       ]}
     >
       <View style={s.crestBand} />
-      <Ionicons name={crest.icon} size={small ? 17 : 26} color="white" />
+      {ownBall ? (
+        <SportIcon sport={sport} size={small ? 17 : 26} color="white" />
+      ) : (
+        <Ionicons name={crest.icon} size={small ? 17 : 26} color="white" />
+      )}
       {label ? (
         <AppText style={[s.crestPreviewText, small && s.crestPreviewTextSmall]}>
           {label}
@@ -19445,7 +19452,7 @@ function RankRow({ position, team, stats = {}, mine, onPress }) {
         <AppText style={rk.sub} numberOfLines={1}>{mine ? "Your team" : String(team.area || "").split(",")[0]}</AppText>
       </View>
       <AppText style={rk.cell} maxSize={16}>{n(stats.matches)}</AppText>
-      <AppText style={rk.cell} maxSize={16}>{gap > 0 ? `+${gap}` : gap}</AppText>
+      <AppText style={[rk.cell, Math.abs(gap) > 99 && { fontSize: 13, letterSpacing: -0.4 }]} maxSize={Math.abs(gap) > 99 ? 13 : 16} numberOfLines={1}>{gap > 0 ? `+${gap}` : gap}</AppText>
       <AppText style={rk.points} maxSize={18}>{n(stats.points)}</AppText>
     </Pressable>
   );
