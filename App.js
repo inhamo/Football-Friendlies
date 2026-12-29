@@ -15867,6 +15867,13 @@ function RoleWorkspace({
   );
 }
 
+// One list that fails to load must never empty the others.
+const soft = (name, request) =>
+  request.catch((error) => {
+    console.warn("List did not load:", name, error?.code || error?.message);
+    return null;
+  });
+
 function App() {
   const [tab, setTab] = useState("Home");
   const reducedMotion = useReducedMotionPreference();
@@ -16169,18 +16176,18 @@ function App() {
     if (!cloudHydratedUid) return;
     let active = true;
     Promise.all([
-      loadPublicProfiles(),
-      loadDiscoverableTeams(),
-      loadAvailabilityPosts(),
-      loadUserTeamMemberships(cloudHydratedUid),
-      loadTeamJoinRequests(cloudHydratedUid),
-      loadTeamChallenges(cloudHydratedUid),
-      loadNotifications(cloudHydratedUid),
-      loadLeagueRecords(),
-      loadPlayerAssignments(),
-      loadCommunityGrounds(),
-      loadOpportunities(),
-      loadMatchReviews(),
+      soft("loadPublicProfiles", loadPublicProfiles()),
+      soft("loadDiscoverableTeams", loadDiscoverableTeams()),
+      soft("loadAvailabilityPosts", loadAvailabilityPosts()),
+      soft("loadUserTeamMemberships", loadUserTeamMemberships(cloudHydratedUid)),
+      soft("loadTeamJoinRequests", loadTeamJoinRequests(cloudHydratedUid)),
+      soft("loadTeamChallenges", loadTeamChallenges(cloudHydratedUid)),
+      soft("loadNotifications", loadNotifications(cloudHydratedUid)),
+      soft("loadLeagueRecords", loadLeagueRecords()),
+      soft("loadPlayerAssignments", loadPlayerAssignments()),
+      soft("loadCommunityGrounds", loadCommunityGrounds()),
+      soft("loadOpportunities", loadOpportunities()),
+      soft("loadMatchReviews", loadMatchReviews()),
     ])
       .then(
         ([
@@ -16198,28 +16205,24 @@ function App() {
           savedMatchReviews,
         ]) => {
           if (!active) return;
-          setPublicProfiles(profiles);
-          setDiscoverableTeams(teams);
-          setAvailabilityPosts(posts);
-          setTeamJoinRequests(joinRequests);
-          setTeamChallenges(challenges);
-          setNotifications(savedNotifications);
-          setLeagues(savedLeagues);
-          setPlayerAssignments(savedPlayerAssignments);
-          setCommunityGrounds(savedGrounds);
-          setOpportunities(savedOpportunities);
-          setMatchReviews(savedMatchReviews);
-          const membership = memberships.find(
+          if (profiles) setPublicProfiles(profiles);
+          if (teams) setDiscoverableTeams(teams);
+          if (posts) setAvailabilityPosts(posts);
+          if (joinRequests) setTeamJoinRequests(joinRequests);
+          if (challenges) setTeamChallenges(challenges);
+          if (savedNotifications) setNotifications(savedNotifications);
+          if (savedLeagues) setLeagues(savedLeagues);
+          if (savedPlayerAssignments) setPlayerAssignments(savedPlayerAssignments);
+          if (savedGrounds) setCommunityGrounds(savedGrounds);
+          if (savedOpportunities) setOpportunities(savedOpportunities);
+          if (savedMatchReviews) setMatchReviews(savedMatchReviews);
+          const membership = (memberships || []).find(
             (item) => item.status === "active" && item.teamId,
           );
           if (membership && !activeTeamId) setActiveTeamId(membership.teamId);
         },
       )
-      .catch(() => {
-        if (!active) return;
-        setPublicProfiles([]);
-        setDiscoverableTeams([]);
-      });
+      .catch(() => {});
     return () => {
       active = false;
     };
@@ -16258,18 +16261,18 @@ function App() {
     if (!cloudHydratedUid) return undefined;
     let active = true;
     Promise.all([
-      loadPublicProfiles(),
-      loadDiscoverableTeams(),
-      loadAvailabilityPosts(),
-      loadTeamJoinRequests(cloudHydratedUid),
-      loadNotifications(cloudHydratedUid),
-      loadLeagueRecords(),
-      loadPlayerAssignments(),
-      loadCommunityGrounds(),
-      loadOpportunities(),
-      loadMatchReviews(),
-      loadConversations(cloudHydratedUid, activeTeamId),
-      activeTeamId ? loadTeamRecord(activeTeamId) : Promise.resolve(null),
+      soft("loadPublicProfiles", loadPublicProfiles()),
+      soft("loadDiscoverableTeams", loadDiscoverableTeams()),
+      soft("loadAvailabilityPosts", loadAvailabilityPosts()),
+      soft("loadTeamJoinRequests", loadTeamJoinRequests(cloudHydratedUid)),
+      soft("loadNotifications", loadNotifications(cloudHydratedUid)),
+      soft("loadLeagueRecords", loadLeagueRecords()),
+      soft("loadPlayerAssignments", loadPlayerAssignments()),
+      soft("loadCommunityGrounds", loadCommunityGrounds()),
+      soft("loadOpportunities", loadOpportunities()),
+      soft("loadMatchReviews", loadMatchReviews()),
+      soft("loadConversations", loadConversations(cloudHydratedUid, activeTeamId)),
+      activeTeamId ? soft("loadTeamRecord", loadTeamRecord(activeTeamId)) : null,
     ])
       .then(
         ([
@@ -16287,17 +16290,17 @@ function App() {
           savedTeam,
         ]) => {
           if (!active) return;
-          setPublicProfiles(profiles);
-          setDiscoverableTeams(teams);
-          setAvailabilityPosts(posts);
-          setTeamJoinRequests(joinRequests);
-          setNotifications(savedNotifications);
-          setLeagues(savedLeagues);
-          setPlayerAssignments(assignments);
-          setCommunityGrounds(grounds);
-          setOpportunities(savedOpportunities);
-          setMatchReviews(reviews);
-          setConversations(savedConversations);
+          if (profiles) setPublicProfiles(profiles);
+          if (teams) setDiscoverableTeams(teams);
+          if (posts) setAvailabilityPosts(posts);
+          if (joinRequests) setTeamJoinRequests(joinRequests);
+          if (savedNotifications) setNotifications(savedNotifications);
+          if (savedLeagues) setLeagues(savedLeagues);
+          if (assignments) setPlayerAssignments(assignments);
+          if (grounds) setCommunityGrounds(grounds);
+          if (savedOpportunities) setOpportunities(savedOpportunities);
+          if (reviews) setMatchReviews(reviews);
+          if (savedConversations) setConversations(savedConversations);
           if (savedTeam) setActiveTeam(savedTeam);
         },
       )
