@@ -8,7 +8,8 @@ import {
   assertSucceeds,
   initializeTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
+import assert from "node:assert/strict";
+import { collection, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where } from "firebase/firestore";
 
 let env;
 const coach = () => env.authenticatedContext("coach").firestore();
@@ -101,6 +102,19 @@ describe("messages", () => {
     await assertFails(send(long(2001)));
     await assertFails(send(""));
   });
+  test("people can list their own conversations, and only those", async () => {
+    await seed("conversations/c1", { participantIds: ["coach", "other"], scope: "direct" });
+    await seed("conversations/c2", { participantIds: ["other"], scope: "direct" });
+    const mine = await assertSucceeds(
+      getDocs(query(collection(coach(), "conversations"), where("participantIds", "array-contains", "coach"))),
+    );
+    assert.equal(mine.size, 1);
+    await assertFails(
+      getDocs(query(collection(coach(), "conversations"), where("participantIds", "array-contains", "other"))),
+    );
+    await assertFails(getDocs(collection(coach(), "conversations")));
+  });
+
   test("outsiders cannot post into a conversation", async () => {
     await seed("conversations/c1", { participantIds: ["coach"], scope: "direct" });
     await assertFails(
