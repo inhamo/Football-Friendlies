@@ -615,6 +615,74 @@ service cloud.firestore {
       allow delete: if isOwner(resource.data.ownerId);
     }
 
+    // ---- Training: coaches (one profile per account) and group classes ----
+    match /trainers/{uid} {
+      function trainerOk() {
+        return request.resource.data.ownerId == uid
+          && fieldsAtMost(20)
+          && request.resource.data.safeguardingPledge == true
+          && request.resource.data.sports is list
+          && request.resource.data.sports.size() > 0
+          && request.resource.data.sports.size() <= 12
+          && textOk("name", 80) && textOk("area", 160) && textOk("price", 40)
+          && textOk("qualification", 120) && textOk("bio", 600);
+      }
+      allow read: if signedIn();
+      allow create, update: if isOwner(uid) && trainerOk();
+      allow delete: if isOwner(uid);
+    }
+
+    match /classes/{classId} {
+      function classTextOk() {
+        return fieldsAtMost(30)
+          && textOk("title", 80) && textOk("place", 120) && textOk("area", 160)
+          && textOk("trainerName", 80) && textOk("time", 20) && textOk("price", 40)
+          && textOk("level", 30) && textOk("ages", 30) && textOk("notes", 300)
+          && request.resource.data.capacity is int
+          && request.resource.data.capacity >= 1
+          && request.resource.data.capacity <= 60
+          && request.resource.data.memberIds is list
+          && request.resource.data.memberCount == request.resource.data.memberIds.size()
+          && request.resource.data.memberCount <= request.resource.data.capacity;
+      }
+      // Anyone signed in may add or remove only themselves, one at a time.
+      function joinOrLeave() {
+        let before = resource.data.memberIds;
+        let after = request.resource.data.memberIds;
+        return signedIn()
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(["memberIds", "memberCount", "updatedAt"])
+          && (
+            (
+              !(request.auth.uid in before)
+              && resource.data.status == "open"
+              && after == before.concat([request.auth.uid])
+              && request.resource.data.memberCount == before.size() + 1
+              && request.resource.data.memberCount <= resource.data.capacity
+            )
+            || (
+              request.auth.uid in before
+              && after == before.removeAll([request.auth.uid])
+              && request.resource.data.memberCount == before.size() - 1
+            )
+          );
+      }
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && exists(/databases/$(database)/documents/trainers/$(request.auth.uid))
+        && request.resource.data.memberIds.size() == 0
+        && request.resource.data.status == "open"
+        && classTextOk();
+      allow update: if (
+          isOwner(resource.data.ownerId)
+          && request.resource.data.ownerId == resource.data.ownerId
+          && classTextOk()
+        )
+        || joinOrLeave();
+      allow delete: if isOwner(resource.data.ownerId);
+    }
+
     match /safeguardingReports/{reportId} {
       allow read, update, delete: if isOwner(resource.data.ownerId);
       allow create: if signedIn()

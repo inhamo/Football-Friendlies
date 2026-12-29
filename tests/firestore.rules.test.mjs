@@ -159,3 +159,120 @@ describe("everything else is closed", () => {
     }
   });
 });
+
+// ---- Training: coaches and group classes ----
+const third = () => env.authenticatedContext("third").firestore();
+const trainer = (overrides = {}) => ({
+  ownerId: "coach",
+  name: "Coach Tendai",
+  sports: ["netball"],
+  area: "Mbare, Harare",
+  price: "$2 a session",
+  safeguardingPledge: true,
+  ...overrides,
+});
+const groupClass = (overrides = {}) => ({
+  ownerId: "coach",
+  trainerName: "Coach Tendai",
+  sport: "netball",
+  title: "Saturday netball for beginners",
+  place: "Mbare Netball Complex",
+  days: ["Sat"],
+  time: "08:00",
+  capacity: 2,
+  status: "open",
+  memberIds: [],
+  memberCount: 0,
+  ...overrides,
+});
+
+describe("trainers", () => {
+  test("a person can register themselves as a coach", async () => {
+    await assertSucceeds(setDoc(doc(coach(), "trainers/coach"), trainer()));
+  });
+  test("cannot register someone else as a coach", async () => {
+    await assertFails(setDoc(doc(other(), "trainers/coach"), trainer()));
+  });
+  test("the coach promise is required", async () => {
+    await assertFails(
+      setDoc(doc(coach(), "trainers/coach"), trainer({ safeguardingPledge: false })),
+    );
+  });
+  test("at least one sport is required", async () => {
+    await assertFails(setDoc(doc(coach(), "trainers/coach"), trainer({ sports: [] })));
+  });
+  test("signed-out people cannot read coaches", async () => {
+    await seed("trainers/coach", trainer());
+    await assertFails(getDoc(doc(guest(), "trainers/coach")));
+  });
+});
+
+describe("classes", () => {
+  test("a registered coach can post a class", async () => {
+    await seed("trainers/coach", trainer());
+    await assertSucceeds(setDoc(doc(coach(), "classes/c1"), groupClass()));
+  });
+  test("cannot post a class without a coach profile", async () => {
+    await assertFails(setDoc(doc(coach(), "classes/c1"), groupClass()));
+  });
+  test("cannot post a class that already has members", async () => {
+    await seed("trainers/coach", trainer());
+    await assertFails(
+      setDoc(doc(coach(), "classes/c1"), groupClass({ memberIds: ["other"], memberCount: 1 })),
+    );
+  });
+  test("capacity over 60 is rejected", async () => {
+    await seed("trainers/coach", trainer());
+    await assertFails(setDoc(doc(coach(), "classes/c1"), groupClass({ capacity: 61 })));
+  });
+  test("a person can join an open class", async () => {
+    await seed("classes/c1", groupClass());
+    await assertSucceeds(
+      updateDoc(doc(other(), "classes/c1"), { memberIds: ["other"], memberCount: 1 }),
+    );
+  });
+  test("cannot add someone else to a class", async () => {
+    await seed("classes/c1", groupClass());
+    await assertFails(
+      updateDoc(doc(other(), "classes/c1"), { memberIds: ["third"], memberCount: 1 }),
+    );
+  });
+  test("cannot join a full class", async () => {
+    await seed("classes/c1", groupClass({ capacity: 1, memberIds: ["third"], memberCount: 1 }));
+    await assertFails(
+      updateDoc(doc(other(), "classes/c1"), { memberIds: ["third", "other"], memberCount: 2 }),
+    );
+  });
+  test("cannot join a closed class", async () => {
+    await seed("classes/c1", groupClass({ status: "closed" }));
+    await assertFails(
+      updateDoc(doc(other(), "classes/c1"), { memberIds: ["other"], memberCount: 1 }),
+    );
+  });
+  test("a member can leave", async () => {
+    await seed("classes/c1", groupClass({ memberIds: ["third", "other"], memberCount: 2 }));
+    await assertSucceeds(
+      updateDoc(doc(other(), "classes/c1"), { memberIds: ["third"], memberCount: 1 }),
+    );
+  });
+  test("a member cannot remove another member", async () => {
+    await seed("classes/c1", groupClass({ memberIds: ["third", "other"], memberCount: 2 }));
+    await assertFails(
+      updateDoc(doc(other(), "classes/c1"), { memberIds: ["other"], memberCount: 1 }),
+    );
+  });
+  test("people who joined cannot change the class details", async () => {
+    await seed("classes/c1", groupClass({ memberIds: ["other"], memberCount: 1 }));
+    await assertFails(updateDoc(doc(other(), "classes/c1"), { price: "free" }));
+  });
+  test("the coach can close their class", async () => {
+    await seed("classes/c1", groupClass());
+    await assertSucceeds(updateDoc(doc(coach(), "classes/c1"), { status: "closed" }));
+  });
+  test("only the coach can delete a class", async () => {
+    await seed("classes/c1", groupClass());
+    const { deleteDoc } = await import("firebase/firestore");
+    await assertFails(deleteDoc(doc(third(), "classes/c1")));
+    await assertSucceeds(deleteDoc(doc(coach(), "classes/c1")));
+  });
+});

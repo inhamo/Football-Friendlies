@@ -44,6 +44,8 @@ export const COLLECTIONS = Object.freeze({
   leagueMemberships: "leagueMemberships",
   notifications: "notifications",
   communityGrounds: "communityGrounds",
+  trainers: "trainers",
+  classes: "classes",
   opportunities: "opportunities",
   scoreDisputes: "scoreDisputes",
   safeguardingReports: "safeguardingReports",
@@ -222,6 +224,8 @@ export const LIST_LIMITS = {
   availabilityPosts: 100,
   communityGrounds: 150,
   opportunities: 100,
+  trainers: 150,
+  classes: 150,
 };
 const recentRecords = async (name) =>
   records(
@@ -389,6 +393,9 @@ export async function createCommunityGround(ownerId, team, values) {
       surface: values.surface || "Open ground",
       access: values.access || "Community use",
       facilities: values.facilities || [],
+      sports: (values.sports || []).slice(0, 12),
+      placeType: values.placeType || "",
+      fee: (values.fee || "").slice(0, 40),
       confirmations: 1,
       confirmedByIds: [ownerId],
       lastConfirmedBy: ownerId,
@@ -2556,4 +2563,126 @@ export async function deleteTeamRecord(teamId) {
   );
   await Promise.all(members.docs.map((item) => deleteDoc(item.ref)));
   await deleteDoc(doc(firestore, COLLECTIONS.teams, teamId));
+}
+
+
+// ---------------------------------------------------------------------------
+// Training: coaches who teach, their group classes, and people who join.
+// Money never passes through Grassroots: the price is shown and people pay
+// the coach directly (cash or EcoCash).
+// ---------------------------------------------------------------------------
+const cleanText = (value, max) => String(value || "").trim().slice(0, max);
+
+export async function saveTrainerProfile(ownerId, values) {
+  requireFirebase();
+  if (!ownerId) throw new Error("Sign in to register as a coach.");
+  if (values.safeguardingPledge !== true)
+    throw new Error("Agree to the coach promise to register.");
+  const sports = unique(values.sports || []).slice(0, 12);
+  if (!sports.length) throw new Error("Choose at least one sport you coach.");
+  const reference = doc(firestore, COLLECTIONS.trainers, ownerId);
+  const existing = await getDoc(reference);
+  const trainer = {
+    ownerId,
+    name: cleanText(values.name, 80),
+    sports,
+    area: cleanText(values.area, 160),
+    price: cleanText(values.price, 40),
+    qualification: cleanText(values.qualification, 120),
+    bio: cleanText(values.bio, 600),
+    groups: values.groups !== false,
+    oneToOne: values.oneToOne === true,
+    safeguardingPledge: true,
+    updatedAt: serverTimestamp(),
+    ...(existing.exists() ? {} : { createdAt: serverTimestamp() }),
+  };
+  await setDoc(reference, trainer, { merge: true });
+  return { ...(existing.exists() ? existing.data() : {}), ...trainer, id: ownerId };
+}
+
+export async function loadTrainers() {
+  requireFirebase();
+  return recentRecords("trainers");
+}
+
+export async function deleteTrainerProfile(ownerId) {
+  requireFirebase();
+  await deleteDoc(doc(firestore, COLLECTIONS.trainers, ownerId));
+}
+
+export async function createClassRecord(ownerId, trainer, values) {
+  requireFirebase();
+  if (!ownerId || !trainer) throw new Error("Register as a coach first.");
+  const capacity = Math.round(Number(values.capacity));
+  if (!(capacity >= 1 && capacity <= 60))
+    throw new Error("Spots must be between 1 and 60.");
+  if (!cleanText(values.title, 80)) throw new Error("Give the class a name.");
+  if (!cleanText(values.place, 120)) throw new Error("Say where the class happens.");
+  if (!(values.days || []).length) throw new Error("Choose at least one day.");
+  const item = {
+    ownerId,
+    trainerName: cleanText(trainer.name, 80),
+    sport: values.sport,
+    title: cleanText(values.title, 80),
+    place: cleanText(values.place, 120),
+    area: cleanText(values.area || trainer.area, 160),
+    days: unique(values.days).slice(0, 7),
+    time: cleanText(values.time, 20),
+    capacity,
+    price: cleanText(values.price, 40),
+    level: cleanText(values.level, 30),
+    ages: cleanText(values.ages, 30),
+    notes: cleanText(values.notes, 300),
+    status: "open",
+    memberIds: [],
+    memberCount: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  const reference = await addDoc(collection(firestore, COLLECTIONS.classes), item);
+  return { ...item, id: reference.id };
+}
+
+export async function loadClasses() {
+  requireFirebase();
+  return recentRecords("classes");
+}
+
+// Join or leave inside a transaction so two people can't take the last spot.
+export async function setClassMembership(classId, uid, join) {
+  requireFirebase();
+  const reference = doc(firestore, COLLECTIONS.classes, classId);
+  return runTransaction(firestore, async (transaction) => {
+    const snapshot = await transaction.get(reference);
+    if (!snapshot.exists()) throw new Error("This class was removed.");
+    const data = snapshot.data();
+    const members = data.memberIds || [];
+    const inside = members.includes(uid);
+    if (join) {
+      if (inside) return { ...data, id: classId };
+      if (data.status !== "open") throw new Error("This class is not taking people now.");
+      if (members.length >= data.capacity) throw new Error("This class is full.");
+      const next = { memberIds: [...members, uid], memberCount: members.length + 1, updatedAt: serverTimestamp() };
+      transaction.update(reference, next);
+      return { ...data, ...next, id: classId };
+    }
+    if (!inside) return { ...data, id: classId };
+    const remaining = members.filter((id) => id !== uid);
+    const next = { memberIds: remaining, memberCount: remaining.length, updatedAt: serverTimestamp() };
+    transaction.update(reference, next);
+    return { ...data, ...next, id: classId };
+  });
+}
+
+export async function updateClassStatus(classId, status) {
+  requireFirebase();
+  await updateDoc(doc(firestore, COLLECTIONS.classes, classId), {
+    status: status === "open" ? "open" : "closed",
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function deleteClassRecord(classId) {
+  requireFirebase();
+  await deleteDoc(doc(firestore, COLLECTIONS.classes, classId));
 }
