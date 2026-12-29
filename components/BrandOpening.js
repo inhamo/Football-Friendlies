@@ -2,10 +2,19 @@ import React, { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Pressable, StatusBar, StyleSheet, useWindowDimensions } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { INTRO_END, introFrame } from "../services/brandIntro";
+import AsyncStorage from "../services/storage";
 
 // How far the opening has played in this app start. Kept outside the component
 // so it carries on, instead of starting again, if the loader is remounted.
 let played = 0;
+// The film is played with the ball (or gloves) of the last sport chosen here.
+let lastSport = null;
+const readSport = Promise.race([
+  AsyncStorage.getItem("grassroots.sport").catch(() => null),
+  new Promise((resolve) => setTimeout(resolve, 400)),
+]).then((sport) => {
+  lastSport = sport || "football";
+});
 
 // Grassroots (5 s), then Layback. If the app is still loading afterwards the
 // Layback scene keeps breathing until it is ready. Tap to skip.
@@ -31,7 +40,8 @@ export default function BrandOpening({ onDone }) {
       if (played >= INTRO_END) finish();
       raf = requestAnimationFrame(tick);
     };
-    AccessibilityInfo.isReduceMotionEnabled()
+    readSport
+      .then(() => AccessibilityInfo.isReduceMotionEnabled())
       .catch(() => false)
       .then((still) => {
         if (!alive) return;
@@ -58,7 +68,7 @@ export default function BrandOpening({ onDone }) {
       timers.forEach(clearTimeout);
     };
   }, []);
-  const frame = introFrame(time, width, height);
+  const frame = introFrame(time, width, height, lastSport || "football");
   return (
     <Pressable
       style={[styles.fill, { backgroundColor: frame.bg }]}

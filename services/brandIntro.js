@@ -21,7 +21,7 @@ const LB_SOFT = "#7F93C9";
 
 export const GRASSROOTS_END = 5.0;
 export const LAYBACK_START = 5.5;
-export const INTRO_END = 7.6;
+export const INTRO_END = 8.0;
 export const PAPER_COLOR = PAPER;
 
 // ---------------------------------------------------------------- maths
@@ -108,6 +108,15 @@ const POSE = {
   tuck: { lean: 34, head: 34, a1: 60, a2: 104, b1: 48, b2: 96, l1: 118, l2: -14, r1: 106, r2: -22, split: 20, foot: 0.4, hip: 220, tee: 0 },
   chamber: { lean: -14, head: 10, a1: -112, a2: -128, b1: 112, b2: 132, l1: 104, l2: 20, r1: 24, r2: -70, split: 20, foot: 1, hip: 300, tee: 0 },
   stomp: { lean: 14, head: 16, a1: -104, a2: -132, b1: 108, b2: 136, l1: 10, l2: 8, r1: 84, r2: -48, split: 20, foot: 1, hip: 300, tee: 0 },
+  punchBack: { lean: -4, head: 6, a1: 70, a2: 128, b1: -62, b2: 60, l1: 30, l2: 4, r1: -34, r2: -52, split: 16, foot: 1, hip: 290, tee: 0 },
+  punch: { lean: 20, head: -6, a1: -40, a2: 70, b1: 92, b2: 90, l1: 42, l2: 4, r1: -44, r2: -56, split: 14, foot: 1, hip: 276, tee: 0 },
+  swingBack: { lean: -8, head: 8, a1: 40, a2: 80, b1: -100, b2: -140, l1: 30, l2: 2, r1: -30, r2: -50, split: 16, foot: 1, hip: 290, tee: 0 },
+  drive: { lean: 20, head: 8, a1: 20, a2: 44, b1: 50, b2: 52, l1: 44, l2: 4, r1: -40, r2: -56, split: 14, foot: 1, hip: 276, tee: 0 },
+  forehand: { lean: 14, head: 0, a1: -70, a2: -96, b1: 88, b2: 88, l1: 42, l2: 4, r1: -40, r2: -56, split: 14, foot: 1, hip: 280, tee: 0 },
+  spikeBack: { lean: -14, head: 4, a1: 100, a2: 120, b1: -150, b2: -100, l1: 24, l2: 2, r1: -26, r2: -48, split: 16, foot: 1, hip: 294, tee: 0 },
+  spike: { lean: 14, head: -4, a1: -30, a2: -10, b1: 118, b2: 112, l1: 40, l2: 4, r1: -40, r2: -56, split: 14, foot: 1, hip: 284, tee: 0 },
+  raise: { lean: -16, head: 12, a1: 100, a2: 130, b1: 172, b2: 200, l1: 40, l2: -40, r1: -20, r2: -80, split: 20, foot: 1, hip: 300, tee: 0 },
+  smash: { lean: 34, head: 20, a1: -80, a2: -110, b1: 38, b2: 30, l1: -20, l2: -70, r1: -40, r2: -96, split: 20, foot: 1, hip: 300, tee: 0 },
   fall: { lean: 0, head: 0, a1: -118, a2: -142, b1: 118, b2: 142, l1: -30, l2: 4, r1: 30, r2: -4, split: 44, foot: 0.3, hip: 300, tee: 0 },
   squat: { lean: 0, head: 0, a1: -58, a2: -26, b1: 58, b2: 26, l1: -74, l2: 32, r1: 74, r2: -32, split: 34, foot: 0, hip: 160, tee: 0 },
 };
@@ -158,15 +167,84 @@ function drawPlayer(ink, p, { x, y, rot = 0, sx = 1, sy = 1 }) {
   ink.limb(0, hy, mix(92, 104, tee), nx, ny - mix(20, 58, tee), mix(92, 104, tee), fn);
   const shx = nx * 0.92;
   const shy = hy + (ny - hy) * 0.92;
+  const hands = [];
   for (const [a1, a2] of [[p.a1, p.a2], [p.b1, p.b2]]) {
     const e = down(shx, shy, a1, ARM);
     const h = down(e[0], e[1], a2, ARM);
     ink.limb(shx, shy, mix(62, 70, tee), e[0], e[1], mix(57, 68, tee), fn);
     ink.limb(e[0], e[1], mix(57, 68, tee), h[0], h[1], mix(52, 66, tee), fn);
+    hands.push([h[0], h[1], a2]);
   }
   const ha = rad(p.lean + p.head);
   const head = fn(nx + sin(ha) * 196, ny + cos(ha) * 196);
   ink.ellipse(head[0], head[1], 104 * sx, 104 * sy, rad(-rot));
+  return { hands, fn };
+}
+
+// ---------------------------------------------------------------- the sports
+// How each sport hits (`how`), how high, where he stands, and what he holds.
+const PLAY = {
+  football: { how: "kick", shape: "football" },
+  rugby: { how: "kick", shape: "rugby" },
+  netball: { how: "spike", shape: "netball" },
+  basketball: { how: "spike", shape: "basketball" },
+  volleyball: { how: "spike", shape: "volleyball" },
+  cricket: { how: "drive", shape: "cricket", tool: "bat" },
+  hockey: { how: "drive", shape: "hockey", tool: "stick" },
+  tennis: { how: "forehand", shape: "tennis", tool: "racket" },
+  boxing: { how: "punch", shape: "boxing", tool: "gloves" },
+  athletics: { how: "kick", shape: "watch" },
+  fitness: { how: "spike", shape: "plate" },
+  swimming: { how: "kick", shape: "ring" },
+};
+const HOW = {
+  kick: { wind: "windup", hit: "kick", up: "chamber", down: "stomp", high: 225, stand: -440, meet: [40, 40] },
+  punch: { wind: "punchBack", hit: "punch", up: "raise", down: "smash", high: 500, stand: -440, meet: [-190, -170] },
+  spike: { wind: "spikeBack", hit: "spike", up: "raise", down: "smash", high: 640, stand: -400, meet: [-190, -170] },
+  drive: { wind: "swingBack", hit: "drive", up: "raise", down: "smash", high: 225, stand: -560, meet: [-330, 80] },
+  forehand: { wind: "swingBack", hit: "forehand", up: "raise", down: "smash", high: 505, stand: -600, meet: [-330, 40] },
+};
+const playOf = (sport) => {
+  const play = PLAY[sport] || PLAY.football;
+  return { ...play, ...HOW[play.how] };
+};
+
+// what he holds, drawn from the leading hand
+function drawTool(tool, ink, gold, { hands, fn }, tee = 0) {
+  if (tool === "gloves") {
+    for (const [x, y, ang] of hands) {
+      const d = [sin(rad(ang)), -cos(rad(ang))];
+      gold.limb(x - d[0] * 6, y - d[1] * 6, 74, x + d[0] * 34, y + d[1] * 34, 88, fn);
+      ink.limb(x - d[0] * 74 - d[1] * 62, y - d[1] * 74 + d[0] * 62, 13, x - d[0] * 74 + d[1] * 62, y - d[1] * 74 - d[0] * 62, 13, fn);
+    }
+    return;
+  }
+  if (!tool || tee > 0.05) return;
+  const [x, y, ang] = hands[1];
+  const a = ang + 8;
+  const at = (len, side = 0) => [x + sin(rad(a)) * len + cos(rad(a)) * side, y - cos(rad(a)) * len + sin(rad(a)) * side];
+  const line = (p, r1, q, r2, to = ink) => to.limb(p[0], p[1], r1, q[0], q[1], r2, fn);
+  if (tool === "bat") {
+    line(at(-40), 17, at(120), 17);
+    line(at(140), 46, at(350), 54, gold);
+  } else if (tool === "stick") {
+    line(at(-40), 19, at(300), 22, gold);
+    line(at(300), 24, at(318, 76), 26, gold);
+  } else {
+    line(at(-30), 18, at(110), 15);
+    const c = at(225);
+    const loop = (rx, ry) => Array.from({ length: 36 }, (_, i) => {
+      const q = (-2 * PI * i) / 36;
+      return at(225 + ry * sin(q), rx * cos(q));
+    }).map((p) => fn(p[0], p[1]));
+    ink.poly(loop(104, 128));
+    ink.poly(loop(82, 106).reverse());
+    for (const k of [-0.5, 0, 0.5]) {
+      line(at(225 - 106 * sqrt(1 - k * k), 82 * k), 4, at(225 + 106 * sqrt(1 - k * k), 82 * k), 4);
+      line(at(225 + 106 * k, -82 * sqrt(1 - k * k)), 4, at(225 + 106 * k, 82 * sqrt(1 - k * k)), 4);
+    }
+    void c;
+  }
 }
 
 // ---------------------------------------------------------------- layout
@@ -199,12 +277,13 @@ function arc(t, a, b, height) {
   return [mix(a[1], b[1], k), mix(a[2], b[2], k) + 4 * height * k * (1 - k)];
 }
 
-function ballAt(t) {
+function ballAt(t, play = playOf()) {
   const g = TOP + r0;
+  const high = TOP + play.high;
   if (t < 0.3) return [20, mix(TOP + 1900, g, in2(t / 0.3))];
-  if (t < T_KICK) return arc(t, [0.3, 20, g], [T_KICK, 20, g + 60], 330);
-  if (t < T_GO) return [20 + 26 * seg(t, T_KICK, T_GO), g + 60];
-  let from = [T_GO, 46, g + 60];
+  if (t < T_KICK) return arc(t, [0.3, 20, g], [T_KICK, 20, high], 330);
+  if (t < T_GO) return [20 + 26 * seg(t, T_KICK, T_GO), high];
+  let from = [T_GO, 46, high];
   for (const [bt, bx] of BOUNCE) {
     if (t < bt) return arc(t, from, [bt, bx, g], from[0] === T_GO ? 60 : 190);
     from = [bt, bx, g];
@@ -221,27 +300,31 @@ function ballAt(t) {
   return BALL;
 }
 
-function playerAt(t) {
+function playerAt(t, play = playOf()) {
+  const WIND = POSE[play.wind];
+  const HIT = POSE[play.hit];
+  const stand = play.stand;
+  const [mx, my] = play.meet;
   if (t < 0.56) {
     // sprint in; the plant foot arrives just behind the ball
     const k = seg(t, 0, 0.56);
-    return { x: mix(-2050, -560, k), y: TOP, pose: runPose(t * 25 - 0.4) };
+    return { x: mix(-2050, stand - 120, k), y: TOP, pose: runPose(t * 25 - 0.4) };
   }
   if (t < T_KICK) {
     const k = seg(t, 0.56, T_KICK);
-    const x = mix(-560, -440, out3(k));
-    const p = k < 0.55 ? blend(runPose(0.56 * 25 - 0.4), POSE.windup, out3(k / 0.55)) : blend(POSE.windup, POSE.kick, in2((k - 0.55) / 0.45));
+    const x = mix(stand - 120, stand, out3(k));
+    const p = k < 0.55 ? blend(runPose(0.56 * 25 - 0.4), WIND, out3(k / 0.55)) : blend(WIND, HIT, in2((k - 0.55) / 0.45));
     return { x, y: TOP, pose: p };
   }
-  if (t < T_GO) return { x: -440, y: TOP, pose: POSE.kick, sx: 1.05, sy: 0.97 };
+  if (t < T_GO) return { x: stand, y: TOP, pose: HIT, sx: 1.05, sy: 0.97 };
   if (t < 0.96) {
     const k = seg(t, T_GO, 0.96);
-    return { x: mix(-440, -330, k), y: TOP + 60 * sin(PI * k), pose: blend(POSE.kick, POSE.follow, out3(k)) };
+    return { x: mix(stand, -330, k), y: TOP + 60 * sin(PI * k), pose: blend(HIT, play.how === "kick" ? POSE.follow : runPose(2.2, 1), out3(k)) };
   }
   // run and leap up onto the letters, then along the tops
   if (t < STEPS[0][0]) {
     const k = seg(t, 0.96, STEPS[0][0]);
-    const p = blend(POSE.follow, runPose(2.2 + k * 5, 1.15), clamp(k * 3));
+    const p = blend(play.how === "kick" ? POSE.follow : runPose(2.2, 1), runPose(2.2 + k * 5, 1.15), clamp(k * 3));
     return { x: mix(-330, STEPS[0][1], k), y: TOP + XH * out3(k) + 430 * 4 * k * (1 - k) * 0.6, pose: p };
   }
   if (t < T_CROUCH) {
@@ -261,22 +344,22 @@ function playerAt(t) {
   }
   if (t < T_MEET) {
     const k = seg(t, T_LAUNCH, T_MEET);
-    const x = mix(2620, MEET[0] + 40, k) + 420 * sin(PI * k);
-    const y = mix(TOP + XH, MEET[1] + 40, 1 - (1 - k) ** 2);
+    const x = mix(2620, MEET[0] + mx, k) + 420 * sin(PI * k);
+    const y = mix(TOP + XH, MEET[1] + my, 1 - (1 - k) ** 2);
     let p;
     if (k < 0.22) p = blend(POSE.crouch, POSE.launch, out3(k / 0.22));
     else if (k < 0.45) p = blend(POSE.launch, POSE.tuck, out3((k - 0.22) / 0.23));
-    else if (k < 0.78) p = blend(POSE.tuck, POSE.chamber, inOut((k - 0.45) / 0.33));
-    else p = blend(POSE.chamber, POSE.stomp, in2((k - 0.78) / 0.22));
+    else if (k < 0.78) p = blend(POSE.tuck, POSE[play.up], inOut((k - 0.45) / 0.33));
+    else p = blend(POSE[play.up], POSE[play.down], in2((k - 0.78) / 0.22));
     return { x, y, pose: p, rot: -360 * inOut(seg(k, 0.12, 0.8)), sx: 1 - 0.12 * ring(t, T_LAUNCH, 2, 9), sy: 1 + 0.2 * ring(t, T_LAUNCH, 2, 9) };
   }
-  if (t < T_MEET + 0.07) return { x: MEET[0] + 40, y: MEET[1] + 40, pose: POSE.stomp };
+  if (t < T_MEET + 0.07) return { x: MEET[0] + mx, y: MEET[1] + my, pose: POSE[play.down] };
   if (t < T_LAND) {
     const k = seg(t, T_MEET + 0.07, T_LAND);
     // hang for a moment, look down, then drop
     const fall = clamp((k - 0.3) / 0.7);
-    const y = k < 0.3 ? MEET[1] + 40 + 130 * sin((PI / 2) * (k / 0.3)) : mix(MEET[1] + 170, 0, fall ** 1.8);
-    return { x: mix(MEET[0] + 40, TX, out3(k)), y, pose: blend(POSE.stomp, POSE.fall, out3(clamp(k * 2.6))), sy: 1 + 0.16 * fall, sx: 1 - 0.08 * fall };
+    const y = k < 0.3 ? MEET[1] + my + 130 * sin((PI / 2) * (k / 0.3)) : mix(MEET[1] + my + 130, 0, fall ** 1.8);
+    return { x: mix(MEET[0] + mx, TX, out3(k)), y, pose: blend(POSE[play.down], POSE.fall, out3(clamp(k * 2.6))), sy: 1 + 0.16 * fall, sx: 1 - 0.08 * fall };
   }
   // land, squash, rise into the t
   const u = t - T_LAND;
@@ -398,6 +481,111 @@ function drawBall(gold, ink, x, y, r, rot, sx, sy) {
   }
 }
 
+// Any sport's ball, plate, watch or ring, in the brand's two colours.
+const ringLine = (cx, cy, r, a0 = 0, a1 = 360, n = 40) =>
+  Array.from({ length: n + 1 }, (_, i) => [cx + r * cos(rad(mix(a0, a1, i / n))), cy + r * sin(rad(mix(a0, a1, i / n)))]);
+function drawSport(shape, gold, ink, x, y, r, rot, sx, sy, t = 0) {
+  if (shape === "football") return drawBall(gold, ink, x, y, r, rot, sx, sy);
+  const c = cos(rot);
+  const s = sin(rot);
+  const oval = shape === "rugby" ? [1.14, 0.76] : [1, 1];
+  const put = (u, v) => {
+    const px = u * r * oval[0];
+    const py = v * r * oval[1];
+    return [x + (px * c - py * s) * sx, y + (px * s + py * c) * sy];
+  };
+  const disc = (to, u, v, q, hole = false) => {
+    const pts = ringLine(u, v, q, 360, 0, 52).slice(1).map((p) => put(p[0], p[1]));
+    to.poly(hole ? pts.reverse() : pts);
+  };
+  // a drawn line, kept inside the ball
+  const line = (pts, w = 0.045, edge = 0.97) => {
+    let run = [];
+    const flush = () => {
+      if (run.length > 1) {
+        const L = [];
+        const Q = [];
+        run.forEach((p, i) => {
+          const q0 = run[max(0, i - 1)];
+          const q1 = run[min(run.length - 1, i + 1)];
+          const l = hypot(q1[0] - q0[0], q1[1] - q0[1]) || 1;
+          const nx = (-(q1[1] - q0[1]) / l) * w;
+          const ny = ((q1[0] - q0[0]) / l) * w;
+          L.push(put(p[0] + nx, p[1] + ny));
+          Q.push(put(p[0] - nx, p[1] - ny));
+        });
+        ink.poly(L.concat(Q.reverse()));
+      }
+      run = [];
+    };
+    for (const p of pts) hypot(p[0], p[1]) <= edge ? run.push(p) : flush();
+    flush();
+  };
+  const straight = (x1, y1, x2, y2, n = 60) => Array.from({ length: n + 1 }, (_, i) => [mix(x1, x2, i / n), mix(y1, y2, i / n)]);
+  const symbol = (name, size) => {
+    const k = (2 * size) / 1000;
+    ink.outline(SPORTS[name], (px, py) => put(px * k, py * k));
+  };
+  if (shape === "ring") {
+    disc(gold, 0, 0, 1);
+    disc(gold, 0, 0, 0.48, true);
+    for (let q = 0; q < 4; q++) {
+      const a0 = 26 + q * 90;
+      const outer = ringLine(0, 0, 1, a0 + 38, a0, 12);
+      const inner = ringLine(0, 0, 0.48, a0, a0 + 38, 12);
+      ink.poly(outer.concat(inner).map((p) => put(p[0], p[1])));
+    }
+    return;
+  }
+  if (shape === "watch") {
+    gold.poly([[-0.17, 0.9], [0.17, 0.9], [0.17, 1.24], [-0.17, 1.24]].reverse().map((p) => put(p[0], p[1])));
+    disc(gold, 0, 0, 1);
+    line(ringLine(0, 0, 0.8, 0, 360, 60), 0.06);
+    for (let k = 0; k < 12; k++) {
+      const a = rad(k * 30);
+      line(straight(cos(a) * 0.56, sin(a) * 0.56, cos(a) * 0.68, sin(a) * 0.68, 4), 0.03);
+    }
+    const h = rad(90) - rot - t * 5;
+    line(straight(0, 0, cos(h) * 0.52, sin(h) * 0.52, 6), 0.055);
+    disc(ink, 0, 0, 0.12);
+    return;
+  }
+  disc(gold, 0, 0, 1);
+  if (shape === "basketball") {
+    line(straight(-1, 0, 1, 0));
+    line(straight(0, -1, 0, 1));
+    line(ringLine(-1.28, 0, 0.88, -70, 70, 80));
+    line(ringLine(1.28, 0, 0.88, 110, 250, 80));
+  } else if (shape === "tennis") {
+    line(ringLine(-1.22, 0, 0.92, -80, 80, 80), 0.06);
+    line(ringLine(1.22, 0, 0.92, 100, 260, 80), 0.06);
+  } else if (shape === "netball") {
+    line(straight(-1, 0, 1, 0));
+    for (const k of [-0.52, 0.52]) {
+      line(Array.from({ length: 61 }, (_, i) => { const v = mix(-1, 1, i / 60); return [k * sqrt(max(0, 1 - v * v)), v]; }));
+      line(Array.from({ length: 61 }, (_, i) => { const u = mix(-1, 1, i / 60); return [u, k * 1.02 + k * 0.16 * u * u]; }));
+    }
+  } else if (shape === "cricket") {
+    for (const k of [-0.12, 0.12]) line(straight(k, -1, k, 1), 0.03);
+    for (let v = -0.84; v < 0.9; v += 0.14) for (const k of [-1, 1]) line(straight(k * 0.2, v, k * 0.36, v + 0.05, 4), 0.028);
+  } else if (shape === "hockey") {
+    for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) {
+      const u = i * 0.29 + (j % 2 ? 0.145 : 0);
+      const v = j * 0.25;
+      if (hypot(u, v) < 0.84) disc(ink, u, v, 0.062);
+    }
+  } else if (shape === "rugby") {
+    line(straight(-0.5, 0, 0.5, 0), 0.035);
+    for (const k of [-0.36, -0.18, 0, 0.18, 0.36]) line(straight(k, -0.17, k, 0.17, 6), 0.03);
+    for (const k of [-1, 1]) line(Array.from({ length: 41 }, (_, i) => { const v = mix(-1, 1, i / 40); return [k * (0.7 - 0.1 * (1 - v * v)), v]; }), 0.05, 0.985);
+  } else if (shape === "plate") {
+    line(ringLine(0, 0, 0.8, 0, 360, 60), 0.045);
+    for (const q of [0, 120, 240]) line(ringLine(0, 0, 0.5, q + 24, q + 96, 20), 0.095);
+    disc(ink, 0, 0, 0.17);
+  } else if (shape === "volleyball") symbol("volleyball", 0.9);
+  else symbol("boxing-glove", 0.6);
+}
+
 // ---------------------------------------------------------------- effects
 const HASH = (n) => {
   const v = sin(n * 127.1 + 11.7) * 43758.5453;
@@ -451,15 +639,15 @@ function dust(ink, t, t0, x, y, spread, size = 1) {
     ]);
   }
 }
-function trail(ink, t) {
+function trail(ink, t, play) {
   if (t < T_GO + 0.06 || t > T_SLAM + 0.12) return;
   const step = 0.034;
   const live = min(t, T_SLAM) - 0.05;
   for (let n = Math.floor(live / step); n > (t - 0.62) / step; n--) {
     const q = n * step;
     if (q < T_GO + 0.02) break;
-    const a = ballAt(q);
-    const b = ballAt(q + step * 0.45);
+    const a = ballAt(q, play);
+    const b = ballAt(q + step * 0.45, play);
     const age = (t - q) / 0.62;
     ink.limb(a[0], a[1], 15 * (1 - age), b[0], b[1], 15 * (1 - age));
   }
@@ -600,71 +788,136 @@ function lens(x, y, w, vw, vh) {
 }
 
 // ---------------------------------------------------------------- Layback
-// A person stands up, sighs, and lies back with hands behind the head. The
-// legs slide out, shove the word along, and the body is the L.
-const LB = { r: 94, lean: 25, spine: 440, leg: 350, x: 330, mid: 2220 };
+// Plain heavy letters, so it always reads "Layback". A ball hops along the
+// word and drops into the L; it is a head, the body unrolls, and the L leans
+// back under him like a deckchair.
+const LB = { h: 830, w: 200, foot: 160, leg: 770, tilt: 12, gap: 26 };
+const LB_WORD = [..."ayback"].reduce((x, ch) => x + GLYPHS.big[ch].a - 14, LB.leg + LB.gap);
 export function laybackLayers(t, vw, vh, ink = "#FFFFFF", head = LB_SKY, small = LB_SOFT) {
   const u = t - LAYBACK_START;
-  const view = lens(LB.mid, 400, 5500, vw, vh);
+  const view = lens((LB_WORD - 40) / 2, 380, LB_WORD * 1.2, vw, vh);
   const body = pen(view);
   const face = pen(view);
   const soft = pen(view);
-  const rise = pop(u, 0.02, 2.2, 8);
-  const lieT = 0.66;
-  // breathe in, then drop back
-  const inhale = sin(PI * seg(u, lieT - 0.24, lieT));
-  const lie = u < lieT ? -0.16 * inhale : pop(u, lieT, 1.25, 5);
-  const slide = clamp(pop(u, lieT + 0.05, 1.5, 6.2), 0, 1.25);
-  const rest = sin((u - 1.5) * 2.2) * seg(u, 1.5, 1.9);
-  const { r } = LB;
-  const a = rad(LB.lean * lie + 1.4 * rest);
-  const spine = LB.spine * rise * (1 + 0.07 * inhale);
-  const along = (d, side = 0) => [LB.x - sin(a) * d - cos(a) * side, r + cos(a) * d - sin(a) * side];
-  const start = LB.x + r + 24;
-  const push = LB.leg + 88;
-  if (u > 0) {
-    const sh = along(spine);
-    body.limb(LB.x, r, r, sh[0], sh[1], r);
-    const reach = LB.leg * slide;
-    if (reach > 4) {
-      body.limb(LB.x, r, r, LB.x + reach, r - 6 * slide, r * 0.94);
-      // a relaxed foot, toes up
-      const toe = clamp(slide) * (118 + 10 * rest);
-      body.limb(LB.x + reach + 24, r, 66, LB.x + reach + 40, r + toe, 52);
-    }
-    const neck = spine + r + 150;
-    const fold = clamp(pop(u, lieT + 0.14, 1.7, 7), 0, 1.12);
-    if (fold > 0.02) {
-      const root = along(spine + 34, 30);
-      const el = along(spine + mix(40, 205, fold), mix(30, 268, fold));
-      const hand = along(mix(spine + 60, neck + 62, fold), mix(30, 96, fold));
-      body.limb(root[0], root[1], 46, el[0], el[1], 40);
-      body.limb(el[0], el[1], 40, hand[0], hand[1], 36);
-    }
-    const c = along(neck, -4 + 7 * rest);
-    const pr = 132 * clamp(rise, 0, 1.15);
-    face.ellipse(c[0], c[1], pr, pr);
+  const SIT = 1.0; // he drops into the L
+  const lean = u < SIT ? 0 : pop(u, SIT, 1.35, 4.6);
+  const rest = sin((u - 1.8) * 2) * seg(u, 1.8, 2.3);
+  const jolt = u < SIT ? 0 : exp(-7 * (u - SIT)) * sin(24 * (u - SIT));
+  const slope = Math.tan(rad(LB.tilt * lean + 0.7 * rest));
+  const grow = pop(u, 0.02, 2.1, 7.5);
+  // L: the back leans, the seat stays flat
+  if (u > 0.02) {
+    const hh = LB.h * grow;
+    const ll = mix(LB.w, LB.leg, clamp(pop(u, 0.1, 2, 7), 0, 1.12));
+    body.poly([[0, 0], [-slope * hh, hh], [LB.w - slope * hh, hh], [LB.w - slope * LB.foot, LB.foot], [ll, LB.foot - 40 * jolt], [ll, -40 * jolt]]);
   }
-  let x = start;
+  let x = LB.leg + LB.gap;
+  const tops = [];
   [..."ayback"].forEach((ch, i) => {
     const g = GLYPHS.big[ch];
-    const born = 0.13 + i * 0.045;
+    const born = 0.08 + i * 0.05;
+    const cx = x + g.a / 2;
+    tops.push([cx, "bk".includes(ch) ? 780 : XH]);
     if (u > born) {
       const s = pop(u, born, 2.2, 8);
-      const hit = u - (lieT + 0.07 + i * 0.03);
-      const shove = hit > 0 ? clamp(pop(u, lieT + 0.05 + i * 0.012, 1.5, 6.2), 0, 1.25) : 0;
-      const tip = hit > 0 ? 0.4 * exp(-4.4 * hit) * sin(10.5 * hit) : 0;
-      const cx = x + push * shove + g.a / 2;
-      const sx = 2 - clamp(s, 0.6, 1.3);
-      body.outline(g.c, (px, py) => [cx + (px - g.a / 2) * sx - tip * py, py * s]);
+      const hop = HOPS.find((q) => q[1] === i);
+      const v = hop ? u - hop[0] : -1;
+      const press = v > 0 ? 0.2 * exp(-8 * v) * cos(15 * v) : 0;
+      const nudge = u > SIT ? 46 * exp(-6 * (u - SIT)) * sin(16 * (u - SIT) - i * 0.5) : 0;
+      const sx = (2 - clamp(s, 0.6, 1.3)) * (1 + press * 0.5);
+      body.outline(g.c, (px, py) => [cx + (px - g.a / 2) * sx + nudge, py * s * (1 - press)]);
     }
     x += g.a - 14;
   });
-  smallText(soft, "made by", LB.mid, 1290, 330, 22, u, 1.0, 0.03);
+  // the head: in from the right, over the letters, into the seat
+  const r = 112;
+  const back0 = (y) => LB.w - slope * y; // front of the backrest at height y
+  const seat = [back0(690) + r + 22, 678 + 8 * rest];
+  const path = [[0.3, LB_WORD + 700, 1500], ...HOPS.map(([at, i]) => [at, tops[i][0], tops[i][1] + r]), [SIT, back0(330) + r + 12, 330 + r * 0.2]];
+  let p = seat;
+  let sq = 0;
+  if (u < SIT) {
+    let i = 0;
+    while (i < path.length - 2 && u >= path[i + 1][0]) i++;
+    p = arc(u, path[i], path[i + 1], i ? 250 : 40);
+    if (i) sq = 0.3 * exp(-14 * (u - path[i][0]));
+  } else {
+    const k = clamp(pop(u, SIT + 0.02, 1.5, 6), 0, 1.15);
+    p = [mix(path[path.length - 1][1], seat[0], k), mix(path[path.length - 1][2], seat[1], k)];
+  }
+  const un = u < SIT ? 0 : clamp(pop(u, SIT + 0.04, 1.4, 6), 0, 1.1);
+  if (un > 0.03) {
+    // one smooth curve: back against the rest, feet out along the seat
+    const y0 = LB.foot + 98;
+    const curve = [
+      [back0(470) + 100, 452],
+      [back0(200) + 88, y0 - 40],
+      [back0(200) + 200, y0 - 18],
+      [back0(200) + 452, y0 + 62 + 12 * rest],
+    ];
+    const N = 16;
+    for (let n = 0; n < N; n++) {
+      const p0 = bez(curve, (n / N) * min(1, un));
+      const p1 = bez(curve, ((n + 1) / N) * min(1, un));
+      face.limb(p0[0], p0[1], mix(84, 58, (n / N) ** 1.4), p1[0], p1[1], mix(84, 58, ((n + 1) / N) ** 1.4));
+    }
+  }
+  if (u > 0.3) face.ellipse(p[0], p[1], r * (1 + sq * 0.7), r * (1 - sq));
+  smallText(soft, "made by", (LB_WORD - 40) / 2, 1180, 300, 22, u, 1.25, 0.03);
   return [
     { d: soft.d, fill: small },
     { d: body.d, fill: ink },
     { d: face.d, fill: head },
+  ];
+}
+// [when, which letter of "ayback"]
+const HOPS = [[0.48, 5], [0.68, 2], [0.86, 0]];
+
+// ---------------------------------------------------------------- small loader
+// The same ball or punch for waiting inside the app. Loops for ever.
+export function loaderLayers(sport, t, size, ink = INK) {
+  const play = playOf(sport);
+  const view = { s: size / 1000, ox: size / 2, oy: size * 0.93 };
+  const dark = pen(view);
+  const gold = pen(view);
+  const mark = pen(view);
+  if (sport === "boxing") {
+    // a glove jabs the bag
+    const k = (t * 1.7) % 1;
+    const jab = k < 0.18 ? in2(k / 0.18) : 1 - out3(seg(k, 0.18, 0.7));
+    const u = k - 0.16;
+    const swing = u > 0 ? 0.42 * exp(-3.2 * u) * sin(9 * u) : 0.42 * exp(-3.2 * (u + 1)) * sin(9 * (u + 1));
+    const top = [250, 900];
+    const end = [top[0] + sin(swing) * 400, top[1] - cos(swing) * 400];
+    dark.limb(top[0], top[1], 14, end[0], end[1], 14);
+    const low = [end[0] + sin(swing) * 210, end[1] - cos(swing) * 210];
+    dark.limb(end[0], end[1], 118, low[0], low[1], 118);
+    const gx = -300 + 285 * jab;
+    dark.limb(-620, 380, 58, gx - 60, 400, 58);
+    gold.ellipse(gx + 50, 400, 150 * (1 - 0.12 * jab), 132);
+    gold.limb(gx + 6, 490, 52, gx + 74, 520, 48);
+    mark.limb(gx - 82, 330, 17, gx - 82, 470, 17);
+    if (k > 0.16 && k < 0.34) spikes(dark, t, t - (k - 0.16), 150, 420, 60, 210, 9, 0.2);
+  } else if (sport === "athletics") {
+    const p = runPose(t * 13);
+    drawPlayer(dark, p, { x: -20, y: 40 + 36 * abs(sin(t * 13)) });
+    for (let i = 0; i < 3; i++) {
+      const k = (t * 1.6 + i / 3) % 1;
+      gold.limb(-300 - 190 * k, 250 + i * 190, 15 * (1 - k), -390 - 190 * k, 250 + i * 190, 15 * (1 - k));
+    }
+  } else {
+    // bounce, squash, spin
+    const k = (t * 1.45) % 1;
+    const lift = 4 * k * (1 - k);
+    const squash = k < 0.1 ? 1 - k / 0.1 : k > 0.93 ? (k - 0.93) / 0.07 : 0;
+    const r = 235;
+    dark.ellipse(0, -14, 190 * (1 - 0.55 * lift), 20 * (1 - 0.4 * lift));
+    drawSport(play.shape, gold, mark, 0, r * (1 - 0.22 * squash) + 440 * lift, r, -t * 3.4, 1 + 0.18 * squash, 1 - 0.22 * squash, t);
+  }
+  return [
+    { d: dark.d, fill: ink },
+    { d: gold.d, fill: GOLD },
+    { d: mark.d, fill: INK },
   ];
 }
 
@@ -699,7 +952,8 @@ export function markLayers(vw, vh, ink = PAPER, cut = INK) {
 }
 
 // ---------------------------------------------------------------- one frame
-export function introFrame(t, vw, vh) {
+export function introFrame(t, vw, vh, sport = "football") {
+  const play = playOf(sport);
   if (t >= LAYBACK_START) return { bg: LB_NAVY, dark: true, layers: laybackLayers(t, vw, vh) };
 
   const cam = camera(t);
@@ -713,7 +967,7 @@ export function introFrame(t, vw, vh) {
   // big hits flash to inverted colours for a frame or two
   const flash = [[T_KICK, 0.05], [T_LAND, 0.085]].some(([a, d]) => t >= a && t < a + d);
 
-  trail(fx, t);
+  trail(fx, t, play);
   TOPROW.forEach(([ch], i) => {
     const fn = letterFn("top", i, t);
     if (fn) ink.outline(GLYPHS.big[ch].c, fn);
@@ -724,7 +978,7 @@ export function introFrame(t, vw, vh) {
   });
 
   // ball
-  const [bx, by] = ballAt(t);
+  const [bx, by] = ballAt(t, play);
   const grown = t < T_SLAM ? r0 : r0 + (R - r0) * pop(t, T_SLAM + 0.02, 2.2, 7);
   let bsx = 1;
   let bsy = 1;
@@ -753,19 +1007,28 @@ export function introFrame(t, vw, vh) {
   const leap = in2(seg(t, GRASSROOTS_END + 0.1, LAYBACK_START - 0.03));
   const ready = sin(PI * seg(t, GRASSROOTS_END - 0.08, GRASSROOTS_END + 0.16));
   if (leap <= 0) {
-    drawBall(gold, mark, bx, by + hop - grown * (1 - bsy) - 40 * ready, grown, spin, bsx * (1 + 0.14 * ready), bsy * (1 - 0.2 * ready));
+    drawSport(play.shape, gold, mark, bx, by + hop - grown * (1 - bsy) - 40 * ready, grown, spin + (play.shape === "rugby" ? 0.62 : 0), bsx * (1 + 0.14 * ready), bsy * (1 - 0.2 * ready), t);
   }
 
   // player
-  const me = playerAt(t);
-  drawPlayer(ink, me.pose, me);
+  const me = playerAt(t, play);
+  const body = drawPlayer(ink, me.pose, me);
+  if (play.tool) drawTool(play.tool, ink, gold, body, t > T_SLAM ? 1 : 0);
+  // the bat or racket is let go and spins away
+  if (play.tool && play.tool !== "gloves" && t > T_SLAM && t < T_LAND + 0.5) {
+    const k = t - T_SLAM;
+    const px = MEET[0] - 200 - 2600 * k;
+    const py = MEET[1] + 1500 * k - 5200 * k * k;
+    const w = k * 14;
+    drawTool(play.tool, ink, gold, { hands: [null, [0, 200, 0]], fn: (u, v) => [px + u * cos(w) - v * sin(w), py + u * sin(w) + v * cos(w)] });
+  }
   roots(ink, gold, mark, t);
 
   // hits
-  spikes(fx, t, T_KICK, -170, TOP + 210, 200, 520, 14, 0.36);
+  spikes(fx, t, T_KICK, -150, TOP + play.high - 15, 200, 520, 14, 0.36);
   BOUNCE.forEach(([bt, x]) => dust(fx, t, bt, x, TOP, 330, 0.9));
   dust(fx, t, 0.3, 20, TOP, 280, 0.8);
-  dust(fx, t, T_KICK - 0.02, -440, TOP, 260, 0.8);
+  dust(fx, t, T_KICK - 0.02, play.stand, TOP, 260, 0.8);
   for (let s = 0.14; s < 0.56; s += 0.126) dust(fx, t, s, mix(-2050, -560, s / 0.56) - 60, TOP, 130, 0.5);
   spikes(fx, t, T_LAUNCH, 2600, TOP + 620, 160, 520, 12, 0.34);
   spikes(fx, t, T_MEET, MEET[0] + 40, MEET[1] - 20, 220, 620, 16, 0.36);
@@ -773,7 +1036,7 @@ export function introFrame(t, vw, vh) {
   dust(fx, t, T_SLAM, BALL[0], 0, 620, 1.3);
   spikes(fx, t, T_LAND, TX, 330, 480, 1150, 22, 0.5);
   dust(fx, t, T_LAND, TX, 0, 900, 1.6);
-  if (t >= T_KICK && t < T_KICK + 0.12) burst(over, -190, TOP + 200, 430 * back(seg(t, T_KICK - 0.03, T_KICK + 0.06)), 15, 0.3);
+  if (t >= T_KICK && t < T_KICK + 0.12) burst(over, -170, TOP + play.high - 25, 430 * back(seg(t, T_KICK - 0.03, T_KICK + 0.06)), 15, 0.3);
   if (t >= T_LAND && t < T_LAND + 0.17) burst(over, TX, 340, 1010 * back(seg(t, T_LAND - 0.04, T_LAND + 0.08)), 22, 0.75);
 
   smallText(ink, "FIND YOUR MATCH. MAKE YOUR MARK.", WORD_W / 2, -1130, 196, 12, t, T_TAG, 0.011);
@@ -791,11 +1054,15 @@ export function introFrame(t, vw, vh) {
     // becomes the Layback background
     const g2 = pen(view);
     const m2 = pen(view);
-    const big = (hypot(vw, vh) / view.s) * 2.1;
+    const iris = pen(view);
+    const big = (hypot(vw, vh) / view.s) * 0.62;
     const rr = R * (big / R) ** leap;
     const k = out3(clamp(leap * 1.6));
-    drawBall(g2, m2, mix(BALL[0], cam.x, k), mix(BALL[1], cam.y, k) + 260 * sin(PI * min(1, leap * 2)) * (1 - leap), rr, leap * 1.6, 1, 1);
-    layers.push({ d: g2.d, fill: GOLD }, { d: m2.d, fill: LB_NAVY });
+    const cx = mix(BALL[0], cam.x, k);
+    const cy = mix(BALL[1], cam.y, k) + 260 * sin(PI * min(1, leap * 2)) * (1 - leap);
+    drawSport(play.shape, g2, m2, cx, cy, rr, leap * 1.6, 1, 1, t);
+    iris.ellipse(cx, cy, big * in2(seg(leap, 0.35, 1)), big * in2(seg(leap, 0.35, 1)), 0, 60);
+    layers.push({ d: g2.d, fill: GOLD }, { d: m2.d, fill: INK }, { d: iris.d, fill: LB_NAVY });
   }
   return { bg: flash ? INK : PAPER, dark: flash, layers };
 }

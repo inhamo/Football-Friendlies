@@ -45,6 +45,7 @@ import Svg, {
 } from "react-native-svg";
 import GroundMap from "./components/GroundMap";
 import PlaceMap from "./components/PlaceMap";
+import SportLoader from "./components/SportLoader";
 import { BOOKABLE_PLACES } from "./services/bookablePlaces";
 import { calendarLink, dateForMessage, dayLabel, gameFromUrl, gameLink, isPast, nextDays } from "./services/games";
 import { installGlobalCrashHandler, reportCrash } from "./services/crashReport";
@@ -11930,7 +11931,7 @@ function GrassrootsHub({
             ))}
           </View>
           {placesState === "loading" ? (
-            <ActivityIndicator color={C.red} style={{ marginVertical: 16 }} />
+            <SportWait />
           ) : null}
           {placesState === "nolocation" ? (
             <AppText style={s.body}>
@@ -19635,6 +19636,11 @@ function usePlacesToPlay() {
   return { known, state, items: [...listed, ...mapped], retry: () => setAttempt((count) => count + 1) };
 }
 
+function SportWait() {
+  const { sport } = useContext(SportContext);
+  return <SportLoader sport={sport || DEFAULT_SPORT} style={{ marginVertical: 10 }} />;
+}
+
 function PlacesToPlay() {
   const { place, openPlace, sport, addPlace } = useContext(SportContext);
   const { known, state, items, retry } = usePlacesToPlay();
@@ -19664,7 +19670,7 @@ function PlacesToPlay() {
           {item.phone ? <View style={ex.bookTag}><Ionicons name="call" size={14} color={C.redDark} /><AppText style={ex.bookTagText} maxSize={15}>Call</AppText></View> : <Ionicons name="chevron-forward" size={20} color={C.muted} />}
         </Pressable>
       ))}
-      {known && state === "busy" && items.length < 4 ? <ActivityIndicator color={C.red} style={{ marginVertical: 12 }} /> : null}
+      {known && state === "busy" && items.length < 4 ? <SportWait /> : null}
       {known && state === "failed" ? (
         <Pressable onPress={retry} style={ex.linkBtn} accessibilityRole="button">
           <AppText style={ex.linkText}>The map did not load. Try again</AppText>
@@ -20225,7 +20231,7 @@ function SportFacet({
       </Pressable>
     </View>
   ) : null;
-  const spinner = loading && !trainers.length && !classes.length && !partnerPosts.length && !groups.length ? <ActivityIndicator color={C.red} style={{ marginTop: 24 }} /> : null;
+  const spinner = loading && !trainers.length && !classes.length && !partnerPosts.length && !groups.length ? <SportWait /> : null;
   const primary = info.kind === "partner"
     ? { title: myPartnerPost ? "Your post is live" : "I want to play", body: myPartnerPost ? "Edit it, or remove it once you have a partner." : "Post your level, days and place. Players ask you to play.", icon: myPartnerPost ? "create-outline" : "add", action: () => openForm("partner") }
     : { title: "Start a group", body: "Pick a meeting place, days and time. People near you join.", icon: "add", action: () => openForm("group") };
