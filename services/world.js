@@ -164,26 +164,85 @@ const kmBetween = (a, b) => {
   return 6371 * 2 * Math.asin(Math.sqrt(h));
 };
 
-// Named stadiums, clubs and sports centres near a point, in any country.
-const NOT_FOR_PLAYING = /pool table|billiard|snooker|casino|\bbar\b|\bspa\b|arcade/i;
-export async function loadVenues(point) {
+// ---- Places to play, by sport ----
+// OpenStreetMap says which sport each pitch is for, so a tennis player only
+// sees courts. Stadiums are left out: people cannot just go and play there.
+const SPORT_TAGS = {
+  soccer: "football", futsal: "football", "five-a-side": "football",
+  netball: "netball", cricket: "cricket", cricket_nets: "cricket",
+  rugby: "rugby", rugby_union: "rugby", rugby_league: "rugby",
+  hockey: "hockey", field_hockey: "hockey", basketball: "basketball",
+  volleyball: "volleyball", beachvolleyball: "volleyball", tennis: "tennis",
+  running: "athletics", athletics: "athletics", fitness: "fitness", gym: "fitness",
+  swimming: "swimming", boxing: "boxing",
+};
+const MULTI = ["football", "netball", "basketball", "volleyball"];
+const tagsToSports = (value) =>
+  [...new Set(String(value || "").split(";").flatMap((tag) => {
+    const key = tag.trim().toLowerCase();
+    return key === "multi" ? MULTI : SPORT_TAGS[key] || [];
+  }))];
+
+const toSpot = (kind) => (item) => {
+  const a = item.address || {};
+  return {
+    id: `${item.osm_type}/${item.osm_id}`,
+    name: String(item.name || "").trim(),
+    kind,
+    sports: tagsToSports(item.extratags?.sport),
+    area: [a.road, a.suburb || a.neighbourhood || a.village].filter(Boolean).join(", "),
+    private: ["private", "no", "customers"].includes(item.extratags?.access),
+    latitude: Number(item.lat),
+    longitude: Number(item.lon),
+  };
+};
+
+// Everything near a point, once per town, then kept on the device.
+// `onPart` gets the list as it grows, so the screen fills early.
+export async function loadSpots(point, onPart) {
   if (!Number.isFinite(point?.latitude) || !Number.isFinite(point?.longitude)) return [];
   const { latitude, longitude } = point;
   const d = 0.12;
   const viewbox = [longitude - d, latitude + d, longitude + d, latitude - d].map((n) => n.toFixed(3)).join(",");
-  return cached(`grassroots_venues_${latitude.toFixed(2)}_${longitude.toFixed(2)}`, async () => {
-    const seen = new Set();
-    const found = [];
-    for (const [tag, kind] of [["stadium", "Stadium"], ["sports_centre", "Sports club"]]) {
-      const items = await nominatim("search", { q: `[leisure=${tag}]`, viewbox, bounded: 1, limit: 40 });
-      for (const item of items) {
-        const name = String(item.name || "").trim();
-        if (!name || NOT_FOR_PLAYING.test(name) || seen.has(name.toLowerCase())) continue;
-        seen.add(name.toLowerCase());
-        const spot = { latitude: Number(item.lat), longitude: Number(item.lon) };
-        found.push({ id: `${item.osm_type}/${item.osm_id}`, name, kind, ...spot, distanceKm: Math.round(kmBetween(point, spot) * 10) / 10 });
+  return cached(`grassroots_spots_${latitude.toFixed(2)}_${longitude.toFixed(2)}`, async () => {
+    const all = [];
+    for (const [tag, pages] of [["sports_centre", 2], ["pitch", 4]]) {
+      const seen = [];
+      for (let page = 0; page < pages; page++) {
+        const items = await nominatim("search", {
+          q: `[leisure=${tag}]`, viewbox, bounded: 1, limit: 40, extratags: 1, addressdetails: 1,
+          ...(seen.length ? { exclude_place_ids: seen.join(",") } : {}),
+        });
+        seen.push(...items.map((item) => item.place_id));
+        all.push(...items.map(toSpot(tag)));
+        onPart?.([...all]);
+        if (items.length < 35) break;
       }
     }
-    return found.sort((a, b) => a.distanceKm - b.distanceKm).slice(0, 30);
+    return all;
   });
 }
+
+// Garden tennis courts and pools are on the map too. Without a name we only
+// show kinds of ground that are normally open.
+const OPEN_KINDS = { football: "Football pitch", netball: "Netball court", basketball: "Basketball court", volleyball: "Volleyball court", cricket: "Cricket ground", rugby: "Rugby field", hockey: "Hockey pitch" };
+export function spotsForSport(spots, sport, point) {
+  const pitches = spots.filter((spot) => spot.kind === "pitch");
+  const fits = [];
+  for (const spot of spots) {
+    if (spot.private || /stadium/i.test(spot.name)) continue;
+    // a club with no sport on the map takes the sports of the pitches inside it
+    const sports = spot.sports.length || spot.kind === "pitch" || !spot.name
+      ? spot.sports
+      : [...new Set(pitches.filter((pitch) => kmBetween(pitch, spot) < 0.25).flatMap((pitch) => pitch.sports))];
+    if (!sports.includes(sport)) continue;
+    const name = spot.name || (spot.kind === "pitch" ? OPEN_KINDS[sport] : "");
+    if (!name) continue;
+    fits.push({ ...spot, name, named: Boolean(spot.name), sports, distanceKm: Math.round(kmBetween(point, spot) * 10) / 10 });
+  }
+  fits.sort((a, b) => b.named - a.named || a.distanceKm - b.distanceKm);
+  return fits
+    .filter((spot, i) => !fits.slice(0, i).some((other) => kmBetween(other, spot) < 0.2))
+    .slice(0, 20);
+}
+export { kmBetween };

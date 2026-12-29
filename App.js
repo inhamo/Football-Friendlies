@@ -44,6 +44,9 @@ import Svg, {
   Text as SvgText,
 } from "react-native-svg";
 import GroundMap from "./components/GroundMap";
+import PlaceMap from "./components/PlaceMap";
+import { BOOKABLE_PLACES } from "./services/bookablePlaces";
+import { calendarLink, dateForMessage, dayLabel, gameFromUrl, gameLink, isPast, nextDays } from "./services/games";
 import { installGlobalCrashHandler, reportCrash } from "./services/crashReport";
 import * as AppleAuthentication from "expo-apple-authentication";
 import {
@@ -190,7 +193,9 @@ import {
   dialCode,
   guessPlace,
   loadMyPlace,
-  loadVenues,
+  kmBetween,
+  loadSpots,
+  spotsForSport,
   placeAt,
   placeLabel,
   saveMyPlace,
@@ -15904,6 +15909,11 @@ function App() {
   const [myPlace, setMyPlace] = useState(null);
   const [placeAsked, setPlaceAsked] = useState(false);
   const [placePickerOpen, setPlacePickerOpen] = useState(false);
+  const [placeFormOpen, setPlaceFormOpen] = useState(false);
+  const [gameStart, setGameStart] = useState(undefined);
+  const [invite, setInvite] = useState(() =>
+    Platform.OS === "web" ? gameFromUrl(globalThis.location?.href) : null,
+  );
   // Pressing the open tab again, or Back, returns that tab to its first screen.
   const [visit, setVisit] = useState(0);
   const tabTrail = useRef([]);
@@ -16544,6 +16554,8 @@ function App() {
       const onPop = (event) => {
         setSportPickerOpen(false);
         setPlacePickerOpen(false);
+        setPlaceFormOpen(false);
+        setGameStart(undefined);
         const depth = event.state?.tabDepth || 0;
         while (tabTrail.current.length > depth) goBack();
       };
@@ -16551,6 +16563,11 @@ function App() {
       return () => globalThis.removeEventListener?.("popstate", onPop);
     }
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (placeFormOpen || gameStart !== undefined) {
+        setPlaceFormOpen(false);
+        setGameStart(undefined);
+        return true;
+      }
       if (sportPickerOpen || placePickerOpen) {
         setSportPickerOpen(false);
         setPlacePickerOpen(false);
@@ -16561,8 +16578,22 @@ function App() {
       return true;
     });
     return () => subscription.remove();
-  }, [goBack, placePickerOpen, sportPickerOpen, tab]);
+  }, [gameStart, goBack, placeFormOpen, placePickerOpen, sportPickerOpen, tab]);
 
+  if (invite && (fontsLoaded || fontError || startupTimedOut))
+    return (
+      <GameInvite
+        game={invite}
+        onExplore={() => {
+          if (!sportReady || !activeSport) {
+            setActiveSport(invite.sport);
+            AsyncStorage.setItem("grassroots.sport", invite.sport).catch(() => {});
+          }
+          globalThis.history?.replaceState?.({}, "", "/");
+          setInvite(null);
+        }}
+      />
+    );
   if (uiLoading) return <BrandOpening onDone={() => setIntroDone(true)} />;
   const openPublicRoute = (route) => {
     if (Platform.OS === "web" && globalThis.history?.pushState) {
@@ -17772,18 +17803,45 @@ function App() {
               />
             ),
         };
+  // an extra history step, so Back closes the page instead of leaving
+  const openOver = (show) => {
+    if (Platform.OS === "web")
+      globalThis.history?.pushState?.({ tabDepth: tabTrail.current.length }, "");
+    show();
+  };
+  const sportSpace = {
+    sport: activeSport,
+    openPicker: () => setSportPickerOpen(true),
+    pickSport: chooseSport,
+    place: myPlace,
+    openPlace: () => setPlacePickerOpen(true),
+    go: openTab,
+    changeMode,
+    startTeam: () => changeMode("Coach", "Teams"),
+    grounds: communityGrounds,
+    addPlace: () =>
+      authSession.type === "guest" ? setAuthOpen(true) : openOver(() => setPlaceFormOpen(true)),
+    makeGame: (spot) => openOver(() => setGameStart(spot || null)),
+  };
+  if (gameStart !== undefined || placeFormOpen)
+    return (
+      <SportContext.Provider value={sportSpace}>
+        {placeFormOpen ? (
+          <SafeAreaView style={s.safe}>
+            <PlaceForm
+              defaultSports={[activeSport]}
+              onSave={shareCommunityGround}
+              close={() => setPlaceFormOpen(false)}
+            />
+          </SafeAreaView>
+        ) : (
+          <GameMaker sport={activeSport} start={gameStart} close={() => setGameStart(undefined)} />
+        )}
+      </SportContext.Provider>
+    );
   return (
     <SportContext.Provider
-      value={{
-        sport: activeSport,
-        openPicker: () => setSportPickerOpen(true),
-        pickSport: chooseSport,
-        place: myPlace,
-        openPlace: () => setPlacePickerOpen(true),
-        go: openTab,
-        changeMode,
-        startTeam: () => changeMode("Coach", "Teams"),
-      }}
+      value={sportSpace}
     >
     <SafeAreaView style={s.safe}>
       <StatusBar barStyle="dark-content" />
@@ -18146,6 +18204,25 @@ function PlaceForm({ defaultSports = [], onSave, close }) {
   const [sports, setSports] = useState(defaultSports);
   const [placeType, setPlaceType] = useState("Open ground");
   const [fee, setFee] = useState("Free");
+  const [price, setPrice] = useState("");
+  const [phone, setPhone] = useState("");
+  const [runsPlace, setRunsPlace] = useState(false);
+  const [pin, setPin] = useState(null);
+  const [pinning, setPinning] = useState(false);
+  const { place: here } = useContext(SportContext);
+  const pinHere = async () => {
+    setPinning(true);
+    setError("");
+    try {
+      const found = await locateMe();
+      setPin({ latitude: found.latitude, longitude: found.longitude });
+      if (!area.trim()) setArea([found.suburb, found.city].filter(Boolean).join(", "));
+    } catch (problem) {
+      setError(problem?.message || "We could not find you.");
+    } finally {
+      setPinning(false);
+    }
+  };
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const save = async () => {
@@ -18153,9 +18230,15 @@ function PlaceForm({ defaultSports = [], onSave, close }) {
     if (name.trim().length < 2) return setError("Write the name of the place.");
     if (area.trim().length < 2) return setError("Write the suburb and city.");
     if (!sports.length) return setError("Choose what people play there.");
+    const contact = phone.trim() ? normalizePhone(phone, here?.iso || "ZW") : "";
+    if (phone.trim() && !contact) return setError("Check the phone number. Start with + and the country code.");
+    if (runsPlace && !contact) return setError("Add a phone number so people can book.");
+    const cost = fee === "Paid" ? price.trim() || "Ask the price" : fee;
+    const town = here && !here.guess ? here.city : "";
+    const fullArea = town && !area.toLowerCase().includes(town.toLowerCase()) ? `${area.trim()}, ${town}` : area.trim();
     setSaving(true);
     try {
-      await onSave({ name, area, landmark, sports, placeType, fee, surface: placeType, access: fee === "Free" ? "Community use" : `Pay: ${fee}` });
+      await onSave({ name, area: fullArea, landmark, sports, placeType, fee: cost, phone: contact, runsPlace, ...(pin || {}), surface: placeType, access: fee === "Free" ? "Community use" : `Pay: ${cost}` });
       close(true);
     } catch (problem) {
       setError(problem?.message || "The place was not added. Try again.");
@@ -18171,7 +18254,7 @@ function PlaceForm({ defaultSports = [], onSave, close }) {
         </Pressable>
         <View style={{ flex: 1, marginLeft: 14 }}>
           <AppText style={s.headerTitle}>Add a place to play</AppText>
-          <AppText style={s.headerSub}>Grounds, courts, halls and pools.</AppText>
+          <AppText style={s.headerSub}>Pitches, courts, halls and pools.</AppText>
         </View>
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 40 }}>
@@ -18187,7 +18270,22 @@ function PlaceForm({ defaultSports = [], onSave, close }) {
           <FormLabel>Type of place</FormLabel>
           <QuickChoices options={["Open ground", "Court", "School", "Hall", "Pool", "Gym"]} value={placeType} onChange={setPlaceType} />
           <FormLabel>Cost to use</FormLabel>
-          <QuickChoices options={["Free", "$1", "$5", "$10", "Ask"]} value={fee} onChange={setFee} />
+          <QuickChoices options={["Free", "Paid", "Ask"]} value={fee} onChange={setFee} />
+          {fee === "Paid" ? <TextInput value={price} onChangeText={setPrice} style={s.formInput} placeholder="For example, $20 an hour" placeholderTextColor={C.muted} maxLength={40} /> : null}
+          <FormLabel>Do you run this place?</FormLabel>
+          <QuickChoices options={["No", "Yes, take bookings"]} value={runsPlace ? "Yes, take bookings" : "No"} onChange={(value) => setRunsPlace(value !== "No")} />
+          {runsPlace ? (
+            <>
+              <FormLabel required>WhatsApp number for bookings</FormLabel>
+              <TextInput value={phone} onChangeText={setPhone} style={s.formInput} placeholder="Your booking number" placeholderTextColor={C.muted} keyboardType="phone-pad" maxLength={24} />
+              <AppText style={tr.hint}>Everyone using the app can see this number.</AppText>
+            </>
+          ) : null}
+          <FormLabel>Map pin</FormLabel>
+          <Pressable onPress={pinHere} disabled={pinning} style={ex.placeRow} accessibilityRole="button">
+            {pinning ? <ActivityIndicator color={C.red} /> : <Ionicons name={pin ? "checkmark-circle" : "navigate-outline"} size={22} color={pin ? C.green : C.red} />}
+            <AppText style={[ex.placeSub, { flex: 1 }]}>{pin ? "Pin added" : "I am there now. Pin it"}</AppText>
+          </Pressable>
           {error ? <AppText style={tr.error}>{error}</AppText> : null}
           <MotionPressable onPress={save} disabled={saving} style={[s.saveLineupButton, saving && s.buttonDisabled]} accessibilityRole="button">
             {saving ? <ActivityIndicator color="white" /> : <Ionicons name="location-outline" color="white" size={20} />}
@@ -18402,25 +18500,6 @@ function CoachCard({ trainer, classCount, currentUid, guest, onNeedAccount, onMe
           </Pressable>
         </View>
       ) : null}
-    </View>
-  );
-}
-
-function PlaceCard({ ground }) {
-  const sports = (ground.sports?.length ? ground.sports : ["football"]).map(sportInfo);
-  return (
-    <View style={tr.card}>
-      <View style={tr.cardTop}>
-        <View style={tr.cardEmoji}><Ionicons name="location" size={24} color={C.redDark} /></View>
-        <View style={{ flex: 1 }}>
-          <AppText style={tr.cardTitle} numberOfLines={2}>{ground.name}</AppText>
-          <AppText style={tr.cardSub} numberOfLines={1}>{sports.map((item) => item.label).join(", ")}</AppText>
-        </View>
-      </View>
-      {ground.area ? <InfoLine icon="map-outline">{ground.area}</InfoLine> : null}
-      {ground.landmark ? <InfoLine icon="navigate-outline">{ground.landmark}</InfoLine> : null}
-      <InfoLine icon="cash-outline">{ground.fee || ground.access || "Ask locally"}</InfoLine>
-      {ground.confirmations ? <InfoLine icon="checkmark-done-outline">{`Confirmed by ${ground.confirmations} ${ground.confirmations === 1 ? "person" : "people"}`}</InfoLine> : null}
     </View>
   );
 }
@@ -19091,26 +19170,104 @@ function SwitchRows() {
 }
 
 const openInMaps = (item) =>
-  Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${item.latitude},${item.longitude}`).catch(() => {});
+  Linking.openURL(
+    Number.isFinite(item.latitude)
+      ? `https://www.google.com/maps/dir/?api=1&destination=${item.latitude},${item.longitude}`
+      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([item.name || item.place, item.area, item.city].filter(Boolean).join(", "))}`,
+  ).catch(() => {});
 
-// Places to play and other sports. Real data in any country, even before
-// anyone nearby has joined.
-function ExploreMore() {
-  const { place, openPlace, sport, pickSport } = useContext(SportContext);
-  const [venues, setVenues] = useState([]);
+// One place: where it is, how to book it, and a game there in one tap.
+function PlaceSheet({ item, close }) {
+  const { makeGame, place, sport } = useContext(SportContext);
+  if (!item) return null;
+  const phone = item.phone ? normalizePhone(item.phone, place?.iso || "ZW") : "";
+  const pinned = Number.isFinite(item.latitude);
+  const ask = `Hello, I would like to play ${sportInfo(sport).label.toLowerCase()} at ${item.name}. Which times are free, and what does it cost?`;
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={close}>
+      <Pressable style={ex.sheetShade} onPress={close} accessibilityLabel="Close" />
+      <View style={ex.sheet}>
+        <ScrollView contentContainerStyle={{ gap: 12 }} showsVerticalScrollIndicator={false}>
+          <View style={ex.sheetTop}>
+            <View style={{ flex: 1 }}>
+              <AppText style={ex.sheetTitle}>{item.name}</AppText>
+              <AppText style={ex.placeSub}>{[item.area, Number.isFinite(item.distanceKm) ? `${item.distanceKm} km` : ""].filter(Boolean).join(" · ")}</AppText>
+            </View>
+            <Pressable onPress={close} style={ex.sheetClose} accessibilityRole="button" accessibilityLabel="Close">
+              <Ionicons name="close" size={24} color={C.ink} />
+            </Pressable>
+          </View>
+          {item.note ? <AppText style={ex.hint}>{item.note}</AppText> : null}
+          {item.fee ? <AppText style={ex.hint}>Cost: {item.fee}</AppText> : null}
+          {pinned ? <PlaceMap latitude={item.latitude} longitude={item.longitude} /> : null}
+          <MotionPressable
+            style={ex.bigBtn}
+            onPress={() => {
+              close();
+              makeGame?.(item);
+            }}
+            accessibilityRole="button"
+          >
+            <Ionicons name="flash" size={20} color={C.redDark} />
+            <AppText style={ex.bigBtnText}>Make a game here</AppText>
+          </MotionPressable>
+          <View style={ex.sheetActions}>
+            {phone ? (
+              <>
+                <Pressable style={ex.smallBtn} onPress={() => Linking.openURL(`tel:${phone}`).catch(() => {})} accessibilityRole="button">
+                  <Ionicons name="call-outline" size={20} color={C.redDark} />
+                  <AppText style={ex.smallBtnText}>Call</AppText>
+                </Pressable>
+                <Pressable style={ex.smallBtn} onPress={() => Linking.openURL(`https://wa.me/${phone.slice(1)}?text=${encodeURIComponent(ask)}`).catch(() => {})} accessibilityRole="button">
+                  <Ionicons name="logo-whatsapp" size={20} color={C.green} />
+                  <AppText style={ex.smallBtnText}>WhatsApp</AppText>
+                </Pressable>
+              </>
+            ) : null}
+            <Pressable style={ex.smallBtn} onPress={() => openInMaps(item)} accessibilityRole="button">
+              <Ionicons name="navigate-outline" size={20} color={C.redDark} />
+              <AppText style={ex.smallBtnText}>Directions</AppText>
+            </Pressable>
+          </View>
+          {!phone ? <AppText style={ex.credit}>No phone number yet. Ask at the ground before you play.</AppText> : null}
+        </ScrollView>
+      </View>
+    </Modal>
+  );
+}
+
+function MakeGameCard() {
+  const { makeGame } = useContext(SportContext);
+  if (!makeGame) return null;
+  return (
+    <MotionPressable style={ex.gameCard} onPress={() => makeGame(null)} accessibilityRole="button">
+      <View style={ex.firstIcon}><Ionicons name="flash" size={24} color={C.redDark} /></View>
+      <View style={{ flex: 1 }}>
+        <AppText style={ex.gameTitle}>Make a game</AppText>
+        <AppText style={ex.placeSub}>Pick the place and time. Send it to your WhatsApp group.</AppText>
+      </View>
+      <Ionicons name="arrow-forward" size={22} color={C.redDark} />
+    </MotionPressable>
+  );
+}
+
+// Every place for this sport: added by people here first, then places that
+// take bookings, then the map.
+function usePlacesToPlay() {
+  const { place, sport, grounds = [] } = useContext(SportContext);
+  const [spots, setSpots] = useState([]);
   const [state, setState] = useState("idle");
-  const [all, setAll] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const known = place && !place.guess && Number.isFinite(place.latitude);
+  const known = Boolean(place && !place.guess && Number.isFinite(place.latitude));
   useEffect(() => {
     if (!known) return undefined;
     let active = true;
     setState("busy");
-    setAll(false);
-    loadVenues(place)
+    setSpots([]);
+    loadSpots(place, (part) => active && setSpots(part))
       .then((items) => {
         if (!active) return;
-        setVenues(items);
+        setSpots(items);
         setState("done");
       })
       .catch(() => active && setState("failed"));
@@ -19118,61 +19275,251 @@ function ExploreMore() {
       active = false;
     };
   }, [known, place?.latitude, place?.longitude, attempt]);
+  const key = sport || DEFAULT_SPORT;
+  const far = (item) => (Number.isFinite(item.latitude) ? Math.round(kmBetween(place, item) * 10) / 10 : undefined);
+  const town = known ? place.city.toLowerCase() : "";
+  const added = known
+    ? grounds
+        .filter((item) => (item.sports?.length ? item.sports : ["football"]).includes(key) && String(item.area || "").toLowerCase().includes(town))
+        .map((item) => ({ ...item, note: item.landmark ? `Near ${item.landmark}` : "", distanceKm: far(item), added: true }))
+    : [];
+  const bookable = known
+    ? BOOKABLE_PLACES.filter((item) => item.iso === place.iso && item.city === place.city && item.sports.includes(key))
+        .map((item) => ({ ...item, distanceKm: far(item) }))
+        .sort((a, b) => (a.distanceKm ?? 99) - (b.distanceKm ?? 99))
+    : [];
+  const listed = [...added, ...bookable];
+  const mapped = known
+    ? spotsForSport(spots, key, place).filter(
+        (spot) => !listed.some((item) => item.name.toLowerCase() === spot.name.toLowerCase() || (Number.isFinite(item.latitude) && kmBetween(item, spot) < 0.25)),
+      )
+    : [];
+  return { known, state, items: [...listed, ...mapped], retry: () => setAttempt((count) => count + 1) };
+}
+
+function PlacesToPlay() {
+  const { place, openPlace, sport, addPlace } = useContext(SportContext);
+  const { known, state, items, retry } = usePlacesToPlay();
+  const [all, setAll] = useState(false);
+  const [open, setOpen] = useState(null);
+  const info = sportInfo(sport || DEFAULT_SPORT);
+  return (
+    <View style={ex.section}>
+      <AppText style={ex.sectionTitle}>{known ? `Where to play ${info.label.toLowerCase()} in ${place.city}` : "Where to play"}</AppText>
+      {!known ? (
+        <Pressable onPress={openPlace} style={ex.placeRow} accessibilityRole="button">
+          <Ionicons name="location-outline" size={22} color={C.red} />
+          <View style={{ flex: 1 }}>
+            <AppText style={ex.placeName}>Set your town</AppText>
+            <AppText style={ex.placeSub}>See pitches and courts near you</AppText>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={C.muted} />
+        </Pressable>
+      ) : null}
+      {items.slice(0, all ? 40 : 4).map((item) => (
+        <Pressable key={item.id} onPress={() => setOpen(item)} style={ex.placeRow} accessibilityRole="button" accessibilityLabel={`${item.name}${item.phone ? ", has a phone number" : ""}`}>
+          <View style={ex.pin}><SportIcon sport={info.key} size={20} color={C.redDark} /></View>
+          <View style={{ flex: 1 }}>
+            <AppText style={ex.placeName} numberOfLines={2}>{item.name}</AppText>
+            <AppText style={ex.placeSub} numberOfLines={1}>{[Number.isFinite(item.distanceKm) ? `${item.distanceKm} km` : "", item.area].filter(Boolean).join(" · ")}</AppText>
+          </View>
+          {item.phone ? <View style={ex.bookTag}><Ionicons name="call" size={14} color={C.redDark} /><AppText style={ex.bookTagText} maxSize={15}>Call</AppText></View> : <Ionicons name="chevron-forward" size={20} color={C.muted} />}
+        </Pressable>
+      ))}
+      {known && state === "busy" && items.length < 4 ? <ActivityIndicator color={C.red} style={{ marginVertical: 12 }} /> : null}
+      {known && state === "failed" ? (
+        <Pressable onPress={retry} style={ex.linkBtn} accessibilityRole="button">
+          <AppText style={ex.linkText}>The map did not load. Try again</AppText>
+        </Pressable>
+      ) : null}
+      {known && state === "done" && !items.length ? <AppText style={ex.hint}>None on the map yet. Add the one you use.</AppText> : null}
+      <View style={ex.linksRow}>
+        {items.length > 4 ? (
+          <Pressable onPress={() => setAll((value) => !value)} style={ex.linkBtn} accessibilityRole="button">
+            <AppText style={ex.linkText}>{all ? "Show fewer" : `See all ${items.length}`}</AppText>
+          </Pressable>
+        ) : null}
+        {addPlace ? (
+          <Pressable onPress={addPlace} style={ex.linkBtn} accessibilityRole="button">
+            <AppText style={ex.linkText}>Add a place, or list yours</AppText>
+          </Pressable>
+        ) : null}
+      </View>
+      {known ? <AppText style={ex.credit}>Map © OpenStreetMap contributors</AppText> : null}
+      <PlaceSheet item={open} close={() => setOpen(null)} />
+    </View>
+  );
+}
+
+function OtherSports() {
+  const { sport, pickSport } = useContext(SportContext);
+  return (
+    <View style={ex.section}>
+      <AppText style={ex.sectionTitle}>Try another sport</AppText>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={ex.bleed} contentContainerStyle={ex.sportsRow}>
+        {SPORTS.filter((item) => item.key !== sport).map((item) => (
+          <MotionPressable key={item.key} onPress={() => pickSport?.(item.key)} style={ex.sportChip} accessibilityRole="button" accessibilityLabel={item.label}>
+            <SportIcon sport={item.key} size={28} color={C.redDark} />
+            <AppText style={ex.sportChipText} maxSize={16}>{item.label}</AppText>
+          </MotionPressable>
+        ))}
+      </ScrollView>
+    </View>
+  );
+}
+
+function ExploreMore({ game = true }) {
   return (
     <>
-      <View style={ex.section}>
-        <AppText style={ex.sectionTitle}>{known ? `Places to play near ${place.city}` : "Places to play"}</AppText>
-        {!known ? (
-          <Pressable onPress={openPlace} style={ex.placeRow} accessibilityRole="button">
-            <Ionicons name="location-outline" size={22} color={C.red} />
-            <View style={{ flex: 1 }}>
-              <AppText style={ex.placeName}>Set your town</AppText>
-              <AppText style={ex.placeSub}>See stadiums, clubs and sports grounds near you</AppText>
-            </View>
-            <Ionicons name="chevron-forward" size={20} color={C.muted} />
-          </Pressable>
-        ) : state === "busy" && !venues.length ? (
-          <ActivityIndicator color={C.red} style={{ marginVertical: 18 }} />
-        ) : state === "failed" ? (
-          <Pressable onPress={() => setAttempt((count) => count + 1)} style={ex.placeRow} accessibilityRole="button">
-            <Ionicons name="refresh" size={22} color={C.red} />
-            <AppText style={[ex.placeSub, { flex: 1 }]}>The places did not load. Tap to try again.</AppText>
-          </Pressable>
-        ) : venues.length ? (
-          <>
-            {venues.slice(0, all ? 30 : 4).map((item) => (
-              <Pressable key={item.id} onPress={() => openInMaps(item)} style={ex.placeRow} accessibilityRole="link" accessibilityLabel={`${item.name}, ${item.distanceKm} kilometres. Open the map`}>
-                <View style={ex.pin}><Ionicons name={item.kind === "Stadium" ? "trophy-outline" : "location-outline"} size={20} color={C.redDark} /></View>
-                <View style={{ flex: 1 }}>
-                  <AppText style={ex.placeName} numberOfLines={1}>{item.name}</AppText>
-                  <AppText style={ex.placeSub}>{item.kind} · {item.distanceKm} km</AppText>
-                </View>
-                <Ionicons name="map-outline" size={20} color={C.red} />
-              </Pressable>
-            ))}
-            {venues.length > 4 ? (
-              <Pressable onPress={() => setAll((value) => !value)} style={ex.linkBtn} accessibilityRole="button">
-                <AppText style={ex.linkText}>{all ? "Show fewer" : `See all ${venues.length}`}</AppText>
+      {game ? <MakeGameCard /> : null}
+      <PlacesToPlay />
+      <OtherSports />
+    </>
+  );
+}
+
+// ---- Make a game: three taps, then WhatsApp ----
+const GAME_TIMES = Array.from({ length: 33 }, (_, i) => `${String(5 + Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`);
+const GAME_PLAYERS = {
+  football: [10, 14, 22], netball: [10, 14], cricket: [12, 22], rugby: [14, 30], hockey: [12, 22], basketball: [6, 10], volleyball: [8, 12], tennis: [2, 4],
+};
+const gameMessage = (game, link) => {
+  const info = sportInfo(game.sport);
+  return [
+    `${info.emoji} ${info.label}: ${dateForMessage(game.date)}, ${game.time}`,
+    `📍 ${[game.place, game.area].filter(Boolean).join(", ")}`,
+    game.players ? `👥 We need ${game.players} players` : null,
+    `Are you in? Map and details: ${link}`,
+  ].filter(Boolean).join("\n");
+};
+
+function GameMaker({ sport, start, close }) {
+  const { known, items } = usePlacesToPlay();
+  const info = sportInfo(sport);
+  const days = nextDays(10);
+  const soon = new Date().getHours() < 15;
+  const [spot, setSpot] = useState(start || null);
+  const [typed, setTyped] = useState("");
+  const [date, setDate] = useState(days[soon ? 0 : 1]);
+  const [time, setTime] = useState("16:00");
+  const [players, setPlayers] = useState(0);
+  const [copied, setCopied] = useState(false);
+  const timeStrip = useRef(null);
+  const name = typed.trim() || spot?.name || "";
+  const game = {
+    sport, date, time, players, place: name,
+    area: typed.trim() ? "" : spot?.area || "",
+    ...(!typed.trim() && Number.isFinite(spot?.latitude) ? { latitude: spot.latitude, longitude: spot.longitude } : {}),
+  };
+  const late = isPast(game) || new Date(`${date}T${time}:00`) < new Date();
+  const ready = Boolean(name) && !late;
+  const link = ready ? gameLink(game) : "";
+  const choices = [...(start ? [start] : []), ...items.filter((item) => item.id !== start?.id)].slice(0, 12);
+  const chip = (key, label, on, press) => (
+    <Pressable key={key} onPress={press} style={[ex.chip, on && ex.chipOn]} accessibilityRole="radio" accessibilityState={{ checked: on }}>
+      <AppText style={[ex.chipText, on && ex.chipTextOn]} numberOfLines={1} maxSize={17}>{label}</AppText>
+    </Pressable>
+  );
+  const strip = (children, props) => (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={ex.bleed} contentContainerStyle={ex.sportsRow} {...props}>{children}</ScrollView>
+  );
+  return (
+    <SafeAreaView style={[s.safe, { backgroundColor: C.cream }]}>
+      <View style={ex.countryTop}>
+        <Pressable onPress={close} style={ex.linkBtn} accessibilityRole="button" accessibilityLabel="Back"><Ionicons name="arrow-back" size={25} color={C.ink} /></Pressable>
+        <SportIcon sport={sport} size={24} color={C.redDark} />
+        <AppText style={ex.sheetTitle}>Make a {info.label.toLowerCase()} game</AppText>
+      </View>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={ex.gameForm}>
+        <AppText style={ex.askTitle}>Where?</AppText>
+        {known && choices.length ? strip(choices.map((item) => chip(item.id, item.named === false && item.area ? `${item.name}, ${item.area}` : item.name, !typed.trim() && spot?.id === item.id, () => { setSpot(item); setTyped(""); }))) : null}
+        <TextInput value={typed} onChangeText={setTyped} style={[ex.searchInput, { flex: 0 }]} placeholder={choices.length ? "Or type a place" : "Type the place"} placeholderTextColor={C.muted} maxLength={80} accessibilityLabel="Place" />
+        <AppText style={ex.askTitle}>Which day?</AppText>
+        {strip(days.map((day) => chip(day, dayLabel(day, true), day === date, () => setDate(day))))}
+        <AppText style={ex.askTitle}>What time?</AppText>
+        {strip(GAME_TIMES.map((item) => chip(item, item, item === time, () => setTime(item))), { ref: timeStrip, onContentSizeChange: (w) => timeStrip.current?.scrollTo?.({ x: (w * GAME_TIMES.indexOf(time)) / GAME_TIMES.length - 90, animated: false }) })}
+        <AppText style={ex.askTitle}>How many players?</AppText>
+        {strip([0, ...(GAME_PLAYERS[sport] || [5, 10, 20])].map((item) => chip(item, item ? String(item) : "Anyone", item === players, () => setPlayers(item))))}
+        {late ? <AppText style={ex.hint}>That time has passed. Pick a later one.</AppText> : null}
+      </ScrollView>
+      <View style={ex.gameFoot}>
+        <AppText style={ex.gameSum} numberOfLines={2}>{name ? `${name} · ${dayLabel(date, true)} ${time}` : "Choose a place to start"}</AppText>
+        <MotionPressable
+          disabled={!ready}
+          style={[ex.waBtn, !ready && s.buttonDisabled]}
+          onPress={() => Linking.openURL(`https://wa.me/?text=${encodeURIComponent(gameMessage(game, link))}`).catch(() => {})}
+          accessibilityRole="button"
+        >
+          <Ionicons name="logo-whatsapp" size={22} color={C.white} />
+          <AppText style={ex.waText}>Send to WhatsApp</AppText>
+        </MotionPressable>
+        <Pressable
+          disabled={!ready}
+          style={[ex.copyBtn, !ready && s.buttonDisabled]}
+          onPress={async () => {
+            await Clipboard.setStringAsync(gameMessage(game, link));
+            setCopied(true);
+          }}
+          accessibilityRole="button"
+        >
+          <AppText style={ex.linkText}>{copied ? "Copied" : "Copy the message"}</AppText>
+        </Pressable>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+// What a friend sees when they open the link. No account, no waiting.
+function GameInvite({ game, onExplore }) {
+  const info = sportInfo(game.sport);
+  const over = isPast(game);
+  const reply = `✅ I'm in! ${info.label}, ${dateForMessage(game.date)} ${game.time} at ${game.place}.`;
+  const row = (icon, title, sub) => (
+    <View style={ex.inviteRow}>
+      <View style={ex.pin}><Ionicons name={icon} size={20} color={C.redDark} /></View>
+      <View style={{ flex: 1 }}>
+        <AppText style={ex.inviteMain}>{title}</AppText>
+        {sub ? <AppText style={ex.placeSub}>{sub}</AppText> : null}
+      </View>
+    </View>
+  );
+  return (
+    <SafeAreaView style={[s.safe, { backgroundColor: C.redDark }]}>
+      <StatusBar barStyle="light-content" />
+      <ScrollView style={{ backgroundColor: C.cream }} contentContainerStyle={{ paddingBottom: 36 }}>
+        <View style={[sp.top, { alignItems: "center" }]}>
+          <View style={ex.inviteBall}><SportIcon sport={game.sport} size={52} color={C.redDark} /></View>
+          <AppText style={[sp.title, { textAlign: "center" }]}>{over ? "This game has been played" : `You are invited to play ${info.label.toLowerCase()}`}</AppText>
+        </View>
+        <View style={[ex.page, ex.inviteBody]}>
+          {row("calendar-outline", dayLabel(game.date), game.time)}
+          {row("location-outline", game.place, game.area)}
+          {game.players ? row("people-outline", `${game.players} players needed`) : null}
+          {Number.isFinite(game.latitude) ? <PlaceMap latitude={game.latitude} longitude={game.longitude} /> : null}
+          {!over ? (
+            <MotionPressable style={ex.waBtn} onPress={() => Linking.openURL(`https://wa.me/?text=${encodeURIComponent(reply)}`).catch(() => {})} accessibilityRole="button">
+              <Ionicons name="logo-whatsapp" size={22} color={C.white} />
+              <AppText style={ex.waText}>I'm in</AppText>
+            </MotionPressable>
+          ) : null}
+          <View style={ex.sheetActions}>
+            <Pressable style={ex.smallBtn} onPress={() => openInMaps(game)} accessibilityRole="button">
+              <Ionicons name="navigate-outline" size={20} color={C.redDark} />
+              <AppText style={ex.smallBtnText}>Directions</AppText>
+            </Pressable>
+            {!over ? (
+              <Pressable style={ex.smallBtn} onPress={() => Linking.openURL(calendarLink(game, info.label)).catch(() => {})} accessibilityRole="button">
+                <Ionicons name="calendar-outline" size={20} color={C.redDark} />
+                <AppText style={ex.smallBtnText}>Calendar</AppText>
               </Pressable>
             ) : null}
-            <AppText style={ex.credit}>Places © OpenStreetMap contributors. Ask before you use a ground.</AppText>
-          </>
-        ) : (
-          <AppText style={ex.hint}>No named grounds on the map here yet.</AppText>
-        )}
-      </View>
-      <View style={ex.section}>
-        <AppText style={ex.sectionTitle}>Try another sport</AppText>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={ex.bleed} contentContainerStyle={ex.sportsRow}>
-          {SPORTS.filter((item) => item.key !== sport).map((item) => (
-            <MotionPressable key={item.key} onPress={() => pickSport?.(item.key)} style={ex.sportChip} accessibilityRole="button" accessibilityLabel={item.label}>
-              <SportIcon sport={item.key} size={28} color={C.redDark} />
-              <AppText style={ex.sportChipText} maxSize={16}>{item.label}</AppText>
-            </MotionPressable>
-          ))}
-        </ScrollView>
-      </View>
-    </>
+          </View>
+          <Pressable onPress={onExplore} style={ex.copyBtn} accessibilityRole="button">
+            <AppText style={ex.linkText}>Find teams and games near you</AppText>
+          </Pressable>
+        </View>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
@@ -19248,6 +19595,7 @@ function ExploreHome({
         </View>
       </View>
 
+      <MakeGameCard />
       <View style={ex.section}>
         <AppText style={ex.sectionTitle}>{known ? `${info.label} teams near ${place.city}` : `${info.label} teams`}</AppText>
         {near.length ? (
@@ -19272,6 +19620,7 @@ function ExploreHome({
         )}
       </View>
 
+      <PlacesToPlay />
       <View style={ex.section}>
         <AppText style={ex.sectionTitle}>Learn with a coach</AppText>
         <Pressable style={ex.placeRow} onPress={() => go("Coaches")} accessibilityRole="button">
@@ -19293,7 +19642,7 @@ function ExploreHome({
           </Pressable>
         ) : null}
       </View>
-      <ExploreMore />
+      <OtherSports />
       </View>
     </ScrollView>
   );
@@ -19301,6 +19650,36 @@ function ExploreHome({
 
 const row = { flexDirection: "row", alignItems: "center" };
 const ex = StyleSheet.create({
+  gameCard: { flexDirection: "row", alignItems: "center", gap: 14, marginHorizontal: 16, marginTop: 14, padding: 16, borderRadius: 18, backgroundColor: "#FFF6D9", borderWidth: 2, borderColor: C.gold },
+  gameTitle: { fontSize: 19, fontFamily: F.black, color: C.redDark, letterSpacing: -0.3 },
+  bookTag: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 11, minHeight: 32, borderRadius: 16, backgroundColor: C.gold },
+  bookTagText: { fontSize: 14, fontFamily: F.black, color: C.redDark },
+  linksRow: { flexDirection: "row", flexWrap: "wrap", columnGap: 22 },
+  sheetShade: { flex: 1, backgroundColor: "rgba(7,20,51,0.55)" },
+  sheet: { maxHeight: "86%", width: "100%", maxWidth: 620, alignSelf: "center", padding: 18, paddingBottom: 26, borderTopLeftRadius: 24, borderTopRightRadius: 24, backgroundColor: C.cream },
+  sheetTop: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
+  sheetTitle: { flexShrink: 1, fontSize: 21, lineHeight: 26, fontFamily: F.black, color: C.ink, letterSpacing: -0.3 },
+  sheetClose: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: "#E6E9F1" },
+  sheetActions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  bigBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 9, minHeight: 54, borderRadius: 14, backgroundColor: C.gold },
+  bigBtnText: { fontSize: 17, fontFamily: F.black, color: C.redDark },
+  smallBtn: { flexGrow: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, minHeight: 50, paddingHorizontal: 12, borderRadius: 14, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.white },
+  smallBtnText: { fontSize: 15, fontFamily: F.bold, color: C.redDark },
+  gameForm: { padding: 16, paddingTop: 4, gap: 12, width: "100%", maxWidth: 820, alignSelf: "center" },
+  askTitle: { fontSize: 20, fontFamily: F.black, color: C.ink, marginTop: 14 },
+  chip: { minHeight: 48, maxWidth: 260, paddingHorizontal: 17, borderRadius: 24, justifyContent: "center", backgroundColor: C.white, borderWidth: 1.5, borderColor: C.line },
+  chipOn: { backgroundColor: C.redDark, borderColor: C.redDark },
+  chipText: { fontSize: 16, fontFamily: F.bold, color: C.ink },
+  chipTextOn: { color: C.white },
+  gameFoot: { padding: 16, paddingBottom: 8, gap: 10, borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.white },
+  gameSum: { fontSize: 16, fontFamily: F.bold, color: C.ink, textAlign: "center" },
+  waBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, minHeight: 56, borderRadius: 16, backgroundColor: C.green, width: "100%", maxWidth: 620, alignSelf: "center" },
+  waText: { fontSize: 18, fontFamily: F.black, color: C.white },
+  copyBtn: { minHeight: 44, alignItems: "center", justifyContent: "center" },
+  inviteBall: { width: 96, height: 96, borderRadius: 48, backgroundColor: C.gold, alignItems: "center", justifyContent: "center", marginTop: 18 },
+  inviteBody: { padding: 16, gap: 14 },
+  inviteRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  inviteMain: { fontSize: 19, fontFamily: F.black, color: C.ink },
   page: { width: "100%", maxWidth: 820, alignSelf: "center" },
   modes: { flexDirection: "row", marginHorizontal: 16, marginTop: 14, padding: 4, borderRadius: 14, backgroundColor: "#E6E9F1" },
   mode: { flex: 1, minHeight: 44, borderRadius: 11, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
@@ -19462,7 +19841,6 @@ function SportFacet({
   const shared = { currentUid, guest, onNeedAccount };
   const sportClasses = classes.filter((item) => item.sport === sport).sort((a, b) => (b.ownerId === currentUid) - (a.ownerId === currentUid) || spotsLeft(b) - spotsLeft(a));
   const sportCoaches = trainers.filter((item) => (item.sports || []).includes(sport));
-  const sportPlaces = grounds.filter((item) => (item.sports?.length ? item.sports : ["football"]).includes(sport));
   const sportPartners = partnerPosts.filter((item) => item.sport === sport).sort((a, b) => (b.ownerId === currentUid) - (a.ownerId === currentUid));
   const sportGroups = groups.filter((item) => item.sport === sport).sort((a, b) => (b.ownerId === currentUid) - (a.ownerId === currentUid) || (b.memberCount || 0) - (a.memberCount || 0));
   const coachesThis = myTrainer && (myTrainer.sports || []).includes(sport);
@@ -19549,18 +19927,6 @@ function SportFacet({
             </View>
             <Ionicons name="chevron-forward" size={20} color={C.muted} />
           </Pressable>
-        </View>
-        <View style={tr.section}>
-          <View style={tr.sectionHead}>
-            <AppText style={tr.sectionTitle}>{info.kind === "partner" ? "Courts" : "Places"}</AppText>
-            <Pressable onPress={() => openForm("place")} style={tr.textBtn} accessibilityRole="button">
-              <Ionicons name="add" size={18} color={C.red} />
-              <AppText style={tr.textBtnText}>Add</AppText>
-            </Pressable>
-          </View>
-          {sportPlaces.length ? sportPlaces.slice(0, 6).map((ground) => <PlaceCard key={ground.id} ground={ground} />) : (
-            <AppText style={tr.notes}>No {info.kind === "partner" ? "courts" : "places"} added yet. Add the ones you know so others can find them.</AppText>
-          )}
         </View>
         <ExploreMore />
       </>

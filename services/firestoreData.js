@@ -400,6 +400,11 @@ export async function createCommunityGround(ownerId, team, values) {
       sports: (values.sports || []).slice(0, 12),
       placeType: values.placeType || "",
       fee: (values.fee || "").slice(0, 40),
+      phone: String(values.phone || "").slice(0, 20),
+      runsPlace: values.runsPlace === true,
+      ...(Number.isFinite(values.latitude) && Number.isFinite(values.longitude)
+        ? { latitude: values.latitude, longitude: values.longitude }
+        : {}),
       confirmations: 1,
       confirmedByIds: [ownerId],
       lastConfirmedBy: ownerId,

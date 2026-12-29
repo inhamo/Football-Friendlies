@@ -1,5 +1,5 @@
 import AsyncStorage from "./storage";
-import { guessPlace, loadVenues } from "./world";
+import { guessPlace, loadSpots, spotsForSport } from "./world";
 import { ZIMBABWE_PLACES } from "./zimbabwePlaces";
 
 const API_ROOT = "https://countriesnow.space/api/v0.1";
@@ -217,7 +217,7 @@ const haversineKm = (a, b) => {
 };
 export async function loadNearbyPlayingPlaces(coordinate, radiusKm = 6) {
   if (!coordinate) return [];
-  const key = cacheKey("pitches", roundKey(coordinate.latitude), roundKey(coordinate.longitude), radiusKm);
+  const key = cacheKey("pitches2", roundKey(coordinate.latitude), roundKey(coordinate.longitude), radiusKm);
   const cached = await readCache(key);
   if (cached) return cached;
   const { latitude, longitude } = coordinate;
@@ -227,13 +227,13 @@ export async function loadNearbyPlayingPlaces(coordinate, radiusKm = 6) {
     elements = await overpass(
     `[out:json][timeout:25];(` +
       `nwr["leisure"="pitch"]["sport"~"soccer|football|multi"](around:${r},${latitude},${longitude});` +
-      `nwr["leisure"~"^(stadium|sports_centre)$"](around:${r},${latitude},${longitude});` +
+      `nwr["leisure"="sports_centre"]["sport"~"soccer|multi"](around:${r},${latitude},${longitude});` +
       `nwr["amenity"="school"](around:${r},${latitude},${longitude});` +
       `);out center tags 300;`,
     );
   } catch {
-    // Named stadiums and clubs still come from the search service.
-    return (await loadVenues(coordinate)).map((place) => ({ ...place, surface: "" }));
+    // The search service knows most of the same pitches.
+    return spotsForSport(await loadSpots(coordinate), "football", coordinate).map((place) => ({ ...place, kind: "Football pitch", surface: "" }));
   }
   const places = elements
     .map((element) => {
