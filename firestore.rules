@@ -683,6 +683,75 @@ service cloud.firestore {
       allow delete: if isOwner(resource.data.ownerId);
     }
 
+    // ---- Partner sports (tennis): "I want to play" posts, id = uid_sport ----
+    match /partnerPosts/{postId} {
+      function partnerOk() {
+        return request.resource.data.ownerId == request.auth.uid
+          && postId == request.auth.uid + "_" + request.resource.data.sport
+          && fieldsAtMost(20)
+          && request.resource.data.days is list
+          && request.resource.data.days.size() <= 7
+          && textOk("name", 80) && textOk("level", 30) && textOk("format", 20)
+          && textOk("area", 160) && textOk("time", 20) && textOk("note", 300);
+      }
+      allow read: if signedIn();
+      allow create: if signedIn() && partnerOk();
+      allow update: if signedIn() && isOwner(resource.data.ownerId) && partnerOk();
+      allow delete: if isOwner(resource.data.ownerId);
+    }
+
+    // ---- Group sports (running, fitness, swimming, boxing): clubs ----
+    match /groups/{groupId} {
+      function groupTextOk() {
+        return fieldsAtMost(30)
+          && textOk("name", 80) && textOk("place", 120) && textOk("area", 160)
+          && textOk("organiserName", 80) && textOk("time", 20)
+          && textOk("activity", 60) && textOk("pace", 30) && textOk("price", 40)
+          && textOk("notes", 300)
+          && request.resource.data.capacity is int
+          && request.resource.data.capacity >= 2
+          && request.resource.data.capacity <= 500
+          && request.resource.data.memberIds is list
+          && request.resource.data.memberCount == request.resource.data.memberIds.size()
+          && request.resource.data.memberCount <= request.resource.data.capacity;
+      }
+      function groupJoinOrLeave() {
+        let before = resource.data.memberIds;
+        let after = request.resource.data.memberIds;
+        return signedIn()
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(["memberIds", "memberCount", "updatedAt"])
+          && (
+            (
+              !(request.auth.uid in before)
+              && resource.data.status == "open"
+              && after == before.concat([request.auth.uid])
+              && request.resource.data.memberCount == before.size() + 1
+              && request.resource.data.memberCount <= resource.data.capacity
+            )
+            || (
+              request.auth.uid in before
+              && request.auth.uid != resource.data.ownerId
+              && after == before.removeAll([request.auth.uid])
+              && request.resource.data.memberCount == before.size() - 1
+            )
+          );
+      }
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.memberIds == [request.auth.uid]
+        && request.resource.data.status == "open"
+        && groupTextOk();
+      allow update: if (
+          isOwner(resource.data.ownerId)
+          && request.resource.data.ownerId == resource.data.ownerId
+          && groupTextOk()
+        )
+        || groupJoinOrLeave();
+      allow delete: if isOwner(resource.data.ownerId);
+    }
+
     match /safeguardingReports/{reportId} {
       allow read, update, delete: if isOwner(resource.data.ownerId);
       allow create: if signedIn()

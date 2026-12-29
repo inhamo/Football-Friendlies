@@ -8,7 +8,16 @@ December 2026. What was added, why, and what it is based on.
   rugby, hockey, basketball, volleyball or tennis. Coaches and classes can also
   be running (athletics), boxing, fitness or swimming. Teams made before this
   change count as football. The team finder only suggests teams of the same sport.
-- **Train tab** (every role) with three lists:
+- **Each kind of sport has its own pages.** The Sports tab asks "What do you
+  play?" and opens that sport's page:
+  - Team sports (football, netball, cricket, rugby, hockey, basketball,
+    volleyball): Teams (opens the Teams tab), Classes, Coaches, Places.
+  - Tennis: **Partners** ("I want to play" posts with level, singles/doubles,
+    days, place; "Ask to play" opens a chat), Classes, Coaches, Courts.
+  - Running, fitness, swimming, boxing: **Groups** (clubs that meet up; join,
+    leave, message the organiser, share), Classes, Coaches, Places.
+  Tennis is no longer a team sport, so it never uses the team pages.
+- **Sports tab** (every role). Inside each sport:
   - **Classes**: group classes posted by coaches. One tap to join or leave,
     message the coach, share on WhatsApp. Spots are limited and counted safely
     (a transaction plus security rules, so two people cannot take the last spot).
@@ -44,6 +53,8 @@ December 2026. What was added, why, and what it is based on.
 |---|---|---|
 | `trainers/{uid}` | one per account | only that person; needs `safeguardingPledge: true` and 1–12 sports |
 | `classes/{id}` | auto | coach creates (must have a trainer profile, starts empty, 1–60 spots); anyone signed in may add or remove only themselves; only the coach edits or deletes |
+| `partnerPosts/{uid_sport}` | one per person per sport | only that person |
+| `groups/{id}` | auto | anyone signed in starts one (they are the first member, 2–500 members); others add or remove only themselves; the organiser cannot be removed |
 | `communityGrounds` | existing | now also stores `sports`, `placeType`, `fee` |
 
 Rules tests: `tests/firestore.rules.test.mjs` ("trainers", "classes").

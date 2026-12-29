@@ -46,6 +46,8 @@ export const COLLECTIONS = Object.freeze({
   communityGrounds: "communityGrounds",
   trainers: "trainers",
   classes: "classes",
+  partnerPosts: "partnerPosts",
+  groups: "groups",
   opportunities: "opportunities",
   scoreDisputes: "scoreDisputes",
   safeguardingReports: "safeguardingReports",
@@ -226,6 +228,8 @@ export const LIST_LIMITS = {
   opportunities: 100,
   trainers: 150,
   classes: 150,
+  partnerPosts: 200,
+  groups: 150,
 };
 const recentRecords = async (name) =>
   records(
@@ -2649,29 +2653,33 @@ export async function loadClasses() {
 }
 
 // Join or leave inside a transaction so two people can't take the last spot.
-export async function setClassMembership(classId, uid, join) {
+async function setMembershipIn(collectionName, id, uid, join) {
   requireFirebase();
-  const reference = doc(firestore, COLLECTIONS.classes, classId);
+  const reference = doc(firestore, collectionName, id);
   return runTransaction(firestore, async (transaction) => {
     const snapshot = await transaction.get(reference);
-    if (!snapshot.exists()) throw new Error("This class was removed.");
+    if (!snapshot.exists()) throw new Error("This was removed.");
     const data = snapshot.data();
     const members = data.memberIds || [];
     const inside = members.includes(uid);
     if (join) {
-      if (inside) return { ...data, id: classId };
-      if (data.status !== "open") throw new Error("This class is not taking people now.");
-      if (members.length >= data.capacity) throw new Error("This class is full.");
+      if (inside) return { ...data, id };
+      if (data.status !== "open") throw new Error("This is not taking people now.");
+      if (members.length >= data.capacity) throw new Error("This is full.");
       const next = { memberIds: [...members, uid], memberCount: members.length + 1, updatedAt: serverTimestamp() };
       transaction.update(reference, next);
-      return { ...data, ...next, id: classId };
+      return { ...data, ...next, id };
     }
-    if (!inside) return { ...data, id: classId };
-    const remaining = members.filter((id) => id !== uid);
+    if (!inside) return { ...data, id };
+    const remaining = members.filter((item) => item !== uid);
     const next = { memberIds: remaining, memberCount: remaining.length, updatedAt: serverTimestamp() };
     transaction.update(reference, next);
-    return { ...data, ...next, id: classId };
+    return { ...data, ...next, id };
   });
+}
+
+export async function setClassMembership(classId, uid, join) {
+  return setMembershipIn(COLLECTIONS.classes, classId, uid, join);
 }
 
 export async function updateClassStatus(classId, status) {
@@ -2685,4 +2693,86 @@ export async function updateClassStatus(classId, status) {
 export async function deleteClassRecord(classId) {
   requireFirebase();
   await deleteDoc(doc(firestore, COLLECTIONS.classes, classId));
+}
+
+// ---- Partner sports (tennis): one "I want to play" post per person per sport.
+export async function savePartnerPost(ownerId, values) {
+  requireFirebase();
+  if (!ownerId) throw new Error("Sign in first.");
+  const sport = values.sport;
+  const reference = doc(firestore, COLLECTIONS.partnerPosts, `${ownerId}_${sport}`);
+  const post = {
+    ownerId,
+    sport,
+    name: cleanText(values.name, 80),
+    level: cleanText(values.level, 30),
+    format: cleanText(values.format, 20),
+    area: cleanText(values.area, 160),
+    days: unique(values.days || []).slice(0, 7),
+    time: cleanText(values.time, 20),
+    note: cleanText(values.note, 300),
+    active: true,
+    updatedAt: serverTimestamp(),
+  };
+  if (post.name.length < 2) throw new Error("Write your name.");
+  if (post.area.length < 2) throw new Error("Write where you can play.");
+  await setDoc(reference, post);
+  return { ...post, id: reference.id };
+}
+
+export async function loadPartnerPosts() {
+  requireFirebase();
+  return recentRecords("partnerPosts");
+}
+
+export async function deletePartnerPost(ownerId, sport) {
+  requireFirebase();
+  await deleteDoc(doc(firestore, COLLECTIONS.partnerPosts, `${ownerId}_${sport}`));
+}
+
+// ---- Group sports (running, fitness, swimming, boxing): clubs that meet up.
+export async function createGroupRecord(ownerId, values) {
+  requireFirebase();
+  if (!ownerId) throw new Error("Sign in first.");
+  const capacity = Math.round(Number(values.capacity || 100));
+  if (!(capacity >= 2 && capacity <= 500)) throw new Error("Members must be between 2 and 500.");
+  const item = {
+    ownerId,
+    organiserName: cleanText(values.organiserName, 80),
+    sport: values.sport,
+    name: cleanText(values.name, 80),
+    place: cleanText(values.place, 120),
+    area: cleanText(values.area, 160),
+    days: unique(values.days || []).slice(0, 7),
+    time: cleanText(values.time, 20),
+    activity: cleanText(values.activity, 60),
+    pace: cleanText(values.pace, 30),
+    price: cleanText(values.price, 40),
+    notes: cleanText(values.notes, 300),
+    capacity,
+    status: "open",
+    memberIds: [ownerId],
+    memberCount: 1,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (item.name.length < 3) throw new Error("Give the group a name.");
+  if (item.place.length < 2) throw new Error("Say where the group meets.");
+  if (!item.days.length) throw new Error("Choose at least one day.");
+  const reference = await addDoc(collection(firestore, COLLECTIONS.groups), item);
+  return { ...item, id: reference.id };
+}
+
+export async function loadGroups() {
+  requireFirebase();
+  return recentRecords("groups");
+}
+
+export async function setGroupMembership(groupId, uid, join) {
+  return setMembershipIn(COLLECTIONS.groups, groupId, uid, join);
+}
+
+export async function deleteGroupRecord(groupId) {
+  requireFirebase();
+  await deleteDoc(doc(firestore, COLLECTIONS.groups, groupId));
 }

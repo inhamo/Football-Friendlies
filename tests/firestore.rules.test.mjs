@@ -276,3 +276,77 @@ describe("classes", () => {
     await assertSucceeds(deleteDoc(doc(coach(), "classes/c1")));
   });
 });
+
+// ---- Partner sports and groups ----
+const partnerPost = (overrides = {}) => ({
+  ownerId: "other",
+  sport: "tennis",
+  name: "Rumbi",
+  level: "Improver",
+  format: "Singles",
+  area: "Mufakose, Harare",
+  days: ["Sat"],
+  time: "07:00",
+  active: true,
+  ...overrides,
+});
+const runGroup = (overrides = {}) => ({
+  ownerId: "coach",
+  organiserName: "Tendai",
+  sport: "athletics",
+  name: "Mbare Morning Runners",
+  place: "Rufaro Stadium gate",
+  days: ["Tue", "Sat"],
+  time: "05:30",
+  capacity: 3,
+  status: "open",
+  memberIds: ["coach"],
+  memberCount: 1,
+  ...overrides,
+});
+
+describe("partnerPosts", () => {
+  test("a person can post that they want to play", async () => {
+    await assertSucceeds(setDoc(doc(other(), "partnerPosts/other_tennis"), partnerPost()));
+  });
+  test("the post id must match the person and sport", async () => {
+    await assertFails(setDoc(doc(other(), "partnerPosts/coach_tennis"), partnerPost()));
+    await assertFails(setDoc(doc(other(), "partnerPosts/other_football"), partnerPost()));
+  });
+  test("cannot change someone else's post", async () => {
+    await seed("partnerPosts/other_tennis", partnerPost());
+    await assertFails(updateDoc(doc(third(), "partnerPosts/other_tennis"), { level: "Strong" }));
+  });
+});
+
+describe("groups", () => {
+  test("anyone signed in can start a group they are in", async () => {
+    await assertSucceeds(setDoc(doc(coach(), "groups/g1"), runGroup()));
+  });
+  test("cannot start a group with other members already in it", async () => {
+    await assertFails(
+      setDoc(doc(coach(), "groups/g1"), runGroup({ memberIds: ["coach", "other"], memberCount: 2 })),
+    );
+  });
+  test("a person can join and leave", async () => {
+    await seed("groups/g1", runGroup());
+    await assertSucceeds(
+      updateDoc(doc(other(), "groups/g1"), { memberIds: ["coach", "other"], memberCount: 2 }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(other(), "groups/g1"), { memberIds: ["coach"], memberCount: 1 }),
+    );
+  });
+  test("cannot join a full group", async () => {
+    await seed("groups/g1", runGroup({ capacity: 2, memberIds: ["coach", "third"], memberCount: 2 }));
+    await assertFails(
+      updateDoc(doc(other(), "groups/g1"), { memberIds: ["coach", "third", "other"], memberCount: 3 }),
+    );
+  });
+  test("members cannot remove the organiser", async () => {
+    await seed("groups/g1", runGroup({ memberIds: ["coach", "other"], memberCount: 2 }));
+    await assertFails(
+      updateDoc(doc(other(), "groups/g1"), { memberIds: ["other"], memberCount: 1 }),
+    );
+  });
+});
