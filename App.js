@@ -2042,6 +2042,7 @@ function CommunityHome({
             )}
           </View>
         </View>
+        {onOpenTrain ? <SportsEntryCard onPress={onOpenTrain} /> : null}
         {!hasTeam && !communityFixtures.length ? null : (
         <View style={s.communityHomeSection}>
           <View style={s.communitySectionHead}>
@@ -2081,28 +2082,6 @@ function CommunityHome({
           </View>
         </View>
         )}
-        {onOpenTrain ? (
-          <MotionPressable
-            style={tr.homeTrainCard}
-            onPress={onOpenTrain}
-            accessibilityRole="button"
-            accessibilityLabel="More sports and coaches"
-          >
-            <View style={tr.homeTrainEmojis}>
-              <AppText style={tr.homeTrainEmoji}>⚽</AppText>
-              <AppText style={tr.homeTrainEmoji}>🏃</AppText>
-              <AppText style={tr.homeTrainEmoji}>🎾</AppText>
-              <AppText style={tr.homeTrainEmoji}>💪</AppText>
-            </View>
-            <View style={{ flex: 1 }}>
-              <AppText style={tr.homeTrainTitle}>More sports and coaches</AppText>
-              <AppText style={tr.homeTrainBody}>
-                Tennis partners, run clubs, netball, cricket and group classes near you.
-              </AppText>
-            </View>
-            <Ionicons name="arrow-forward" size={22} color={C.red} />
-          </MotionPressable>
-        ) : null}
       </ScrollView>
       <CommunityMatchSheet match={match} close={() => setMatch(null)} />
     </>
@@ -15511,6 +15490,7 @@ function AccountRoleBar({ roles, activeRole, onSwitch, onAdd, onRemove }) {
 }
 
 function RoleWorkspace({
+  onOpenSports,
   role,
   section,
   data,
@@ -16156,6 +16136,7 @@ function RoleWorkspace({
               : "Games, training and your football record."}
         </AppText>
       </View>
+      {onOpenSports ? <SportsEntryCard onPress={onOpenSports} /> : null}
       <View style={s.communityListSection}>
         <AppText style={s.communitySectionTitle}>Next actions</AppText>
         {playerLike ? (
@@ -16288,17 +16269,21 @@ function App() {
     setTrainLoading(true);
     setTrainError("");
     try {
+      const results = await Promise.allSettled([
+        loadTrainers(),
+        loadClasses(),
+        loadPartnerPosts(),
+        loadGroups(),
+      ]);
       const [loadedTrainers, loadedClasses, loadedPosts, loadedGroups] =
-        await Promise.all([
-          loadTrainers(),
-          loadClasses(),
-          loadPartnerPosts(),
-          loadGroups(),
-        ]);
-      setTrainers(loadedTrainers);
-      setClasses(loadedClasses);
-      setPartnerPosts(loadedPosts);
-      setSportGroups(loadedGroups);
+        results.map((item) => (item.status === "fulfilled" ? item.value : null));
+      if (loadedTrainers) setTrainers(loadedTrainers);
+      if (loadedClasses) setClasses(loadedClasses);
+      if (loadedPosts) setPartnerPosts(loadedPosts);
+      if (loadedGroups) setSportGroups(loadedGroups);
+      const failed = results.find((item) => item.status === "rejected");
+      if (failed && results.every((item) => item.status === "rejected"))
+        throw failed.reason;
     } catch (error) {
       console.warn("Training lists did not load", error?.code || error?.message);
       setTrainError(
@@ -17054,7 +17039,6 @@ function App() {
     ["Teams", "shield-outline"],
     ["Matches", "calendar-outline"],
     ["Home", "home"],
-    ["Sports", "trophy-outline"],
     ["Squad", "shirt-outline"],
     ["More", "ellipsis-horizontal"],
   ];
@@ -17063,16 +17047,14 @@ function App() {
       ["Matches", "calendar-outline"],
       ["Teams", "shield-outline"],
       ["Home", "home"],
-      ["Sports", "trophy-outline"],
-      ["Chat", "chatbubbles-outline"],
+        ["Chat", "chatbubbles-outline"],
       ["More", "ellipsis-horizontal"],
     ],
     Referee: [
       ["Appointments", "flag-outline"],
       ["Matches", "calendar-outline"],
       ["Home", "home"],
-      ["Sports", "trophy-outline"],
-      ["Profile", "person-outline"],
+        ["Profile", "person-outline"],
       ["More", "ellipsis-horizontal"],
     ],
   };
@@ -17993,6 +17975,7 @@ function App() {
               />
             ) : (
               <RoleWorkspace
+                onOpenSports={() => setTab("Sports")}
                 role={userRole}
                 section={tab}
                 data={currentData}
@@ -18967,6 +18950,28 @@ const KIND_VIEWS = {
   group: [["groups", "Groups", "people-circle-outline"], ["classes", "Classes", "people-outline"], ["coaches", "Coaches", "ribbon-outline"], ["places", "Places", "location-outline"]],
 };
 
+function SportsEntryCard({ onPress }) {
+  return (
+    <MotionPressable
+      style={tr.homeTrainCard}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel="All sports and coaches"
+    >
+      <View style={{ flex: 1 }}>
+        <AppText style={tr.homeTrainTitle}>All sports and coaches</AppText>
+        <AppText style={tr.homeTrainBody}>
+          Tennis partners, run clubs, netball, cricket and group classes near you.
+        </AppText>
+        <AppText style={tr.homeTrainRow}>⚽ 🥅 🏏 🏉 🎾 🏃 💪</AppText>
+      </View>
+      <View style={tr.homeTrainArrow}>
+        <Ionicons name="arrow-forward" size={22} color={C.redDark} />
+      </View>
+    </MotionPressable>
+  );
+}
+
 function SportsScreen({
   currentUid,
   guest,
@@ -19381,9 +19386,9 @@ const tr = StyleSheet.create({
   bigCtaEmoji: { fontSize: 30 },
   bigCtaTitle: { fontSize: 16, fontFamily: F.black, color: C.redDark },
   bigCtaBody: { fontSize: 13, fontFamily: F.medium, color: C.ink, marginTop: 2, lineHeight: 18 },
-  homeTrainCard: { flexDirection: "row", alignItems: "center", gap: 12, marginHorizontal: 16, marginTop: 16, padding: 16, borderRadius: 14, backgroundColor: C.white, borderWidth: 1, borderColor: C.line },
-  homeTrainEmojis: { width: 56, flexDirection: "row", flexWrap: "wrap" },
-  homeTrainEmoji: { width: 28, fontSize: 20, lineHeight: 28, textAlign: "center" },
+  homeTrainCard: { flexDirection: "row", alignItems: "center", gap: 12, marginHorizontal: 16, marginTop: 14, padding: 16, borderRadius: 14, backgroundColor: C.white, borderWidth: 2, borderColor: C.gold },
+  homeTrainRow: { fontSize: 20, marginTop: 8, letterSpacing: 2 },
+  homeTrainArrow: { width: 44, height: 44, borderRadius: 22, backgroundColor: C.gold, alignItems: "center", justifyContent: "center" },
   homeTrainTitle: { fontSize: 16, fontFamily: F.black, color: C.ink },
   homeTrainBody: { fontSize: 13, fontFamily: F.medium, color: C.muted, marginTop: 2, lineHeight: 18 },
   emptyBody: { fontSize: 14, fontFamily: F.medium, color: C.muted, textAlign: "center", lineHeight: 20 },
