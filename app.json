@@ -8,9 +8,7 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "splash": {
-      "image": "./assets/grassroots-kickoff.jpg",
-      "resizeMode": "cover",
-      "backgroundColor": "#0B1F4B"
+      "backgroundColor": "#FBF8F1"
     },
     "ios": {
       "supportsTablet": true,

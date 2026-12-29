@@ -10,7 +10,6 @@ import {
   TextInput,
   StatusBar,
   Animated,
-  Easing,
   AccessibilityInfo,
   Alert,
   PanResponder,
@@ -27,6 +26,7 @@ import createIconSet from "@expo/vector-icons/createIconSet";
 import { Asset } from "expo-asset";
 import { useFonts } from "expo-font";
 import AsyncStorage from "./services/storage";
+import BrandOpening from "./components/BrandOpening";
 import * as ImagePicker from "expo-image-picker";
 import * as Clipboard from "expo-clipboard";
 import * as Location from "expo-location";
@@ -13190,129 +13190,6 @@ function More({
     </ScrollView>
   );
 }
-// The Grassroots opening, in the Layback style: the ball-seed drops in and
-// bounces, the wordmark rises, the slogan follows, then a quiet progress bar
-// and the "by layback" signature. Reduced motion shows the final frame.
-function AppLoader() {
-  const drop = useRef(new Animated.Value(0)).current;
-  const squash = useRef(new Animated.Value(0)).current;
-  const word = useRef(new Animated.Value(0)).current;
-  const slogan = useRef(new Animated.Value(0)).current;
-  const bar = useRef(new Animated.Value(0)).current;
-  const breathe = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    const native = Platform.OS !== "web";
-    const t = (value, toValue, duration, easing = Easing.out(Easing.cubic)) =>
-      Animated.timing(value, { toValue, duration, easing, useNativeDriver: native });
-    let intro;
-    let idle;
-    let progress;
-    AccessibilityInfo.isReduceMotionEnabled().then((reduce) => {
-      if (reduce) {
-        [drop, word, slogan].forEach((value) => value.setValue(1));
-        return;
-      }
-      progress = Animated.loop(
-        Animated.sequence([t(bar, 1, 1400, Easing.inOut(Easing.cubic)), t(bar, 0, 0)]),
-      );
-      intro = Animated.sequence([
-        t(drop, 1, 520, Easing.in(Easing.quad)),
-        // land: squash, rebound, settle
-        t(squash, 1, 90, Easing.out(Easing.quad)),
-        t(squash, -0.45, 160, Easing.out(Easing.quad)),
-        t(squash, 0, 220, Easing.out(Easing.back(2))),
-        Animated.parallel([
-          t(word, 1, 520, Easing.out(Easing.back(1.3))),
-          Animated.sequence([Animated.delay(260), t(slogan, 1, 420)]),
-        ]),
-      ]);
-      idle = Animated.loop(
-        Animated.sequence([
-          t(breathe, 1, 1300, Easing.inOut(Easing.sin)),
-          t(breathe, 0, 1300, Easing.inOut(Easing.sin)),
-        ]),
-      );
-      progress.start();
-      intro.start(({ finished }) => finished && idle.start());
-    });
-    return () => {
-      intro?.stop();
-      idle?.stop();
-      progress?.stop();
-    };
-  }, []);
-  const seedY = drop.interpolate({ inputRange: [0, 1], outputRange: [-260, 0] });
-  const scaleY = squash.interpolate({ inputRange: [-0.45, 0, 1], outputRange: [1.08, 1, 0.78] });
-  const scaleX = squash.interpolate({ inputRange: [-0.45, 0, 1], outputRange: [0.95, 1, 1.16] });
-  const glow = breathe.interpolate({ inputRange: [0, 1], outputRange: [1, 1.04] });
-  return (
-    <View style={ld.wrap} accessibilityRole="progressbar" accessibilityLabel="Grassroots is loading">
-      <StatusBar barStyle="light-content" />
-      <View style={ld.stage}>
-        <Animated.Image
-          source={require("./assets/grassroots-seed.png")}
-          resizeMode="contain"
-          style={[
-            ld.seed,
-            {
-              opacity: drop.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0, 1, 1] }),
-              transform: [
-                { translateY: seedY },
-                { translateY: squash.interpolate({ inputRange: [-0.45, 0, 1], outputRange: [-6, 0, 14] }) },
-                { scaleX },
-                { scaleY: Animated.multiply(scaleY, glow) },
-              ],
-            },
-          ]}
-          accessible={false}
-        />
-      </View>
-      <Animated.Image
-        source={require("./assets/grassroots-wordmark-white.png")}
-        resizeMode="contain"
-        style={[
-          ld.word,
-          {
-            opacity: word,
-            transform: [{ translateY: word.interpolate({ inputRange: [0, 1], outputRange: [24, 0] }) }],
-          },
-        ]}
-        accessibilityLabel="Grassroots"
-      />
-      <Animated.Text style={[ld.slogan, { opacity: slogan }]}>
-        FIND YOUR MATCH · MAKE YOUR MARK
-      </Animated.Text>
-      <View style={ld.track}>
-        <Animated.View
-          style={[ld.trackFill, { transform: [{ translateX: bar.interpolate({ inputRange: [0, 1], outputRange: [-60, 150] }) }] }]}
-        />
-      </View>
-      <Animated.View style={[ld.by, { opacity: slogan }]}>
-        <Animated.Text style={ld.byText}>by</Animated.Text>
-        <Image
-          source={require("./assets/layback-wordmark-white.png")}
-          resizeMode="contain"
-          style={ld.byMark}
-          accessibilityLabel="Layback"
-        />
-      </Animated.View>
-    </View>
-  );
-}
-
-const ld = StyleSheet.create({
-  wrap: { flex: 1, minHeight: 480, alignItems: "center", justifyContent: "center", backgroundColor: "#071433", paddingHorizontal: 24 },
-  stage: { height: 200, width: 160, alignItems: "center", justifyContent: "flex-end" },
-  seed: { width: 115, height: 190 },
-  word: { width: 260, height: 52, marginTop: 26 },
-  slogan: { color: "#E5B611", fontSize: 12, fontWeight: "700", letterSpacing: 2.4, marginTop: 12 },
-  track: { width: 150, height: 3, borderRadius: 2, marginTop: 34, overflow: "hidden", backgroundColor: "rgba(229,182,17,0.22)" },
-  trackFill: { width: 60, height: 3, borderRadius: 2, backgroundColor: "#E5B611" },
-  by: { position: "absolute", bottom: 36, flexDirection: "row", alignItems: "center", gap: 8 },
-  byText: { color: "rgba(255,255,255,0.6)", fontSize: 13, fontWeight: "500" },
-  byMark: { width: 86, height: 20 },
-});
-
 const ENTRY_ROLES = [
   ["Coach", "clipboard-outline"],
   ["Player", "football-outline"],
@@ -16860,12 +16737,8 @@ function App() {
     }));
     setUserRole("Player");
   }, [setRoleData, setUserRole, userRole]);
-  // Let the opening play once per start (about two seconds).
+  // The brand opening plays in full once per start (tap to skip).
   const [introDone, setIntroDone] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setIntroDone(true), 2100);
-    return () => clearTimeout(timer);
-  }, []);
   const uiLoading =
     !introDone ||
     (!ready && !startupTimedOut) ||
@@ -16909,7 +16782,7 @@ function App() {
     return () => clearInterval(timer);
   }, [tab, userRole]);
 
-  if (uiLoading) return <AppLoader />;
+  if (uiLoading) return <BrandOpening onDone={() => setIntroDone(true)} />;
   const openPublicRoute = (route) => {
     if (Platform.OS === "web" && globalThis.history?.pushState) {
       const path =
@@ -16949,8 +16822,8 @@ function App() {
         onOpenLegal={openPublicRoute}
       />
     );
-  if (authSession === undefined && !startupTimedOut) return <AppLoader />;
-  if (userRole === "Guest Player") return <AppLoader />;
+  if (authSession === undefined && !startupTimedOut) return <BrandOpening onDone={() => setIntroDone(true)} />;
+  if (userRole === "Guest Player") return <BrandOpening onDone={() => setIntroDone(true)} />;
   const enterGuest = async (role, options) => {
     const session = await createGuestSession(role);
     setAuthSession(session);
