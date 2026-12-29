@@ -6,9 +6,11 @@
 //
 // Story: a player runs in and kicks the ball; "grass" springs up behind it; he
 // runs along the letters, the last s catapults him, and he smashes the ball
-// underground where "roots" bursts out. The ball is the o. He lands, takes
-// root, and is the t. Then the ball jumps at the screen and becomes Layback.
+// underground where "roots" bursts out. The ball is the o. He lands and is the
+// t; slim roots branch out below him and a different sport grows on every tip.
+// Then the ball jumps at the screen and becomes Layback.
 import GLYPHS from "./brandGlyphs.json";
+import SPORTS from "./brandSports.json";
 
 const INK = "#0B1F4B";
 const PAPER = "#FBF8F1";
@@ -462,37 +464,82 @@ function trail(ink, t) {
     ink.limb(a[0], a[1], 15 * (1 - age), b[0], b[1], 15 * (1 - age));
   }
 }
-function roots(ink, t) {
-  const list = [
-    [0, 88, [0, -120, 40, -230, -20, -400], 0],
-    [-46, 62, [-50, -70, -190, -80, -270, -260], 0.05],
-    [46, 62, [60, -80, 180, -90, 290, -230], 0.08],
-    [-52, 44, [-120, -30, -270, -20, -420, -100], 0.13],
-    [52, 44, [120, -40, 260, -10, 410, -90], 0.16],
-  ];
-  for (const [x, w, c, wait] of list) {
-    const k = out3(seg(t, T_LAND + 0.06 + wait, T_LAND + 0.5 + wait));
-    if (k <= 0) continue;
-    const L = [];
-    const Q = [];
-    const at = (u) => {
-      const m = 1 - u;
-      return [x + 3 * m * m * u * c[0] + 3 * m * u * u * c[2] + u ** 3 * c[4], 8 + 3 * m * m * u * c[1] + 3 * m * u * u * c[3] + u ** 3 * c[5]];
-    };
-    for (let i = 0; i <= 14; i++) {
-      const u = (i / 14) * k;
-      const p = at(u);
-      const a = at(max(0, u - 0.02));
-      const b = at(min(1, u + 0.02));
-      const l = hypot(b[0] - a[0], b[1] - a[1]) || 1;
-      const h = max(3, w * (1 - u / k) ** 0.8);
-      const nx = (-(b[1] - a[1]) / l) * h;
-      const ny = ((b[0] - a[0]) / l) * h;
-      L.push([TX + p[0] + nx, p[1] + ny]);
-      Q.push([TX + p[0] - nx, p[1] - ny]);
-    }
-    ink.poly(L.concat(Q.reverse()));
+// A slim, branching root tree. Runners leave the player's feet; every tip
+// feeds one sport. Points are absolute; `w` is half the thickness.
+const bez = (c, u) => {
+  const m = 1 - u;
+  return [0, 1].map((n) => m ** 3 * c[0][n] + 3 * m * m * u * c[1][n] + 3 * m * u * u * c[2][n] + u ** 3 * c[3][n]);
+};
+function strand(ink, c, w0, w1, k) {
+  if (k <= 0) return;
+  const L = [];
+  const Q = [];
+  const N = 22;
+  for (let i = 0; i <= N; i++) {
+    const u = (i / N) * k;
+    const p = bez(c, u);
+    const a = bez(c, max(0, u - 0.02));
+    const b = bez(c, min(1, u + 0.02));
+    const l = hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    // flared where it leaves the foot, slim soon after, pointed while growing
+    const h = (w1 + (w0 - w1) * (1 - u) ** 5) * (k < 1 ? min(1, (1 - i / N) * 4 + 0.15) : 1);
+    const nx = (-(b[1] - a[1]) / l) * h;
+    const ny = ((b[0] - a[0]) / l) * h;
+    L.push([p[0] + nx, p[1] + ny]);
+    Q.push([p[0] - nx, p[1] - ny]);
   }
+  ink.poly(L.concat(Q.reverse()));
+}
+const RUN_L = [[TX - 60, 24], [TX - 300, -190], [900, -60], [207, -280]];
+const RUN_R = [[TX + 60, 24], [TX + 260, -170], [2560, -60], [2745, -630]];
+const from = (c, u, ...rest) => [bez(c, u), ...rest];
+// [curve, base half-width, tip half-width, starts, takes]
+const STRANDS = [
+  [RUN_L, 62, 11, 0, 0.42],
+  [RUN_R, 62, 11, 0.02, 0.36],
+  [[[TX, 10], [TX + 10, -170], [TX + 100, -330], [TX + 78, -630]], 84, 11, 0.02, 0.3],
+  [[[TX - 50, 14], [TX - 90, -130], [TX - 270, -110], [1672, -290]], 50, 10, 0.05, 0.24],
+  [[[TX + 50, 14], [TX + 90, -130], [TX + 330, -90], [2408, -290]], 50, 10, 0.05, 0.26],
+  [from(RUN_L, 0.36, [1430, -190], [1330, -330], [1306, -630]), 12, 9, 0.17, 0.24],
+  [from(RUN_L, 0.52, [1060, -120], [960, -150], [940, -290]), 11, 9, 0.22, 0.2],
+  [from(RUN_L, 0.72, [660, -180], [580, -340], [574, -630]), 11, 9, 0.29, 0.24],
+  // fine side roots
+  [from(RUN_L, 0.44, [1290, -140], [1200, -200], [1120, -330]), 8, 4, 0.24, 0.24],
+  [from(RUN_L, 0.84, [420, -200], [400, -270], [390, -400]), 7, 4, 0.36, 0.2],
+  [from(RUN_R, 0.62, [2570, -260], [2570, -340], [2590, -430]), 8, 4, 0.24, 0.24],
+  [[[TX + 48, -260], [TX - 20, -330], [TX - 60, -370], [TX - 110, -470]], 8, 4, 0.18, 0.24],
+  [[[TX + 58, -300], [TX + 150, -340], [TX + 200, -390], [TX + 240, -480]], 8, 4, 0.2, 0.24],
+];
+const FRUIT_R = 158;
+// [symbol, x, y, symbol size, ripe]
+const FRUITS = [
+  ["cricket", 205, -372, 0.56, 0.42],
+  ["basketball", 574, -732, 0.72, 0.52],
+  ["tennis", 940, -392, 0.6, 0.42],
+  ["run-fast", 1306, -732, 0.6, 0.42],
+  ["rugby", 1668, -392, 0.68, 0.3],
+  ["basketball-hoop-outline", 2040, -732, 0.62, 0.34],
+  ["volleyball", 2412, -392, 0.72, 0.32],
+  ["boxing-glove", 2745, -732, 0.58, 0.4],
+];
+const T_ROOT = T_LAND + 0.06;
+function fruit(gold, mark, name, x, y, r, size, grow, sway) {
+  if (grow <= 0.02) return;
+  gold.ellipse(x, y, r * grow, r * grow, 0, 44);
+  const k = (r * 2 * size * grow) / 1000;
+  const c = cos(sway);
+  const s = sin(sway);
+  mark.outline(SPORTS[name], (px, py) => [x + (px * c - py * s) * k, y + (px * s + py * c) * k]);
+}
+function roots(ink, gold, mark, t) {
+  for (const [c, w0, w1, wait, takes] of STRANDS)
+    strand(ink, c, w0, w1, inOut(seg(t, T_ROOT + wait, T_ROOT + wait + takes)));
+  FRUITS.forEach(([name, x, y, size, ripe], i) => {
+    const t0 = T_ROOT + ripe;
+    const u = t - t0;
+    const sway = 0.5 * ring(t, t0, 1.3, 4) + 0.05 * sin(u * 2.6 + i) * clamp(u);
+    fruit(gold, mark, name, x, y, FRUIT_R, size, pop(t, t0, 2, 6.5), sway);
+  });
 }
 function smallText(ink, text, cx, y, size, track, t, t0, gap = 0.012) {
   const set = GLYPHS.small;
@@ -523,9 +570,9 @@ const SHOTS = [
   [T_MEET, 1560, TOP + 1400, 3750],
   [T_SLAM, 1430, TOP + 180, 3500],
   [T_LAND, 1500, 640, 3180],
-  [3.45, 1480, 620, 3150],
-  [4.1, WORD_W / 2, 560, 3330],
-  [9, WORD_W / 2, 560, 3330],
+  [3.5, 1480, 360, 3200],
+  [4.05, WORD_W / 2, 185, 3330],
+  [9, WORD_W / 2, 185, 3330],
 ];
 function camera(t) {
   let i = 0;
@@ -621,15 +668,29 @@ export function laybackLayers(t, vw, vh, ink = "#FFFFFF", head = LB_SKY, small =
   ];
 }
 
-// The app icon and header mark: the rooted player with the ball at his side.
+// The app icon and header mark: the player is the trunk, arms are branches,
+// the sports are the crown, and slim roots hold it up.
+const CROWN = [
+  ["tennis", 172, 0.62],
+  ["basketball", 131, 0.76],
+  ["soccer", 90, 0.8],
+  ["volleyball", 49, 0.76],
+  ["rugby", 8, 0.72],
+];
 export function markLayers(vw, vh, ink = PAPER, cut = INK) {
-  const view = lens(TX - 40, 268, 1420, vw, vh);
+  const view = lens(TX, 500, 2060, vw, vh);
   const body = pen(view);
   const gold = pen(view);
   const patch = pen(view);
-  drawPlayer(body, { ...POSE.tee, a1: -112, a2: -128, b1: 112, b2: 128 }, { x: TX, y: 0 });
-  roots(body, 9);
-  drawBall(gold, patch, TX - 342, 196, 196, 0, 1, 1);
+  drawPlayer(body, { ...POSE.tee, a1: -112, a2: -138, b1: 112, b2: 138 }, { x: TX, y: 0 });
+  for (const [x, y, w] of [[0, -400, 100], [-270, -330, 60], [270, -330, 60], [-500, -150, 60], [500, -150, 60]]) {
+    const side = Math.sign(x);
+    const c = [[TX + side * 38, 60], [TX + side * 60, -110], [TX + x * 0.75, y * 0.35], [TX + x, y]];
+    strand(body, c, w, 20, 1);
+    body.ellipse(TX + x, y, 20, 20);
+  }
+  for (const [name, deg, size] of CROWN)
+    fruit(gold, patch, name, TX + 540 * cos(rad(deg)), 700 + 540 * sin(rad(deg)), 172, size, 1, 0);
   return [
     { d: body.d, fill: ink },
     { d: gold.d, fill: GOLD },
@@ -698,7 +759,7 @@ export function introFrame(t, vw, vh) {
   // player
   const me = playerAt(t);
   drawPlayer(ink, me.pose, me);
-  roots(ink, t);
+  roots(ink, gold, mark, t);
 
   // hits
   spikes(fx, t, T_KICK, -170, TOP + 210, 200, 520, 14, 0.36);
@@ -715,7 +776,7 @@ export function introFrame(t, vw, vh) {
   if (t >= T_KICK && t < T_KICK + 0.12) burst(over, -190, TOP + 200, 430 * back(seg(t, T_KICK - 0.03, T_KICK + 0.06)), 15, 0.3);
   if (t >= T_LAND && t < T_LAND + 0.17) burst(over, TX, 340, 1010 * back(seg(t, T_LAND - 0.04, T_LAND + 0.08)), 22, 0.75);
 
-  smallText(ink, "FIND YOUR MATCH. MAKE YOUR MARK.", WORD_W / 2, -690, 196, 12, t, T_TAG, 0.011);
+  smallText(ink, "FIND YOUR MATCH. MAKE YOUR MARK.", WORD_W / 2, -1130, 196, 12, t, T_TAG, 0.011);
 
   const fg = flash ? PAPER : INK;
   const layers = [
