@@ -22,6 +22,7 @@ import {
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import createIconSet from "@expo/vector-icons/createIconSet";
 import { Asset } from "expo-asset";
 import { useFonts } from "expo-font";
 import AsyncStorage from "./services/storage";
@@ -175,6 +176,8 @@ import {
   PARTNER_FORMATS,
   GROUP_PACES,
   GROUP_ACTIVITY_HINT,
+  KIND_INFO,
+  SPORT_KEYS,
 } from "./services/sports";
 import { normalizeZimbabwePhone } from "./services/accountIdentifiers";
 import { UiPrefsProvider, useUiPrefs, displayText, readableSize, LANGS } from "./services/uiPrefs";
@@ -1414,6 +1417,7 @@ function BrandHeader({
 }) {
   const [langOpen, setLangOpen] = useState(false);
   const { lang } = useUiPrefs();
+  const facet = useContext(SportContext);
   const helpKey = String(title).toLowerCase();
   return (
     <View style={s.header}>
@@ -1424,7 +1428,23 @@ function BrandHeader({
       />
       <View style={{ flex: 1 }}>
         <AppText style={s.brandHeaderTitle} numberOfLines={1} maxSize={21}>{title}</AppText>
-        <AppText style={s.brandHeaderSub} numberOfLines={1} maxSize={15}>Zimbabwe</AppText>
+        {facet.sport && facet.openPicker ? (
+          <Pressable
+            onPress={facet.openPicker}
+            style={s.sportSwitch}
+            accessibilityRole="button"
+            accessibilityLabel={`Sport: ${sportInfo(facet.sport).label}. Change sport`}
+            hitSlop={8}
+          >
+            <SportIcon sport={facet.sport} size={15} color={C.gold} />
+            <AppText style={s.sportSwitchText} numberOfLines={1} maxSize={16}>
+              {sportInfo(facet.sport).label}
+            </AppText>
+            <Ionicons name="chevron-down" size={14} color={C.gold} />
+          </Pressable>
+        ) : (
+          <AppText style={s.brandHeaderSub} numberOfLines={1} maxSize={15}>Zimbabwe</AppText>
+        )}
       </View>
       <MotionPressable
         onPress={() => setLangOpen(true)}
@@ -4794,7 +4814,7 @@ function CommunityMatches({
                   small
                 />
                 <View style={{ flex: 1 }}>
-                  <AppText style={s.team}>{sportInfo(sportOf(item)).emoji} {item.name}</AppText>
+                  <AppText style={s.team}>{item.name}</AppText>
                   <AppText style={s.meta}>
                     {item.area} · {item.when}
                   </AppText>
@@ -6079,7 +6099,7 @@ function FriendlyFinder({
                   small
                 />
                 <View style={{ flex: 1 }}>
-                  <AppText style={s.team}>{sportInfo(sportOf(opponent)).emoji} {opponent.name}</AppText>
+                  <AppText style={s.team}>{opponent.name}</AppText>
                   <AppText style={s.meta}>
                     {opponent.area || "Area not added"} ·{" "}
                     {opponent.distanceKnown
@@ -6433,7 +6453,7 @@ function TeamMiniRow({ item, online, status, onChallenge }) {
       />
       <View style={{ flex: 1 }}>
         <AppText style={s.team} numberOfLines={1}>
-          {sportInfo(sportOf(item)).emoji} {item.name}
+          {item.name}
         </AppText>
         {online ? <OnlineBadge /> : null}
         <AppText style={s.meta} numberOfLines={1}>
@@ -6947,7 +6967,7 @@ function Community({
                         small
                       />
                       <View style={{ flex: 1 }}>
-                        <AppText style={s.team}>{sportInfo(sportOf(item)).emoji} {item.name}</AppText>
+                        <AppText style={s.team}>{item.name}</AppText>
                         {teamIsOnline(item) ? <OnlineBadge /> : null}
                         <AppText style={s.meta}>
                           {item.area || "Area not added"} ·{" "}
@@ -8632,7 +8652,7 @@ const normaliseLiveAddress = (address, current) => {
 };
 
 const CREATE_TEAM_STEPS = [
-  { key: "name", title: "Your sport and team name", help: "Pick the sport, then use the name people already know your team by." },
+  { key: "name", title: "What is your team called?", help: "Use the name people already know your team by." },
   { key: "place", title: "Where does your team play?", help: "Teams nearby use this to find you for friendlies." },
   { key: "who", title: "Who plays in your team?", help: "Friendlies, rankings and leagues use this." },
   { key: "look", title: "Badge and kits", help: "Optional. You can change these later.", optional: true },
@@ -8642,7 +8662,10 @@ const CREATE_TEAM_STEPS = [
 
 function CreateTeamScreenV2({ close, onCreateTeam }) {
   const [step, setStep] = useState(0);
-  const [sport, setSport] = useState(DEFAULT_SPORT);
+  const facet = useContext(SportContext);
+  const facetSport =
+    facet.sport && sportInfo(facet.sport).kind === "team" ? facet.sport : null;
+  const [sport, setSport] = useState(facetSport || DEFAULT_SPORT);
   const [teamName, setTeamName] = useState("");
   const [coachName, setCoachName] = useState("");
   const [location, setLocation] = useState(savedTeamLocation());
@@ -8866,7 +8889,7 @@ function CreateTeamScreenV2({ close, onCreateTeam }) {
     );
 
   const summaryRows = [
-    ["Sport", `${sportInfo(sport).emoji} ${sportInfo(sport).label}`, 0],
+    ["Sport", sportInfo(sport).label, 0],
     ["Team name", teamName.trim(), 0],
     ["Area", area || "Not added", 1],
     ["Players", `${teamCategory} · ${ageGroup}`, 2],
@@ -8949,12 +8972,16 @@ function CreateTeamScreenV2({ close, onCreateTeam }) {
                 {teamName.trim() || "Your team"}
               </AppText>
             </View>
-            <FormLabel required>Sport</FormLabel>
-            <SportPicker
-              options={TEAM_SPORTS}
-              value={sport}
-              onChange={setSport}
-            />
+            {facetSport ? null : (
+              <>
+                <FormLabel required>Sport</FormLabel>
+                <SportPicker
+                  options={TEAM_SPORTS}
+                  value={sport}
+                  onChange={setSport}
+                />
+              </>
+            )}
             <FormLabel required>Team name</FormLabel>
             <TextInput
               value={teamName}
@@ -11278,7 +11305,7 @@ function MoreDetail({
                     </AppText>
                   </View>
                   <View style={{ flex: 1 }}>
-                    <AppText style={s.team}>{sportInfo(sportOf(item)).emoji} {item.name}</AppText>
+                    <AppText style={s.team}>{item.name}</AppText>
                     <AppText style={s.categoryBadgeText}>
                       {footballCategory(item)}
                     </AppText>
@@ -13116,7 +13143,7 @@ function More({
     [
       "lock-closed-outline",
       "Privacy Policy",
-      "How personal and football information is handled",
+      "How your personal information is handled",
     ],
   ];
   return (
@@ -13277,7 +13304,7 @@ function AuthGateway({
   const { width } = useWindowDimensions();
   const cinematicWide = width >= 900;
   const [mode, setMode] = useState(canClose ? "signup" : "welcome");
-  const [role, setRole] = useState(null);
+  const [role, setRole] = useState("Player");
   const [contactMethod, setContactMethod] = useState("phone");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -13456,12 +13483,8 @@ function AuthGateway({
               </View>
 
               <View style={[s.cinematicHeroBody, cinematicWide && s.cinematicHeroBodyWide]}>
-                <View style={s.cinematicKicker}>
-                  <View style={s.cinematicKickerDot} />
-                  <AppText style={s.cinematicKickerText}>ONE COMMUNITY</AppText>
-                </View>
                 <AppText style={[s.cinematicTitle, cinematicWide && s.cinematicTitleWide]}>
-                  EVERY TEAM.{"\n"}EVERY SUNDAY.
+                  YOUR SPORT.{"\n"}NEAR YOU.
                 </AppText>
                 <AppText style={[s.cinematicIntro, cinematicWide && s.cinematicIntroWide]}>
                   Find teams near you at your level and arrange the match. Join a
@@ -13485,39 +13508,15 @@ function AuthGateway({
                 </View>
 
                 <View style={[s.cinematicEntry, cinematicWide && s.cinematicEntryWide]}>
-                  <AppText style={s.cinematicQuestion}>How are you joining the game?</AppText>
-                  <View style={s.cinematicRoleWrap}>
-                    {SIGNUP_ROLES.map(([itemRole, icon]) => {
-                      const active = itemRole === role;
-                      return (
-                        <Pressable
-                          key={itemRole}
-                          onPress={() => setRole(itemRole)}
-                          style={[s.cinematicRoleChip, active && s.cinematicRoleChipActive]}
-                          accessibilityRole="radio"
-                          accessibilityState={{ checked: active }}
-                        >
-                          <Ionicons name={icon} size={16} color={active ? C.redDark : C.white} />
-                          <AppText style={[s.cinematicRoleText, active && s.cinematicRoleTextActive]}>
-                            {itemRole}
-                          </AppText>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
                   <Pressable
-                    disabled={!role}
-                    style={[s.cinematicPrimary, !role && s.cinematicPrimaryDisabled]}
-                    onPress={() => onGuest(accountRole, intent)}
+                    style={s.cinematicPrimary}
+                    onPress={() => onGuest("Player")}
                     accessibilityRole="button"
-                    accessibilityState={{ disabled: !role }}
                   >
-                    <AppText style={s.cinematicPrimaryText}>
-                      {role === OTHER_SPORTS_ROLE ? "EXPLORE SPORTS" : role ? `EXPLORE AS ${role.toUpperCase()}` : "CHOOSE A ROLE"}
-                    </AppText>
+                    <AppText style={s.cinematicPrimaryText}>GET STARTED</AppText>
                     <Ionicons name="arrow-forward" size={20} color={C.redDark} />
                   </Pressable>
-                  <AppText style={s.cinematicNoPressure}>Look around first. No email needed.</AppText>
+                  <AppText style={s.cinematicNoPressure}>Choose your sport next. No email needed to look around.</AppText>
                 </View>
               </View>
 
@@ -13532,7 +13531,6 @@ function AuthGateway({
           <View style={s.cinematicHow}>
             <View style={[s.cinematicHowInner, cinematicWide && s.cinematicHowInnerWide]}>
               <View style={s.cinematicHowLead}>
-                <AppText style={s.cinematicHowEyebrow}>FROM CHAT TO KICK-OFF</AppText>
                 <AppText style={[s.cinematicHowTitle, cinematicWide && s.cinematicHowTitleWide]}>
                   Sport starts with people ready to play.
                 </AppText>
@@ -13636,8 +13634,6 @@ function AuthGateway({
                 textContentType="name"
                 autoCapitalize="words"
               />
-              <AppText style={s.authFieldLabel}>Main role</AppText>
-              {rolePicker}
             </>
           ) : null}
 
@@ -15888,7 +15884,7 @@ function RoleWorkspace({
               <Ionicons name="chatbubbles-outline" size={28} color={C.muted} />
               <AppText style={s.team}>No chat is available yet</AppText>
               <AppText style={s.body}>
-                Your coach will open one when you join a team.
+                A chat starts when you message a player, coach or team.
               </AppText>
             </View>
           ) : null}
@@ -16075,7 +16071,7 @@ function RoleWorkspace({
           <RoleAction
             icon="person-circle-outline"
             title={`${role} profile`}
-            copy="View or update your public football information"
+            copy="View or update your public sports profile"
             action={() => setDetail("profile")}
             label="OPEN"
           />
@@ -16100,7 +16096,7 @@ function RoleWorkspace({
           <RoleAction
             icon="lock-closed-outline"
             title="Privacy Policy"
-            copy="How personal and football information is handled"
+            copy="How your personal information is handled"
             action={() => onOpenPublicRoute("privacy")}
             label="OPEN"
           />
@@ -16263,6 +16259,21 @@ function App() {
   const [trainLoading, setTrainLoading] = useState(false);
   const [trainError, setTrainError] = useState("");
   const [trainerFormRequested, setTrainerFormRequested] = useState(false);
+  // Sign in → choose a sport → that sport's own space.
+  const [activeSport, setActiveSport] = useState(null);
+  const [sportReady, setSportReady] = useState(false);
+  const [sportPickerOpen, setSportPickerOpen] = useState(false);
+  const [teamRoleAsked, setTeamRoleAsked] = useState(false);
+  useEffect(() => {
+    Promise.all([
+      AsyncStorage.getItem("grassroots.sport").catch(() => null),
+      AsyncStorage.getItem("grassroots.teamRoleAsked").catch(() => null),
+    ]).then(([savedSport, asked]) => {
+      if (SPORT_KEYS.includes(savedSport)) setActiveSport(savedSport);
+      setTeamRoleAsked(asked === "1");
+      setSportReady(true);
+    });
+  }, []);
   const trainUid =
     authSession?.type === "account" ? authSession.user?.id : authSession?.id;
   const refreshTraining = useCallback(async () => {
@@ -16300,8 +16311,8 @@ function App() {
     }
   }, []);
   useEffect(() => {
-    if (tab === "Sports" && trainUid) refreshTraining();
-  }, [tab, trainUid, refreshTraining]);
+    if (trainUid && activeSport && (tab === "Coaches" || (sportInfo(activeSport).kind !== "team" && ["Home", "Partners", "Groups"].includes(tab)))) refreshTraining();
+  }, [tab, trainUid, refreshTraining, activeSport]);
   const [opportunities, setOpportunities] = useState([]);
   const mutationFlights = useRef(new Map());
   const [sharedLeagueId, setSharedLeagueId] = useState(null);
@@ -16314,6 +16325,7 @@ function App() {
     AtkinsonHyperlegibleNext_700Bold,
     AtkinsonHyperlegibleNext_800ExtraBold,
     BarlowCondensed_700Bold,
+    SportIcons: require("./assets/fonts/SportIcons.ttf"),
   });
   useEffect(() => {
     if (reducedMotion) {
@@ -16907,8 +16919,7 @@ function App() {
     const session = await createGuestSession(role);
     setAuthSession(session);
     setUserRole(role);
-    setTab(options?.intent ? "Sports" : "Home");
-    if (options?.intent === "trainer") setTrainerFormRequested(true);
+    setTab("Home");
   };
   const removeRole = async (role) => {
     const session = await removeAccountRole(role);
@@ -16921,8 +16932,7 @@ function App() {
   const enterAccount = (session, options) => {
     setAuthSession(session);
     setUserRole(session.user.role);
-    setTab(options?.intent ? "Sports" : "Home");
-    if (options?.intent === "trainer") setTrainerFormRequested(true);
+    setTab("Home");
     setAuthOpen(false);
   };
   if (!authSession || !userRole || authOpen)
@@ -16933,6 +16943,47 @@ function App() {
         canClose={Boolean(authSession?.type === "guest" && userRole)}
         onClose={() => setAuthOpen(false)}
         onOpenPublicRoute={openPublicRoute}
+      />
+    );
+  const chooseSport = (key) => {
+    setActiveSport(key);
+    AsyncStorage.setItem("grassroots.sport", key).catch(() => {});
+    setSportPickerOpen(false);
+    setTab("Home");
+  };
+  if (!sportReady) return null;
+  if (!activeSport || sportPickerOpen)
+    return (
+      <SportPickerScreen
+        current={activeSport}
+        onPick={chooseSport}
+        onClose={activeSport ? () => setSportPickerOpen(false) : null}
+      />
+    );
+  const sportKind = sportInfo(activeSport).kind;
+  if (sportKind === "team" && !teamRoleAsked)
+    return (
+      <TeamRolePicker
+        sport={activeSport}
+        current={userRole}
+        onBack={() => setSportPickerOpen(true)}
+        onPick={async (role) => {
+          try {
+            if (authSession.type === "account") {
+              const roles = authSession.user.roles || [authSession.user.role];
+              if (!roles.includes(role)) {
+                const session = await addAccountRole(role);
+                setAuthSession(session);
+              }
+            }
+          } catch (error) {
+            console.warn("Role was not added", error?.code || error?.message);
+          }
+          setUserRole(role);
+          setTeamRoleAsked(true);
+          AsyncStorage.setItem("grassroots.teamRoleAsked", "1").catch(() => {});
+          setTab("Home");
+        }}
       />
     );
   const signOut = async () => {
@@ -17058,8 +17109,21 @@ function App() {
       ["More", "ellipsis-horizontal"],
     ],
   };
+  const facetNav = [
+    sportKind === "partner"
+      ? ["Partners", "people-outline"]
+      : ["Groups", "people-circle-outline"],
+    ["Coaches", "ribbon-outline"],
+    ["Home", "home"],
+    ["Chat", "chatbubbles-outline"],
+    ["More", "ellipsis-horizontal"],
+  ];
   const navItems =
-    userRole === "Coach" ? coachNav : roleNav[userRole] || roleNav.Player;
+    sportKind !== "team"
+      ? facetNav
+      : userRole === "Coach"
+        ? coachNav
+        : roleNav[userRole] || roleNav.Player;
   const accountRolesRaw = (
     authSession.type === "account"
       ? authSession.user.roles || [authSession.user.role]
@@ -17245,8 +17309,11 @@ function App() {
       urgency: "Soon",
       details,
     });
-  const trainScreen = (
-    <SportsScreen
+  const facetScreen = (section) => (
+    <SportFacet
+      key={`${activeSport}-${section}`}
+      section={section}
+      sport={activeSport}
       currentUid={currentUid}
       guest={authSession.type === "guest"}
       onNeedAccount={() => setAuthOpen(true)}
@@ -17256,6 +17323,8 @@ function App() {
       trainers={trainers}
       classes={classes}
       grounds={communityGrounds}
+      partnerPosts={partnerPosts}
+      groups={sportGroups}
       loading={trainLoading}
       error={trainError}
       onRefresh={refreshTraining}
@@ -17265,21 +17334,17 @@ function App() {
       onSetMembership={setMembership}
       onSetClassOpen={setClassOpen}
       onDeleteClass={removeClass}
-      partnerPosts={partnerPosts}
-      groups={sportGroups}
-      teams={discoverableTeams}
       onSavePartner={savePartner}
       onDeletePartner={removePartner}
       onCreateGroup={startGroup}
       onSetGroupMembership={setGroupMember}
       onDeleteGroup={removeGroup}
-      onOpenTeams={() => setTab("Teams")}
+      onGoTo={setTab}
       onMessage={(target) => startDirectChat(target)}
       onReport={reportTrainer}
       onCreateGround={(values) => shareCommunityGround(values)}
       publicProfiles={publicProfiles}
-      startRegistering={trainerFormRequested}
-      onRegisterOpened={() => setTrainerFormRequested(false)}
+      notifications={notifications}
     />
   );
   const startDirectChat = async (profile) => {
@@ -17822,17 +17887,25 @@ function App() {
       activeTeam?.id || "",
     );
   };
+  const sportTeams = discoverableTeams.filter(
+    (item) => sportOf(item) === activeSport,
+  );
+  const facetTeam =
+    activeTeam && sportOf(activeTeam) === activeSport ? activeTeam : null;
+  const facetTabs =
+    sportKind === "team" ? ["Coaches"] : ["Home", "Partners", "Groups", "Coaches"];
+  const workspaceRole = sportKind === "team" ? userRole : "Player";
   const screens =
-    userRole === "Coach"
+    userRole === "Coach" && sportKind === "team"
       ? {
           Teams: (
             <Community
               startFinder={teamFinderRequested}
-              startCreatingTeam={!activeTeam}
+              startCreatingTeam={!facetTeam}
               onFinderOpened={() => setTeamFinderRequested(false)}
-              team={activeTeam}
+              team={facetTeam}
               onCreateTeam={createTeam}
-              teams={discoverableTeams}
+              teams={sportTeams}
               availabilityPosts={availabilityPosts}
               onPublishAvailability={publishAvailability}
               challenges={teamChallenges}
@@ -17844,8 +17917,8 @@ function App() {
           ),
           Matches: (
             <CommunityMatches
-              team={activeTeam}
-              teams={discoverableTeams}
+              team={facetTeam}
+              teams={sportTeams}
               challenges={teamChallenges}
               matches={confirmedMatches}
               publicProfiles={publicProfiles}
@@ -17872,8 +17945,8 @@ function App() {
           ),
           Home: (
             <CommunityHome
-              onOpenTrain={() => setTab("Sports")}
-              team={activeTeam}
+              onOpenTrain={() => setTab("Coaches")}
+              team={facetTeam}
               onOpenTeam={() => setTab("Teams")}
               onFindFriendly={() => {
                 setTeamFinderRequested(true);
@@ -17886,10 +17959,10 @@ function App() {
               onClearNotification={dismissNotification}
             />
           ),
-          Sports: trainScreen,
+          Coaches: facetScreen("Coaches"),
           Squad: (
             <SquadList
-              team={activeTeam}
+              team={facetTeam}
               members={publicProfiles.filter(
                 (profile) =>
                   profile.role === "Player" &&
@@ -17914,7 +17987,7 @@ function App() {
             <More
               role="Coach"
               onSignOut={confirmSignOut}
-              team={activeTeam}
+              team={facetTeam}
               onCreateTeam={createTeam}
               onUpdateTeam={updateTeam}
               publicProfiles={publicProfiles}
@@ -17940,7 +18013,7 @@ function App() {
                 setMatchChatRepairVersion((current) => current + 1)
               }
               playerAssignments={playerAssignments}
-              teams={discoverableTeams}
+              teams={sportTeams}
               onStartPlayerChat={startPlayerChat}
               matches={confirmedMatches}
               challenges={teamChallenges}
@@ -17960,23 +18033,23 @@ function App() {
         }
       : {
           [tab]:
-            tab === "Sports" ? (
-              trainScreen
+            facetTabs.includes(tab) ? (
+              facetScreen(tab)
             ) : tab === "Teams" ? (
               <TeamHub
-                role={userRole}
+                role={workspaceRole}
                 currentUid={currentUid}
-                team={activeTeam}
+                team={facetTeam}
                 onCreate={createTeam}
-                teams={discoverableTeams}
+                teams={sportTeams}
                 onRequestTeam={requestTeamJoin}
                 conversations={conversations}
                 publicProfiles={publicProfiles}
               />
             ) : (
               <RoleWorkspace
-                onOpenSports={() => setTab("Sports")}
-                role={userRole}
+                onOpenSports={() => setTab("Coaches")}
+                role={workspaceRole}
                 section={tab}
                 data={currentData}
                 update={updateRole}
@@ -17988,8 +18061,8 @@ function App() {
                 refereeAssignments={refereeAssignments}
                 onRespondReferee={respondReferee}
                 matches={confirmedMatches}
-                teams={discoverableTeams}
-                team={activeTeam}
+                teams={sportTeams}
+                team={facetTeam}
                 notifications={notifications}
                 onClearNotification={dismissNotification}
                 leagues={leagues}
@@ -18000,13 +18073,19 @@ function App() {
             ),
         };
   return (
+    <SportContext.Provider
+      value={{ sport: activeSport, openPicker: () => setSportPickerOpen(true) }}
+    >
     <SafeAreaView style={s.safe}>
       <StatusBar barStyle="dark-content" />
       {authSession.type === "guest" ? (
         <View style={s.guestBar}>
           <View style={s.guestBarIdentity}>
             <Ionicons name="sparkles-outline" size={16} color={C.gold} />
-            <AppText style={s.guestBarText}>Exploring as {userRole}</AppText>
+            <AppText style={s.guestBarText}>
+              Exploring {sportInfo(activeSport).label.toLowerCase()}
+              {sportKind === "team" ? ` as ${userRole.toLowerCase()}` : ""}
+            </AppText>
           </View>
           <Pressable
             onPress={() => setAuthOpen(true)}
@@ -18106,6 +18185,7 @@ function App() {
         })}
       </View>
     </SafeAreaView>
+    </SportContext.Provider>
   );
 }
 
@@ -18135,7 +18215,7 @@ function SportPicker({ options = SPORTS, value, onChange, multiple = false, comp
             accessibilityState={{ checked: on }}
             accessibilityLabel={sport.label}
           >
-            <AppText style={tr.sportEmoji} maxSize={30}>{sport.emoji}</AppText>
+            <SportIcon sport={sport.key} size={26} color={on ? C.red : C.redDark} />
             <AppText style={[tr.sportLabel, on && tr.sportLabelOn]} numberOfLines={1} maxSize={15}>
               {sport.label}
             </AppText>
@@ -18176,9 +18256,9 @@ const COACH_PROMISE = [
   ["heart-outline", "I respect everyone. No hitting, insults or unneeded touching."],
 ];
 
-function TrainerForm({ initial, profileName, onSave, close }) {
+function TrainerForm({ initial, defaultSport, profileName, onSave, close }) {
   const [name, setName] = useState(initial?.name || profileName || "");
-  const [sports, setSports] = useState(initial?.sports || []);
+  const [sports, setSports] = useState(initial?.sports || (defaultSport ? [defaultSport] : []));
   const [area, setArea] = useState(initial?.area || "");
   const [price, setPrice] = useState(initial?.price || "");
   const [qualification, setQualification] = useState(initial?.qualification || "");
@@ -18458,7 +18538,7 @@ function ClassCard({ item, currentUid, guest, onNeedAccount, onSetMembership, on
   return (
     <View style={tr.card}>
       <View style={tr.cardTop}>
-        <View style={tr.cardEmoji}><AppText style={tr.cardEmojiText}>{sport.emoji}</AppText></View>
+        <View style={tr.cardEmoji}><SportIcon sport={item.sport} size={26} /></View>
         <View style={{ flex: 1 }}>
           <AppText style={tr.cardTitle} numberOfLines={2}>{item.title}</AppText>
           <AppText style={tr.cardSub} numberOfLines={1}>{sport.label} · {item.trainerName || "Coach"}</AppText>
@@ -18571,7 +18651,7 @@ function CoachCard({ trainer, classCount, currentUid, guest, onNeedAccount, onMe
         <View style={tr.coachAvatar}><AppText style={tr.coachAvatarText}>{initials(trainer.name || "Coach")}</AppText></View>
         <View style={{ flex: 1 }}>
           <AppText style={tr.cardTitle} numberOfLines={1}>{trainer.name || "Coach"}</AppText>
-          <AppText style={tr.cardSub} numberOfLines={1}>{sports.map((sp) => `${sp.emoji} ${sp.label}`).join("  ")}</AppText>
+          <AppText style={tr.cardSub} numberOfLines={1}>{sports.map((item) => item.label).join(" · ")}</AppText>
         </View>
       </View>
       {trainer.area ? <InfoLine icon="location-outline">{trainer.area}</InfoLine> : null}
@@ -18625,10 +18705,10 @@ function PlaceCard({ ground }) {
   return (
     <View style={tr.card}>
       <View style={tr.cardTop}>
-        <View style={tr.cardEmoji}><AppText style={tr.cardEmojiText}>📍</AppText></View>
+        <View style={tr.cardEmoji}><Ionicons name="location" size={24} color={C.redDark} /></View>
         <View style={{ flex: 1 }}>
           <AppText style={tr.cardTitle} numberOfLines={2}>{ground.name}</AppText>
-          <AppText style={tr.cardSub} numberOfLines={1}>{sports.map((sp) => sp.emoji).join(" ")} {sports.map((sp) => sp.label).join(", ")}</AppText>
+          <AppText style={tr.cardSub} numberOfLines={1}>{sports.map((item) => item.label).join(", ")}</AppText>
         </View>
       </View>
       {ground.area ? <InfoLine icon="map-outline">{ground.area}</InfoLine> : null}
@@ -18672,7 +18752,7 @@ function PartnerForm({ sport, initial, profileName, onSave, onDelete, close }) {
           <Ionicons name="arrow-back" size={25} />
         </Pressable>
         <View style={{ flex: 1, marginLeft: 14 }}>
-          <AppText style={s.headerTitle}>{info.emoji} I want to play {info.label.toLowerCase()}</AppText>
+          <AppText style={s.headerTitle}>I want to play {info.label.toLowerCase()}</AppText>
           <AppText style={s.headerSub}>Players near you at your level will see this.</AppText>
         </View>
       </View>
@@ -18744,7 +18824,7 @@ function PartnerCard({ post, mine, guest, onNeedAccount, onMessage, onEdit }) {
           <AppText style={tr.cardTitle} numberOfLines={1}>{mine ? `${post.name} (you)` : post.name}</AppText>
           <AppText style={tr.cardSub} numberOfLines={1}>{post.level} · {post.format}</AppText>
         </View>
-        <View style={tr.levelBadge}><AppText style={tr.levelBadgeText}>{info.emoji}</AppText></View>
+        <View style={tr.levelBadge}><SportIcon sport={post.sport} size={22} /></View>
       </View>
       <InfoLine icon="calendar-outline" strong>{(post.days || []).join(", ")}{post.time ? ` · ${post.time}` : ""}</InfoLine>
       <InfoLine icon="location-outline">{post.area}</InfoLine>
@@ -18811,7 +18891,7 @@ function GroupForm({ sport, profileName, onSave, close }) {
           <Ionicons name="arrow-back" size={25} />
         </Pressable>
         <View style={{ flex: 1, marginLeft: 14 }}>
-          <AppText style={s.headerTitle}>{info.emoji} Start a {info.label.toLowerCase()} group</AppText>
+          <AppText style={s.headerTitle}>Start a {info.label.toLowerCase()} group</AppText>
           <AppText style={s.headerSub}>People near you join and meet up.</AppText>
         </View>
       </View>
@@ -18876,7 +18956,7 @@ function GroupCard({ item, currentUid, guest, onNeedAccount, onSetMembership, on
   return (
     <View style={[tr.card, mine && tr.cardMine]}>
       <View style={tr.cardTop}>
-        <View style={tr.cardEmoji}><AppText style={tr.cardEmojiText}>{info.emoji}</AppText></View>
+        <View style={tr.cardEmoji}><SportIcon sport={item.sport} size={26} /></View>
         <View style={{ flex: 1 }}>
           <AppText style={tr.cardTitle} numberOfLines={2}>{item.name}</AppText>
           <AppText style={tr.cardSub} numberOfLines={1}>Organiser: {item.organiserName || "Member"}</AppText>
@@ -18950,29 +19030,130 @@ const KIND_VIEWS = {
   group: [["groups", "Groups", "people-circle-outline"], ["classes", "Classes", "people-outline"], ["coaches", "Coaches", "ribbon-outline"], ["places", "Places", "location-outline"]],
 };
 
-function SportsEntryCard({ onPress }) {
+// Sport icons: a 2.7 KB subset of MaterialCommunityIcons (assets/fonts/SportIcons.ttf).
+const SportGlyph = createIconSet(
+  require("./services/sportGlyphs.json"),
+  "SportIcons",
+  require("./assets/fonts/SportIcons.ttf"),
+);
+function SportIcon({ sport, size = 22, color = C.redDark }) {
+  return <SportGlyph name={sportInfo(sport).icon} size={size} color={color} />;
+}
+
+// The sport the person is using now, and a way to switch it from any header.
+const SportContext = createContext({ sport: null, openPicker: null });
+
+function SportPickerScreen({ current, onPick, onClose }) {
+  const { width } = useWindowDimensions();
+  const columns = width >= 520 ? 4 : 3;
   return (
-    <MotionPressable
-      style={tr.homeTrainCard}
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel="All sports and coaches"
-    >
+    <SafeAreaView style={[s.safe, { backgroundColor: C.cream }]}>
+      <StatusBar barStyle="light-content" />
+      <ScrollView contentContainerStyle={{ paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
+        <View style={sp.top}>
+          <View style={sp.topRow}>
+            <Image source={require("./assets/grassroots-mark.png")} style={sp.mark} accessibilityLabel="Grassroots" />
+            {onClose ? (
+              <Pressable onPress={onClose} style={sp.close} accessibilityRole="button" accessibilityLabel="Close" hitSlop={8}>
+                <Ionicons name="close" size={24} color={C.white} />
+              </Pressable>
+            ) : null}
+          </View>
+          <AppText style={sp.title}>What do you play?</AppText>
+          <AppText style={sp.sub}>Each sport has its own space. You can switch any time from the top of the screen.</AppText>
+        </View>
+        {["team", "partner", "group"].map((kind) => (
+          <View key={kind} style={sp.group}>
+            <AppText style={sp.groupTitle}>{KIND_INFO[kind].title}</AppText>
+            <AppText style={sp.groupSub}>{KIND_INFO[kind].sub}</AppText>
+            <View style={sp.grid}>
+              {SPORTS.filter((item) => item.kind === kind).map((item) => {
+                const on = item.key === current;
+                return (
+                  <MotionPressable
+                    key={item.key}
+                    onPress={() => onPick(item.key)}
+                    style={[sp.tile, { width: `${100 / columns - 2.5}%` }, on && sp.tileOn]}
+                    accessibilityRole="button"
+                    accessibilityLabel={item.label}
+                    accessibilityState={{ selected: on }}
+                  >
+                    <View style={[sp.iconWrap, on && sp.iconWrapOn]}>
+                      <SportIcon sport={item.key} size={30} color={on ? C.redDark : C.red} />
+                    </View>
+                    <AppText style={sp.tileLabel} numberOfLines={1} maxSize={16}>{item.label}</AppText>
+                  </MotionPressable>
+                );
+              })}
+            </View>
+          </View>
+        ))}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const TEAM_ROLES = [
+  ["Coach", "clipboard-outline", "I run a team", "Create the team, find opponents, arrange friendlies."],
+  ["Player", "person-outline", "I play", "Join a team, see your matches and your record."],
+  ["Referee", "flag-outline", "I referee or umpire", "Take match appointments and build your record."],
+];
+
+function TeamRolePicker({ sport, current, onPick, onBack }) {
+  const info = sportInfo(sport);
+  return (
+    <SafeAreaView style={[s.safe, { backgroundColor: C.cream }]}>
+      <StatusBar barStyle="light-content" />
+      <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+        <View style={sp.top}>
+          <View style={sp.topRow}>
+            <Pressable onPress={onBack} style={sp.close} accessibilityRole="button" accessibilityLabel="Choose another sport" hitSlop={8}>
+              <Ionicons name="arrow-back" size={24} color={C.white} />
+            </Pressable>
+          </View>
+          <View style={sp.roleSport}>
+            <SportIcon sport={sport} size={22} color={C.gold} />
+            <AppText style={sp.roleSportText}>{info.label}</AppText>
+          </View>
+          <AppText style={sp.title}>How do you take part?</AppText>
+          <AppText style={sp.sub}>You can add another role later in More.</AppText>
+        </View>
+        <View style={sp.roleList}>
+          {TEAM_ROLES.map(([role, icon, title, body]) => (
+            <MotionPressable key={role} onPress={() => onPick(role)} style={[sp.roleRow, current === role && sp.roleRowOn]} accessibilityRole="button" accessibilityLabel={title}>
+              <View style={sp.roleIcon}><Ionicons name={icon} size={24} color={C.redDark} /></View>
+              <View style={{ flex: 1 }}>
+                <AppText style={sp.roleTitle}>{title}</AppText>
+                <AppText style={sp.roleBody}>{body}</AppText>
+              </View>
+              <Ionicons name="chevron-forward" size={22} color={C.muted} />
+            </MotionPressable>
+          ))}
+        </View>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+function SportsEntryCard({ sport, onPress }) {
+  const facet = useContext(SportContext);
+  const info = sportInfo(sport || facet.sport || DEFAULT_SPORT);
+  return (
+    <MotionPressable style={tr.homeTrainCard} onPress={onPress} accessibilityRole="button" accessibilityLabel={`${info.label} coaches and classes`}>
+      <View style={tr.homeTrainIcon}><Ionicons name="ribbon-outline" size={24} color={C.redDark} /></View>
       <View style={{ flex: 1 }}>
-        <AppText style={tr.homeTrainTitle}>All sports and coaches</AppText>
-        <AppText style={tr.homeTrainBody}>
-          Tennis partners, run clubs, netball, cricket and group classes near you.
-        </AppText>
-        <AppText style={tr.homeTrainRow}>⚽ 🥅 🏏 🏉 🎾 🏃 💪</AppText>
+        <AppText style={tr.homeTrainTitle}>{info.label} coaches and classes</AppText>
+        <AppText style={tr.homeTrainBody}>Join a group class near you, or register free if you coach.</AppText>
       </View>
-      <View style={tr.homeTrainArrow}>
-        <Ionicons name="arrow-forward" size={22} color={C.redDark} />
-      </View>
+      <Ionicons name="chevron-forward" size={22} color={C.red} />
     </MotionPressable>
   );
 }
 
-function SportsScreen({
+// One sport's own pages: Home, Partners (tennis), Groups (running etc.), Coaches.
+function SportFacet({
+  section,
+  sport,
   currentUid,
   guest,
   onNeedAccount,
@@ -18982,7 +19163,6 @@ function SportsScreen({
   grounds = [],
   partnerPosts = [],
   groups = [],
-  teams = [],
   loading,
   error,
   onRefresh,
@@ -18997,58 +19177,54 @@ function SportsScreen({
   onCreateGroup,
   onSetGroupMembership,
   onDeleteGroup,
-  onOpenTeams,
+  onGoTo,
   onMessage,
   onReport,
   onCreateGround,
   publicProfiles = [],
-  startRegistering,
-  onRegisterOpened,
+  notifications = [],
 }) {
-  const [sport, setSport] = useState(null);
-  const [view, setView] = useState(null);
   const [form, setForm] = useState(null);
+  const [coachView, setCoachView] = useState("classes");
   const [notice, setNotice] = useState("");
-  useEffect(() => {
-    if (startRegistering) {
-      setForm(guest ? null : "trainer");
-      if (guest) onNeedAccount();
-      onRegisterOpened?.();
-    }
-  }, [startRegistering]);
+  const info = sportInfo(sport);
   const openForm = (name) => (guest ? onNeedAccount() : setForm(name));
   const closeForm = (saved, message) => {
     setForm(null);
     if (saved && message) setNotice(message);
   };
-  const pick = (key) => {
-    setSport(key);
-    setView(KIND_VIEWS[sportInfo(key).kind][0][0]);
-    setNotice("");
-  };
   const myPartnerPost = partnerPosts.find((post) => post.ownerId === currentUid && post.sport === sport);
-
   if (form === "trainer")
-    return <TrainerForm initial={myTrainer} profileName={profileName} onSave={onSaveTrainer} close={(saved) => closeForm(saved, "You are registered as a coach. Now post a group class so people can join.")} />;
+    return <TrainerForm initial={myTrainer} defaultSport={sport} profileName={profileName} onSave={onSaveTrainer} close={(saved) => closeForm(saved, "You are registered as a coach. Now post a group class.")} />;
   if (form === "class")
     return <ClassForm trainer={myTrainer} defaultSport={sport} onSave={onCreateClass} close={(saved) => closeForm(saved, "Class posted. Share it on WhatsApp to fill the spots.")} />;
   if (form === "place")
-    return <PlaceForm defaultSports={sport ? [sport] : []} onSave={onCreateGround} close={(saved) => closeForm(saved, "Place added. Thank you.")} />;
+    return <PlaceForm defaultSports={[sport]} onSave={onCreateGround} close={(saved) => closeForm(saved, "Place added. Thank you.")} />;
   if (form === "partner")
     return <PartnerForm sport={sport} initial={myPartnerPost} profileName={profileName} onSave={onSavePartner} onDelete={onDeletePartner} close={(saved) => closeForm(saved, "Posted. Players near you can now ask you to play.")} />;
   if (form === "group")
     return <GroupForm sport={sport} profileName={profileName} onSave={onCreateGroup} close={(saved) => closeForm(saved, "Group started. Share it on WhatsApp so people join.")} />;
 
   const shared = { currentUid, guest, onNeedAccount };
-  const myJoinedClasses = classes.filter((item) => (item.memberIds || []).includes(currentUid));
-  const myGroups = groups.filter((item) => (item.memberIds || []).includes(currentUid));
-  const activity = (key) =>
-    classes.filter((item) => item.sport === key).length +
-    groups.filter((item) => item.sport === key).length +
-    partnerPosts.filter((item) => item.sport === key).length +
-    teams.filter((item) => sportOf(item) === key).length;
+  const sportClasses = classes.filter((item) => item.sport === sport).sort((a, b) => (b.ownerId === currentUid) - (a.ownerId === currentUid) || spotsLeft(b) - spotsLeft(a));
+  const sportCoaches = trainers.filter((item) => (item.sports || []).includes(sport));
+  const sportPlaces = grounds.filter((item) => (item.sports?.length ? item.sports : ["football"]).includes(sport));
+  const sportPartners = partnerPosts.filter((item) => item.sport === sport).sort((a, b) => (b.ownerId === currentUid) - (a.ownerId === currentUid));
+  const sportGroups = groups.filter((item) => item.sport === sport).sort((a, b) => (b.ownerId === currentUid) - (a.ownerId === currentUid) || (b.memberCount || 0) - (a.memberCount || 0));
+  const coachesThis = myTrainer && (myTrainer.sports || []).includes(sport);
+  const classCount = (uid) => classes.filter((item) => item.ownerId === uid).length;
+  const mine = [
+    ...sportClasses.filter((item) => (item.memberIds || []).includes(currentUid)).map((item) => ({ id: item.id, title: item.title, when: item, go: "Coaches" })),
+    ...sportGroups.filter((item) => (item.memberIds || []).includes(currentUid)).map((item) => ({ id: item.id, title: item.name, when: item, go: "Groups" })),
+  ];
+  const header = (
+    <BrandHeader
+      title={section.toUpperCase()}
+      notificationCount={notifications.filter((item) => !item.read).length}
+    />
+  );
   const noticeBox = notice ? (
-    <Pressable style={tr.notice} onPress={() => setNotice("")} accessibilityRole="button">
+    <Pressable style={tr.notice} onPress={() => setNotice("")} accessibilityRole="button" accessibilityLabel="Dismiss">
       <Ionicons name="checkmark-circle" size={20} color={C.green} />
       <AppText style={tr.noticeText}>{notice}</AppText>
       <Ionicons name="close" size={18} color={C.muted} />
@@ -19063,179 +19239,183 @@ function SportsScreen({
       </Pressable>
     </View>
   ) : null;
+  const spinner = loading && !trainers.length && !classes.length && !partnerPosts.length && !groups.length ? <ActivityIndicator color={C.red} style={{ marginTop: 24 }} /> : null;
+  const primary = info.kind === "partner"
+    ? { title: myPartnerPost ? "Your post is live" : "I want to play", body: myPartnerPost ? "Edit it, or remove it once you have a partner." : "Post your level, days and place. Players ask you to play.", icon: myPartnerPost ? "create-outline" : "add", action: () => openForm("partner") }
+    : { title: "Start a group", body: "Pick a meeting place, days and time. People near you join.", icon: "add", action: () => openForm("group") };
 
-  // ---- 1. choose a sport ----
-  if (!sport)
-    return (
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 32 }}>
-        <BrandHeader title="SPORTS" />
-        <View style={tr.hero}>
-          <AppText style={tr.heroEyebrow}>{myTrainer ? "YOUR COACHING" : "LEARN · PLAY · COACH"}</AppText>
-          <AppText style={tr.heroTitle}>{myTrainer ? "Post a class in one of your sports." : "What do you play?"}</AppText>
-          <AppText style={tr.heroBody}>{myTrainer ? "Choose the sport below, then Classes." : "Pick a sport. Each one has its own way to play."}</AppText>
+  let body = null;
+  if (section === "Home") {
+    const count = info.kind === "partner" ? sportPartners.length : sportGroups.length;
+    body = (
+      <>
+        <View style={tr.facetHero}>
+          <View style={tr.facetHeroIcon}><SportIcon sport={sport} size={34} color={C.redDark} /></View>
+          <AppText style={tr.heroTitle}>
+            {info.kind === "partner"
+              ? count ? `${count} ${count === 1 ? "player wants" : "players want"} a game` : "Be the first to find a partner"
+              : count ? `${count} ${info.label.toLowerCase()} ${count === 1 ? "group" : "groups"} near you` : `Start the first ${info.label.toLowerCase()} group`}
+          </AppText>
+          <AppText style={tr.heroBody}>{KIND_INFO[info.kind].sub}.</AppText>
           <View style={tr.heroActions}>
-            <MotionPressable style={tr.heroSecondary} onPress={() => openForm("trainer")} accessibilityRole="button">
-              <Ionicons name={myTrainer ? "create-outline" : "ribbon-outline"} size={18} color="white" />
-              <AppText style={tr.heroSecondaryText}>{myTrainer ? "My coach page" : "I coach"}</AppText>
+            <MotionPressable style={tr.heroPrimary} onPress={primary.action} accessibilityRole="button">
+              <Ionicons name={primary.icon} size={20} color={C.redDark} />
+              <AppText style={tr.heroPrimaryText}>{primary.title}</AppText>
+            </MotionPressable>
+            <MotionPressable style={tr.heroSecondary} onPress={() => onGoTo(info.kind === "partner" ? "Partners" : "Groups")} accessibilityRole="button">
+              <AppText style={tr.heroSecondaryText}>{info.kind === "partner" ? "See players" : "See groups"}</AppText>
+              <Ionicons name="arrow-forward" size={18} color="white" />
             </MotionPressable>
           </View>
         </View>
         {noticeBox}
-        {myJoinedClasses.length || myGroups.length ? (
-          <View style={tr.joinedStrip}>
-            <AppText style={tr.joinedStripTitle}>YOU ARE IN</AppText>
-            {[...myJoinedClasses.map((item) => ({ ...item, label: item.title })), ...myGroups.map((item) => ({ ...item, label: item.name }))].map((item) => (
-              <Pressable key={item.id} onPress={() => pick(item.sport)} accessibilityRole="button">
-                <AppText style={tr.joinedStripItem} numberOfLines={1}>
-                  {sportInfo(item.sport).emoji} {item.label} · {(item.days || []).join(", ")} {item.time}
-                </AppText>
+        {errorBox}
+        {mine.length ? (
+          <View style={tr.section}>
+            <AppText style={tr.sectionTitle}>You are in</AppText>
+            {mine.map((item) => (
+              <Pressable key={item.id} style={tr.rowLink} onPress={() => onGoTo(item.go)} accessibilityRole="button">
+                <SportIcon sport={sport} size={20} color={C.red} />
+                <View style={{ flex: 1 }}>
+                  <AppText style={tr.rowLinkTitle} numberOfLines={1}>{item.title}</AppText>
+                  <AppText style={tr.rowLinkSub} numberOfLines={1}>{(item.when.days || []).join(", ")}{item.when.time ? ` · ${item.when.time}` : ""}</AppText>
+                </View>
+                <Ionicons name="chevron-forward" size={20} color={C.muted} />
               </Pressable>
             ))}
           </View>
         ) : null}
-        {errorBox}
-        {["team", "partner", "group"].map((kind) => (
-          <View key={kind} style={tr.kindSection}>
-            <AppText style={tr.kindTitle}>{KIND_TEXT[kind].title}</AppText>
-            <AppText style={tr.kindSub}>{KIND_TEXT[kind].sub}</AppText>
-            <View style={tr.sportGrid}>
-              {SPORTS.filter((item) => item.kind === kind).map((item) => {
-                const count = activity(item.key);
-                return (
-                  <MotionPressable key={item.key} onPress={() => pick(item.key)} style={tr.sportTile} accessibilityRole="button" accessibilityLabel={item.label}>
-                    <AppText style={tr.sportEmoji} maxSize={30}>{item.emoji}</AppText>
-                    <AppText style={tr.sportLabel} numberOfLines={1} maxSize={15}>{item.label}</AppText>
-                    {count ? <View style={tr.sportCount}><AppText style={tr.sportCountText}>{count}</AppText></View> : null}
-                  </MotionPressable>
-                );
-              })}
+        <View style={tr.section}>
+          <AppText style={tr.sectionTitle}>Learn with a coach</AppText>
+          <Pressable style={tr.rowLink} onPress={() => onGoTo("Coaches")} accessibilityRole="button">
+            <Ionicons name="ribbon-outline" size={20} color={C.red} />
+            <View style={{ flex: 1 }}>
+              <AppText style={tr.rowLinkTitle}>{sportClasses.length ? `${sportClasses.length} ${sportClasses.length === 1 ? "class" : "classes"} · ${sportCoaches.length} ${sportCoaches.length === 1 ? "coach" : "coaches"}` : "No classes yet"}</AppText>
+              <AppText style={tr.rowLinkSub}>{coachesThis ? "Post a class for your students" : "Group classes near you"}</AppText>
             </View>
+            <Ionicons name="chevron-forward" size={20} color={C.muted} />
+          </Pressable>
+        </View>
+        <View style={tr.section}>
+          <View style={tr.sectionHead}>
+            <AppText style={tr.sectionTitle}>{info.kind === "partner" ? "Courts" : "Places"}</AppText>
+            <Pressable onPress={() => openForm("place")} style={tr.textBtn} accessibilityRole="button">
+              <Ionicons name="add" size={18} color={C.red} />
+              <AppText style={tr.textBtnText}>Add</AppText>
+            </Pressable>
           </View>
-        ))}
-      </ScrollView>
+          {sportPlaces.length ? sportPlaces.slice(0, 6).map((ground) => <PlaceCard key={ground.id} ground={ground} />) : (
+            <AppText style={tr.notes}>No {info.kind === "partner" ? "courts" : "places"} added yet. Add the ones you know so others can find them.</AppText>
+          )}
+        </View>
+      </>
     );
-
-  // ---- 2. one sport's pages ----
-  const info = sportInfo(sport);
-  const views = KIND_VIEWS[info.kind];
-  const shownClasses = classes.filter((item) => item.sport === sport).sort((a, b) => (b.ownerId === currentUid) - (a.ownerId === currentUid) || spotsLeft(b) - spotsLeft(a));
-  const shownCoaches = trainers.filter((item) => (item.sports || []).includes(sport));
-  const shownPlaces = grounds.filter((item) => (item.sports?.length ? item.sports : ["football"]).includes(sport));
-  const shownPartners = partnerPosts.filter((item) => item.sport === sport).sort((a, b) => (b.ownerId === currentUid) - (a.ownerId === currentUid));
-  const shownGroups = groups.filter((item) => item.sport === sport).sort((a, b) => (b.ownerId === currentUid) - (a.ownerId === currentUid) || (b.memberCount || 0) - (a.memberCount || 0));
-  const sportTeams = teams.filter((item) => sportOf(item) === sport);
-  const classCount = (uid) => classes.filter((item) => item.ownerId === uid).length;
-  const coachesThis = myTrainer && (myTrainer.sports || []).includes(sport);
+  } else if (section === "Partners") {
+    body = (
+      <>
+        {noticeBox}
+        {errorBox}
+        <View style={tr.list}>
+          <MotionPressable style={tr.bigCta} onPress={primary.action} accessibilityRole="button">
+            <View style={tr.bigCtaIcon}><Ionicons name={primary.icon} size={24} color={C.redDark} /></View>
+            <View style={{ flex: 1 }}>
+              <AppText style={tr.bigCtaTitle}>{primary.title}</AppText>
+              <AppText style={tr.bigCtaBody}>{primary.body}</AppText>
+            </View>
+          </MotionPressable>
+          {spinner}
+          {sportPartners.length ? sportPartners.map((post) => (
+            <PartnerCard key={post.id} post={post} mine={post.ownerId === currentUid} {...shared} onMessage={onMessage} onEdit={() => openForm("partner")} />
+          )) : !loading ? <EmptyTrain icon="people-outline" title="No players posted yet." body={`Be the first. Post that you want to play ${info.label.toLowerCase()}.`} /> : null}
+        </View>
+      </>
+    );
+  } else if (section === "Groups") {
+    body = (
+      <>
+        {noticeBox}
+        {errorBox}
+        <View style={tr.list}>
+          <MotionPressable style={tr.bigCta} onPress={primary.action} accessibilityRole="button">
+            <View style={tr.bigCtaIcon}><Ionicons name="add" size={24} color={C.redDark} /></View>
+            <View style={{ flex: 1 }}>
+              <AppText style={tr.bigCtaTitle}>{primary.title}</AppText>
+              <AppText style={tr.bigCtaBody}>{primary.body}</AppText>
+            </View>
+          </MotionPressable>
+          {spinner}
+          {sportGroups.length ? sportGroups.map((item) => (
+            <GroupCard key={item.id} item={item} {...shared} onSetMembership={onSetGroupMembership} onDelete={onDeleteGroup} onMessage={onMessage} publicProfiles={publicProfiles} />
+          )) : !loading ? <EmptyTrain icon="people-circle-outline" title={`No ${info.label.toLowerCase()} groups yet.`} body="Start one and share it on WhatsApp." /> : null}
+        </View>
+      </>
+    );
+  } else {
+    body = (
+      <>
+        {noticeBox}
+        <View style={tr.segment}>
+          {[["classes", "Classes", "people-outline"], ["coaches", "Coaches", "ribbon-outline"]].map(([key, label, icon]) => (
+            <Pressable key={key} onPress={() => setCoachView(key)} style={[tr.segmentItem, coachView === key && tr.segmentItemOn]} accessibilityRole="tab" accessibilityState={{ selected: coachView === key }}>
+              <Ionicons name={icon} size={18} color={coachView === key ? C.white : C.redDark} />
+              <AppText style={[tr.segmentText, coachView === key && tr.segmentTextOn]}>{label}</AppText>
+            </Pressable>
+          ))}
+        </View>
+        {errorBox}
+        <View style={tr.list}>
+          <MotionPressable style={tr.bigCta} onPress={() => openForm(coachesThis ? "class" : "trainer")} accessibilityRole="button">
+            <View style={tr.bigCtaIcon}><Ionicons name={coachesThis ? "megaphone-outline" : "ribbon-outline"} size={22} color={C.redDark} /></View>
+            <View style={{ flex: 1 }}>
+              <AppText style={tr.bigCtaTitle}>{coachesThis ? `Post a ${info.label.toLowerCase()} class` : `Do you coach ${info.label.toLowerCase()}?`}</AppText>
+              <AppText style={tr.bigCtaBody}>{coachesThis ? "People join in one tap. Share it on WhatsApp." : "Register free. People near you will find you."}</AppText>
+            </View>
+          </MotionPressable>
+          {spinner}
+          {coachView === "classes"
+            ? sportClasses.length ? sportClasses.map((item) => (
+                <ClassCard key={item.id} item={item} {...shared} onSetMembership={onSetMembership} onSetClassOpen={onSetClassOpen} onDeleteClass={onDeleteClass} onMessage={onMessage} publicProfiles={publicProfiles} />
+              )) : !loading ? <EmptyTrain icon="people-outline" title={`No ${info.label.toLowerCase()} classes yet.`} body="When coaches post classes near you, they show here." /> : null
+            : sportCoaches.length ? sportCoaches.map((trainer) => (
+                <CoachCard key={trainer.id} trainer={trainer} classCount={classCount(trainer.ownerId)} {...shared} onMessage={onMessage} onReport={onReport} onEdit={() => openForm("trainer")} />
+              )) : !loading ? <EmptyTrain icon="ribbon-outline" title={`No ${info.label.toLowerCase()} coaches yet.`} body="Coaches register free and get students near them." /> : null}
+        </View>
+      </>
+    );
+  }
   return (
     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 32 }}>
-      <View style={tr.sportHeader}>
-        <Pressable onPress={() => setSport(null)} hitSlop={12} accessibilityRole="button" accessibilityLabel="All sports">
-          <Ionicons name="arrow-back" size={26} color={C.white} />
-        </Pressable>
-        <AppText style={tr.sportHeaderEmoji}>{info.emoji}</AppText>
-        <View style={{ flex: 1 }}>
-          <AppText style={tr.sportHeaderTitle}>{info.label}</AppText>
-          <AppText style={tr.sportHeaderSub}>{KIND_TEXT[info.kind].sub}</AppText>
-        </View>
-      </View>
-      {noticeBox}
-      <View style={tr.segment}>
-        {views.map(([key, label, icon]) => (
-          <Pressable key={key} onPress={() => setView(key)} style={[tr.segmentItem, view === key && tr.segmentItemOn]} accessibilityRole="tab" accessibilityState={{ selected: view === key }}>
-            <Ionicons name={icon} size={17} color={view === key ? C.white : C.redDark} />
-            <AppText style={[tr.segmentText, view === key && tr.segmentTextOn]} numberOfLines={1} maxSize={14}>{label}</AppText>
-          </Pressable>
-        ))}
-      </View>
-      {loading && !classes.length && !trainers.length ? <ActivityIndicator color={C.red} style={{ marginTop: 24 }} /> : null}
-      {errorBox}
-      <View style={tr.list}>
-        {view === "teams" ? (
-          <View style={tr.card}>
-            <AppText style={tr.cardTitle}>{sportTeams.length ? `${sportTeams.length} ${info.label.toLowerCase()} ${sportTeams.length === 1 ? "team" : "teams"} on Grassroots` : `No ${info.label.toLowerCase()} teams yet`}</AppText>
-            <AppText style={tr.notes}>Create your {info.label.toLowerCase()} team, find teams at your level and arrange friendlies in the Teams tab.</AppText>
-            {sportTeams.slice(0, 5).map((item) => (
-              <InfoLine key={item.id} icon="shield-outline">{item.name}{item.area ? ` · ${item.area}` : ""}</InfoLine>
-            ))}
-            <View style={tr.actions}>
-              <MotionPressable style={tr.joinBtn} onPress={onOpenTeams} accessibilityRole="button">
-                <Ionicons name="shield" size={18} color={C.redDark} />
-                <AppText style={tr.joinText}>OPEN TEAMS</AppText>
-              </MotionPressable>
-            </View>
-          </View>
-        ) : null}
-        {view === "partners" ? (
-          <>
-            {!myPartnerPost ? (
-              <MotionPressable style={tr.bigCta} onPress={() => openForm("partner")} accessibilityRole="button">
-                <AppText style={tr.bigCtaEmoji}>{info.emoji}</AppText>
-                <View style={{ flex: 1 }}>
-                  <AppText style={tr.bigCtaTitle}>I want to play</AppText>
-                  <AppText style={tr.bigCtaBody}>Post your level, days and place. Players ask you to play.</AppText>
-                </View>
-                <Ionicons name="add-circle" size={28} color={C.redDark} />
-              </MotionPressable>
-            ) : null}
-            {shownPartners.length ? shownPartners.map((post) => (
-              <PartnerCard key={post.id} post={post} mine={post.ownerId === currentUid} {...shared} onMessage={onMessage} onEdit={() => openForm("partner")} />
-            )) : !loading ? <EmptyTrain icon="hand-left-outline" title="No players posted yet." body={`Be the first. Post that you want to play ${info.label.toLowerCase()}.`} /> : null}
-          </>
-        ) : null}
-        {view === "groups" ? (
-          <>
-            <MotionPressable style={tr.bigCta} onPress={() => openForm("group")} accessibilityRole="button">
-              <AppText style={tr.bigCtaEmoji}>{info.emoji}</AppText>
-              <View style={{ flex: 1 }}>
-                <AppText style={tr.bigCtaTitle}>Start a group</AppText>
-                <AppText style={tr.bigCtaBody}>Pick a place, days and time. People near you join.</AppText>
-              </View>
-              <Ionicons name="add-circle" size={28} color={C.redDark} />
-            </MotionPressable>
-            {shownGroups.length ? shownGroups.map((item) => (
-              <GroupCard key={item.id} item={item} {...shared} onSetMembership={onSetGroupMembership} onDelete={onDeleteGroup} onMessage={onMessage} publicProfiles={publicProfiles} />
-            )) : !loading ? <EmptyTrain icon="people-circle-outline" title={`No ${info.label.toLowerCase()} groups yet.`} body="Start one and share it on WhatsApp." /> : null}
-          </>
-        ) : null}
-        {view === "classes" ? (
-          <>
-            {coachesThis ? (
-              <MotionPressable style={tr.bigCta} onPress={() => openForm("class")} accessibilityRole="button">
-                <Ionicons name="megaphone-outline" size={26} color={C.redDark} />
-                <View style={{ flex: 1 }}>
-                  <AppText style={tr.bigCtaTitle}>Post a {info.label.toLowerCase()} class</AppText>
-                  <AppText style={tr.bigCtaBody}>You coach this sport. People join in one tap.</AppText>
-                </View>
-                <Ionicons name="add-circle" size={28} color={C.redDark} />
-              </MotionPressable>
-            ) : null}
-            {shownClasses.length ? shownClasses.map((item) => (
-              <ClassCard key={item.id} item={item} {...shared} onSetMembership={onSetMembership} onSetClassOpen={onSetClassOpen} onDeleteClass={onDeleteClass} onMessage={onMessage} publicProfiles={publicProfiles} />
-            )) : !loading ? (
-              <EmptyTrain icon="people-outline" title={`No ${info.label.toLowerCase()} classes yet.`} body={coachesThis ? "Post the first one above." : `Do you coach ${info.label.toLowerCase()}? Register free and post a class.`} action={coachesThis ? null : "I coach"} onAction={() => openForm("trainer")} />
-            ) : null}
-          </>
-        ) : null}
-        {view === "coaches" ? (
-          shownCoaches.length ? shownCoaches.map((trainer) => (
-            <CoachCard key={trainer.id} trainer={trainer} classCount={classCount(trainer.ownerId)} {...shared} onMessage={onMessage} onReport={onReport} onEdit={() => openForm("trainer")} />
-          )) : !loading ? <EmptyTrain icon="ribbon-outline" title={`No ${info.label.toLowerCase()} coaches yet.`} body="Coaches register free and get students near them." action="I coach" onAction={() => openForm("trainer")} /> : null
-        ) : null}
-        {view === "places" ? (
-          <>
-            <MotionPressable style={tr.addPlace} onPress={() => openForm("place")} accessibilityRole="button">
-              <Ionicons name="add-circle-outline" size={20} color={C.red} />
-              <AppText style={tr.addPlaceText}>Add a {info.kind === "partner" ? "court" : "place"} for {info.label.toLowerCase()}</AppText>
-            </MotionPressable>
-            {shownPlaces.length ? shownPlaces.map((ground) => <PlaceCard key={ground.id} ground={ground} />) : (
-              <EmptyTrain icon="location-outline" title="No places added yet." body="Add the ones you know. Everyone nearby will see them." />
-            )}
-          </>
-        ) : null}
-      </View>
+      {header}
+      {body}
     </ScrollView>
   );
 }
+
+const sp = StyleSheet.create({
+  top: { backgroundColor: C.redDark, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 28, borderBottomLeftRadius: 24, borderBottomRightRadius: 24 },
+  topRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 48 },
+  mark: { width: 44, height: 44, borderRadius: 11 },
+  close: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.12)" },
+  title: { color: C.white, fontSize: 30, fontFamily: F.black, letterSpacing: -0.6, marginTop: 20 },
+  sub: { color: C.shellMuted, fontSize: 15, fontFamily: F.medium, lineHeight: 22, marginTop: 8 },
+  group: { paddingHorizontal: 16, paddingTop: 28 },
+  groupTitle: { fontSize: 19, fontFamily: F.black, color: C.ink },
+  groupSub: { fontSize: 14, fontFamily: F.medium, color: C.muted, marginTop: 2, marginBottom: 14 },
+  grid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  tile: { alignItems: "center", paddingVertical: 16, borderRadius: 16, backgroundColor: C.white, borderWidth: 1, borderColor: C.line },
+  tileOn: { borderColor: C.gold, borderWidth: 2 },
+  iconWrap: { width: 56, height: 56, borderRadius: 28, backgroundColor: "#EEF2FB", alignItems: "center", justifyContent: "center" },
+  iconWrapOn: { backgroundColor: "#FFF1BF" },
+  tileLabel: { marginTop: 10, fontSize: 14, fontFamily: F.bold, color: C.ink },
+  roleSport: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 16 },
+  roleSportText: { color: C.gold, fontSize: 15, fontFamily: F.bold },
+  roleList: { padding: 16, gap: 12 },
+  roleRow: { flexDirection: "row", alignItems: "center", gap: 14, padding: 16, borderRadius: 16, backgroundColor: C.white, borderWidth: 1, borderColor: C.line, minHeight: 84 },
+  roleRowOn: { borderColor: C.gold, borderWidth: 2 },
+  roleIcon: { width: 48, height: 48, borderRadius: 24, backgroundColor: "#EEF2FB", alignItems: "center", justifyContent: "center" },
+  roleTitle: { fontSize: 17, fontFamily: F.black, color: C.ink },
+  roleBody: { fontSize: 14, fontFamily: F.medium, color: C.muted, marginTop: 3, lineHeight: 20 },
+});
 
 const EmptyTrain = ({ icon, title, body, action, onAction }) => (
   <View style={tr.empty}>
@@ -19387,7 +19567,18 @@ const tr = StyleSheet.create({
   bigCtaTitle: { fontSize: 16, fontFamily: F.black, color: C.redDark },
   bigCtaBody: { fontSize: 13, fontFamily: F.medium, color: C.ink, marginTop: 2, lineHeight: 18 },
   homeTrainCard: { flexDirection: "row", alignItems: "center", gap: 12, marginHorizontal: 16, marginTop: 14, padding: 16, borderRadius: 14, backgroundColor: C.white, borderWidth: 2, borderColor: C.gold },
-  homeTrainRow: { fontSize: 20, marginTop: 8, letterSpacing: 2 },
+  homeTrainIcon: { width: 48, height: 48, borderRadius: 24, backgroundColor: "#FFF1BF", alignItems: "center", justifyContent: "center" },
+  facetHero: { marginHorizontal: 16, marginTop: 12, padding: 20, borderRadius: 20, backgroundColor: C.redDark },
+  facetHeroIcon: { width: 60, height: 60, borderRadius: 30, backgroundColor: C.gold, alignItems: "center", justifyContent: "center", marginBottom: 14 },
+  section: { marginHorizontal: 16, marginTop: 24, gap: 10 },
+  sectionHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  sectionTitle: { fontSize: 18, fontFamily: F.black, color: C.ink },
+  rowLink: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 64, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 14, backgroundColor: C.white, borderWidth: 1, borderColor: C.line },
+  rowLinkTitle: { fontSize: 15, fontFamily: F.bold, color: C.ink },
+  rowLinkSub: { fontSize: 13, fontFamily: F.medium, color: C.muted, marginTop: 2 },
+  textBtn: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, paddingHorizontal: 10 },
+  textBtnText: { color: C.red, fontSize: 15, fontFamily: F.bold },
+  bigCtaIcon: { width: 48, height: 48, borderRadius: 24, backgroundColor: C.gold, alignItems: "center", justifyContent: "center" },
   homeTrainArrow: { width: 44, height: 44, borderRadius: 22, backgroundColor: C.gold, alignItems: "center", justifyContent: "center" },
   homeTrainTitle: { fontSize: 16, fontFamily: F.black, color: C.ink },
   homeTrainBody: { fontSize: 13, fontFamily: F.medium, color: C.muted, marginTop: 2, lineHeight: 18 },
@@ -19707,21 +19898,30 @@ const s = StyleSheet.create({
     fontFamily: F.black,
     letterSpacing: -0.35,
   },
+  sportSwitch: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    alignSelf: "flex-start",
+    marginTop: 2,
+    paddingVertical: 2,
+  },
+  sportSwitchText: { color: C.gold, fontSize: 14, fontFamily: F.bold },
   brandHeaderSub: {
     color: "#B1B8C8",
-    fontSize: 8,
+    fontSize: 12,
     letterSpacing: 0.8,
     fontFamily: F.semibold,
   },
   headerTitle: { fontSize: 18, fontFamily: F.black, letterSpacing: -0.35 },
   headerSub: {
-    fontSize: 8,
+    fontSize: 11,
     color: C.muted,
     letterSpacing: 0.8,
     fontFamily: F.semibold,
   },
   label: {
-    fontSize: 10,
+    fontSize: 12,
     fontFamily: F.bold,
     letterSpacing: 1.15,
     color: C.red,
@@ -19744,7 +19944,7 @@ const s = StyleSheet.create({
   },
   body: { fontSize: 13, color: C.muted, lineHeight: 19 },
   meta: {
-    fontSize: 9,
+    fontSize: 11,
     color: C.muted,
     letterSpacing: 0.45,
     fontFamily: F.medium,
@@ -19820,7 +20020,7 @@ const s = StyleSheet.create({
   standingsHead: {
     paddingHorizontal: 5,
     color: C.muted,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: "800",
   },
   standingsCell: {
@@ -19892,9 +20092,9 @@ const s = StyleSheet.create({
     elevation: 0,
   },
   homeNavCircleActive: { transform: [{ scale: 1.04 }] },
-  navText: { fontSize: 10, color: C.shellMuted, fontFamily: F.semibold },
+  navText: { fontSize: 12, color: C.shellMuted, fontFamily: F.semibold },
   navTextActive: { color: C.gold },
-  homeNavText: { color: C.gold, fontSize: 9, fontFamily: F.bold },
+  homeNavText: { color: C.gold, fontSize: 11, fontFamily: F.bold },
   guestBar: {
     minHeight: 42,
     paddingHorizontal: 16,
@@ -20020,7 +20220,7 @@ const s = StyleSheet.create({
   },
   loaderSub: {
     color: "#F0F2F6",
-    fontSize: 10,
+    fontSize: 12,
     lineHeight: 14,
     fontFamily: F.bold,
     letterSpacing: 0.8,
@@ -20114,7 +20314,7 @@ const s = StyleSheet.create({
     fontVariant: ["tabular-nums"],
   },
   communityDay: {
-    fontSize: 8,
+    fontSize: 11,
     fontFamily: F.bold,
     color: C.muted,
     marginTop: 3,
@@ -20130,17 +20330,17 @@ const s = StyleSheet.create({
     justifyContent: "center",
   },
   communityMiniBadgeAway: { backgroundColor: C.red },
-  communityMiniBadgeText: { color: "white", fontSize: 7, fontFamily: F.black },
+  communityMiniBadgeText: { color: "white", fontSize: 10, fontFamily: F.black },
   communityTeamName: {
     flex: 1,
     fontSize: 12,
     fontFamily: F.bold,
     color: C.ink,
   },
-  communityVenue: { fontSize: 8, color: C.muted, marginLeft: 31 },
+  communityVenue: { fontSize: 11, color: C.muted, marginLeft: 31 },
   communityFixtureEnd: { width: 64, alignItems: "flex-end", gap: 10 },
   communityStatus: {
-    fontSize: 8,
+    fontSize: 11,
     fontFamily: F.bold,
     color: C.muted,
     textAlign: "right",
@@ -20217,7 +20417,7 @@ const s = StyleSheet.create({
   },
   homeTeamBadgeText: { color: "white", fontSize: 12, fontFamily: F.black },
   homeGreeting: { color: "white", fontSize: 13, fontFamily: F.bold },
-  homeTeamMeta: { color: "#C0C7D6", fontSize: 9, marginTop: 3 },
+  homeTeamMeta: { color: "#C0C7D6", fontSize: 11, marginTop: 3 },
   communityWelcomeTitle: {
     color: "white",
     fontSize: 34,
@@ -20287,8 +20487,8 @@ const s = StyleSheet.create({
     color: C.ink,
     letterSpacing: -0.35,
   },
-  communitySectionSub: { fontSize: 9, color: C.muted, marginTop: 3 },
-  communitySeeAll: { fontSize: 10, fontFamily: F.bold, color: C.red },
+  communitySectionSub: { fontSize: 11, color: C.muted, marginTop: 3 },
+  communitySeeAll: { fontSize: 12, fontFamily: F.bold, color: C.red },
   communitySeeAllButton: {
     minHeight: 40,
     paddingHorizontal: 8,
@@ -20323,7 +20523,7 @@ const s = StyleSheet.create({
     maxWidth: 210,
     marginTop: 3,
     color: C.muted,
-    fontSize: 10,
+    fontSize: 12,
   },
   confirmedPill: {
     minHeight: 25,
@@ -20342,7 +20542,7 @@ const s = StyleSheet.create({
   },
   confirmedPillText: {
     color: C.green,
-    fontSize: 8,
+    fontSize: 11,
     fontFamily: F.bold,
   },
   upcomingTeams: {
@@ -20359,7 +20559,7 @@ const s = StyleSheet.create({
   },
   upcomingSideLabel: {
     color: C.muted,
-    fontSize: 8,
+    fontSize: 11,
     fontFamily: F.bold,
     letterSpacing: 1.2,
   },
@@ -20384,12 +20584,12 @@ const s = StyleSheet.create({
   },
   upcomingVs: {
     color: C.red,
-    fontSize: 10,
+    fontSize: 12,
     fontFamily: F.black,
   },
   upcomingFormat: {
     color: C.muted,
-    fontSize: 8,
+    fontSize: 11,
     fontFamily: F.bold,
     textAlign: "center",
   },
@@ -20410,13 +20610,13 @@ const s = StyleSheet.create({
   },
   upcomingAgreementValue: {
     color: C.ink,
-    fontSize: 10,
+    fontSize: 12,
     lineHeight: 14,
     fontFamily: F.bold,
   },
   upcomingAgreementLabel: {
     color: C.muted,
-    fontSize: 7,
+    fontSize: 10,
     lineHeight: 11,
     fontFamily: F.bold,
   },
@@ -20480,7 +20680,7 @@ const s = StyleSheet.create({
     gap: 5,
   },
   communitySegmentActive: { backgroundColor: C.redDark },
-  communitySegmentText: { fontSize: 10, fontFamily: F.bold, color: C.muted },
+  communitySegmentText: { fontSize: 12, fontFamily: F.bold, color: C.muted },
   communitySegmentTextActive: { color: C.white },
   segmentBadge: {
     minWidth: 18,
@@ -20491,7 +20691,7 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  segmentBadgeText: { color: "white", fontSize: 8, fontFamily: F.bold },
+  segmentBadgeText: { color: "white", fontSize: 11, fontFamily: F.bold },
   communityListSection: { paddingHorizontal: 16, paddingBottom: 20 },
   requestRow: {
     minHeight: 124,
@@ -20530,7 +20730,7 @@ const s = StyleSheet.create({
   },
   personSearchStatus: {
     color: C.green,
-    fontSize: 8,
+    fontSize: 11,
     fontFamily: F.bold,
     letterSpacing: 0.8,
   },
@@ -20570,8 +20770,8 @@ const s = StyleSheet.create({
     justifyContent: "center",
   },
   squadTeamName: { color: "white", fontSize: 18, fontFamily: F.black },
-  squadTeamMeta: { color: "#CAD2E4", fontSize: 9, marginTop: 4 },
-  playerAvatarText: { color: C.redDark, fontSize: 10, fontFamily: F.black },
+  squadTeamMeta: { color: "#CAD2E4", fontSize: 11, marginTop: 4 },
+  playerAvatarText: { color: C.redDark, fontSize: 12, fontFamily: F.black },
   chatRow: {
     minHeight: 72,
     flexDirection: "row",
@@ -20599,7 +20799,7 @@ const s = StyleSheet.create({
   },
   settingsGroupTitle: {
     color: C.muted,
-    fontSize: 9,
+    fontSize: 11,
     fontFamily: F.bold,
     letterSpacing: 0.8,
     marginTop: 18,
@@ -20676,7 +20876,7 @@ const s = StyleSheet.create({
     color: C.ink,
     marginBottom: 3,
   },
-  entityCreateCopy: { fontSize: 9, lineHeight: 13, color: C.muted },
+  entityCreateCopy: { fontSize: 11, lineHeight: 13, color: C.muted },
   saveLineupButton: {
     minHeight: 54,
     borderRadius: 4,
@@ -20733,7 +20933,7 @@ const s = StyleSheet.create({
   },
   formLabel: {
     color: C.ink,
-    fontSize: 10,
+    fontSize: 12,
     fontFamily: F.bold,
     marginBottom: 7,
     marginTop: 9,
@@ -20859,7 +21059,7 @@ const s = StyleSheet.create({
     fontFamily: F.medium,
   },
   dropdownOptionTextSelected: { color: C.redDark, fontFamily: F.bold },
-  formHelp: { color: C.muted, fontSize: 9, lineHeight: 14, marginTop: 7 },
+  formHelp: { color: C.muted, fontSize: 11, lineHeight: 14, marginTop: 7 },
   competitionCategoryCard: {
     minHeight: 70,
     marginTop: 12,
@@ -20882,7 +21082,7 @@ const s = StyleSheet.create({
     overflow: "hidden",
     backgroundColor: "#EBEDF3",
     color: C.redDark,
-    fontSize: 9,
+    fontSize: 11,
     fontFamily: F.bold,
   },
   optionWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
@@ -20899,7 +21099,7 @@ const s = StyleSheet.create({
     gap: 6,
   },
   formChoiceActive: { backgroundColor: C.redDark, borderColor: C.redDark },
-  formChoiceText: { color: C.ink, fontSize: 10, fontFamily: F.bold },
+  formChoiceText: { color: C.ink, fontSize: 12, fontFamily: F.bold },
   formChoiceTextActive: { color: "white" },
   moneyRow: { flexDirection: "row", gap: 10 },
   moneyInput: {
@@ -20940,7 +21140,7 @@ const s = StyleSheet.create({
     gap: 13,
   },
   teamCreatorName: { color: "white", fontSize: 16, fontFamily: F.black },
-  teamCreatorMeta: { color: "#CAD2E4", fontSize: 8, marginTop: 4 },
+  teamCreatorMeta: { color: "#CAD2E4", fontSize: 11, marginTop: 4 },
   formTitleRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -20997,7 +21197,7 @@ const s = StyleSheet.create({
   },
   teamColourFamilyName: {
     color: C.muted,
-    fontSize: 9,
+    fontSize: 11,
     fontFamily: F.medium,
     textAlign: "center",
   },
@@ -21164,7 +21364,7 @@ const s = StyleSheet.create({
   inviteResultMeta: {
     marginTop: 3,
     color: C.muted,
-    fontSize: 10,
+    fontSize: 12,
     lineHeight: 14,
   },
   inviteDivider: {
@@ -21174,7 +21374,7 @@ const s = StyleSheet.create({
     gap: 10,
   },
   inviteDividerLine: { flex: 1, height: 1, backgroundColor: C.line },
-  inviteDividerText: { color: C.muted, fontSize: 8, fontFamily: F.bold },
+  inviteDividerText: { color: C.muted, fontSize: 11, fontFamily: F.bold },
   playerIdentityName: { color: "white", fontSize: 18, fontFamily: F.black },
   playerMetricRow: {
     minHeight: 88,
@@ -21187,7 +21387,7 @@ const s = StyleSheet.create({
   playerMetricValue: { color: C.redDark, fontSize: 17, fontFamily: F.black },
   playerMetricLabel: {
     color: C.muted,
-    fontSize: 6,
+    fontSize: 10,
     fontFamily: F.bold,
     marginTop: 3,
   },
@@ -21255,7 +21455,7 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  playerPickerText: { color: C.ink, fontSize: 8, fontFamily: F.bold },
+  playerPickerText: { color: C.ink, fontSize: 11, fontFamily: F.bold },
   addEventButton: {
     minHeight: 44,
     marginTop: 14,
@@ -21335,7 +21535,7 @@ const s = StyleSheet.create({
     gap: 4,
     marginTop: 5,
   },
-  teamTrustText: { color: C.green, fontSize: 8, fontFamily: F.bold },
+  teamTrustText: { color: C.green, fontSize: 11, fontFamily: F.bold },
   challengeButton: {
     minHeight: 36,
     borderRadius: 4,
@@ -21364,7 +21564,7 @@ const s = StyleSheet.create({
     justifyContent: "center",
   },
   reliabilityMark: { alignItems: "center", gap: 3 },
-  reliabilityText: { color: C.green, fontSize: 6, fontFamily: F.bold },
+  reliabilityText: { color: C.green, fontSize: 10, fontFamily: F.bold },
   challengeReview: {
     borderRadius: 12,
     backgroundColor: "white",
@@ -21381,7 +21581,7 @@ const s = StyleSheet.create({
     borderBottomWidth: 1,
     borderColor: C.line,
   },
-  reviewVs: { color: C.red, fontSize: 10, fontFamily: F.black },
+  reviewVs: { color: C.red, fontSize: 12, fontFamily: F.black },
   reviewDetailRow: {
     minHeight: 50,
     flexDirection: "row",
@@ -21398,7 +21598,7 @@ const s = StyleSheet.create({
   },
   reviewScorer: {
     color: "#E5E9F3",
-    fontSize: 8,
+    fontSize: 11,
     lineHeight: 12,
     fontFamily: F.medium,
     textAlign: "center",
@@ -21419,7 +21619,7 @@ const s = StyleSheet.create({
     fontFamily: F.black,
     zIndex: 1,
   },
-  crestPreviewTextSmall: { fontSize: 9 },
+  crestPreviewTextSmall: { fontSize: 11 },
   crestBand: {
     position: "absolute",
     width: 14,
@@ -21636,7 +21836,7 @@ const s = StyleSheet.create({
   },
   cinematicBrandSub: {
     color: "#CAD2E4",
-    fontSize: 8,
+    fontSize: 11,
     lineHeight: 11,
     marginTop: 2,
     fontFamily: F.bold,
@@ -21651,7 +21851,7 @@ const s = StyleSheet.create({
   },
   cinematicSignInText: {
     color: C.white,
-    fontSize: 10,
+    fontSize: 12,
     fontFamily: F.bold,
     letterSpacing: 0.8,
   },
@@ -21665,7 +21865,7 @@ const s = StyleSheet.create({
   },
   cinematicCreateText: {
     color: C.redDark,
-    fontSize: 10,
+    fontSize: 12,
     fontFamily: F.bold,
     letterSpacing: 0.7,
   },
@@ -21729,7 +21929,7 @@ const s = StyleSheet.create({
   },
   cinematicSignalText: {
     color: C.white,
-    fontSize: 9,
+    fontSize: 11,
     fontFamily: F.bold,
     letterSpacing: 0.7,
   },
@@ -21781,7 +21981,7 @@ const s = StyleSheet.create({
     fontFamily: F.black,
     letterSpacing: 0.65,
   },
-  cinematicNoPressure: { color: "#CAD2E4", fontSize: 10, marginTop: 9 },
+  cinematicNoPressure: { color: "#CAD2E4", fontSize: 12, marginTop: 9 },
   cinematicFootRail: {
     minHeight: 44,
     flexDirection: "row",
@@ -21792,7 +21992,7 @@ const s = StyleSheet.create({
   },
   cinematicFootRailText: {
     color: "#CAD2E4",
-    fontSize: 8,
+    fontSize: 11,
     fontFamily: F.bold,
     letterSpacing: 0.8,
   },
@@ -21803,7 +22003,7 @@ const s = StyleSheet.create({
   cinematicHowLead: { flex: 0.9 },
   cinematicHowEyebrow: {
     color: C.red,
-    fontSize: 10,
+    fontSize: 12,
     fontFamily: F.bold,
     letterSpacing: 1.2,
     marginBottom: 13,
@@ -22065,7 +22265,7 @@ const s = StyleSheet.create({
   },
   syncText: {
     color: C.ink,
-    fontSize: 10,
+    fontSize: 12,
     fontFamily: F.semibold,
   },
   teamKitSettingsPreview: {
@@ -22113,7 +22313,7 @@ const s = StyleSheet.create({
     borderRadius: 4,
   },
   roleMiniButtonDone: { backgroundColor: C.green },
-  roleMiniButtonText: { color: "white", fontSize: 9, fontFamily: F.black },
+  roleMiniButtonText: { color: "white", fontSize: 11, fontFamily: F.black },
   chatBubble: {
     alignSelf: "flex-start",
     maxWidth: "86%",
@@ -22149,7 +22349,7 @@ const s = StyleSheet.create({
   chatMessageTime: {
     marginTop: 4,
     color: C.muted,
-    fontSize: 9,
+    fontSize: 11,
     fontFamily: F.medium,
     alignSelf: "flex-end",
   },
@@ -22262,7 +22462,7 @@ const s = StyleSheet.create({
     borderColor: C.line,
   },
   friendlyResultTop: { flexDirection: "row", alignItems: "center", gap: 10 },
-  bestMatch: { color: C.red, fontSize: 8, fontFamily: F.black },
+  bestMatch: { color: C.red, fontSize: 11, fontFamily: F.black },
   matchReasons: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -22302,7 +22502,7 @@ const s = StyleSheet.create({
   },
   scoreConfirmationSideLabel: {
     color: C.muted,
-    fontSize: 8,
+    fontSize: 11,
     fontFamily: F.bold,
   },
   scoreConfirmationScoreBlock: {
@@ -22321,7 +22521,7 @@ const s = StyleSheet.create({
   scoreConfirmationPrompt: {
     marginTop: 2,
     color: C.muted,
-    fontSize: 9,
+    fontSize: 11,
     fontFamily: F.medium,
   },
   scoreConfirmationNote: {
@@ -22352,7 +22552,7 @@ const s = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: C.line,
   },
-  resultListDate: { color: C.muted, fontSize: 10, lineHeight: 14 },
+  resultListDate: { color: C.muted, fontSize: 12, lineHeight: 14 },
   statusBadge: {
     minHeight: 24,
     maxWidth: 132,
@@ -22365,7 +22565,7 @@ const s = StyleSheet.create({
   statusBadgePending: { backgroundColor: "#F5E9C9" },
   statusBadgeText: {
     color: C.ink,
-    fontSize: 8,
+    fontSize: 11,
     lineHeight: 11,
     fontFamily: F.bold,
     textAlign: "center",
@@ -22387,7 +22587,7 @@ const s = StyleSheet.create({
   resultListScorers: {
     minHeight: 28,
     color: C.muted,
-    fontSize: 9,
+    fontSize: 11,
     lineHeight: 14,
   },
   resultListScore: {
@@ -22693,7 +22893,7 @@ const s = StyleSheet.create({
   },
   headerBellBadgeText: {
     color: C.white,
-    fontSize: 8,
+    fontSize: 11,
     lineHeight: 11,
     fontFamily: F.black,
   },
@@ -22818,7 +23018,7 @@ const s = StyleSheet.create({
   },
   chatRoomStateText: {
     color: C.muted,
-    fontSize: 8,
+    fontSize: 11,
     fontFamily: F.bold,
   },
   teamStatsGrid: {
@@ -22846,7 +23046,7 @@ const s = StyleSheet.create({
   },
   teamStatLabel: {
     color: C.muted,
-    fontSize: 8,
+    fontSize: 11,
     fontFamily: F.bold,
     marginTop: 3,
   },
@@ -22894,7 +23094,7 @@ const s = StyleSheet.create({
   },
   matchStoryVenueLabel: {
     color: "#CDD3E0",
-    fontSize: 8,
+    fontSize: 11,
     fontFamily: F.bold,
     letterSpacing: 1,
   },
@@ -23020,7 +23220,7 @@ const s = StyleSheet.create({
   },
   statsFilterLabel: {
     color: C.muted,
-    fontSize: 8,
+    fontSize: 11,
     fontFamily: F.bold,
     letterSpacing: 1,
     marginTop: 10,
@@ -23132,7 +23332,7 @@ const s = StyleSheet.create({
   },
   bracketTeamMarkText: {
     color: C.white,
-    fontSize: 8,
+    fontSize: 11,
     fontFamily: F.black,
   },
   bracketTeamName: {
@@ -23220,7 +23420,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     color: C.green,
-    fontSize: 10,
+    fontSize: 12,
     fontFamily: F.bold,
     borderTopWidth: 1,
     borderTopColor: C.line,
@@ -23256,7 +23456,7 @@ const s = StyleSheet.create({
   roundRobinNumbers: {
     width: 154,
     color: C.ink,
-    fontSize: 10,
+    fontSize: 12,
     fontFamily: F.bold,
     fontVariant: ["tabular-nums"],
     textAlign: "right",
@@ -23280,7 +23480,7 @@ const s = StyleSheet.create({
   },
   championLabel: {
     color: C.gold,
-    fontSize: 9,
+    fontSize: 11,
     fontFamily: F.black,
   },
   championName: {
@@ -23361,7 +23561,7 @@ const s = StyleSheet.create({
   },
   matchdayVersus: {
     color: C.muted,
-    fontSize: 9,
+    fontSize: 11,
     fontFamily: F.black,
   },
   dayPlan: {
@@ -23452,7 +23652,7 @@ const s = StyleSheet.create({
   legalUpdated: {
     marginTop: 8,
     color: C.gold,
-    fontSize: 10,
+    fontSize: 12,
     lineHeight: 15,
     fontFamily: F.bold,
   },

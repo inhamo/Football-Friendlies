@@ -9,18 +9,18 @@
 // then the school and community sports (netball, cricket, rugby, hockey,
 // basketball, volleyball, tennis), then sports people mostly train for.
 export const SPORTS = [
-  { key: "football", label: "Football", emoji: "⚽", kind: "team" },
-  { key: "netball", label: "Netball", emoji: "🥅", kind: "team" },
-  { key: "cricket", label: "Cricket", emoji: "🏏", kind: "team" },
-  { key: "rugby", label: "Rugby", emoji: "🏉", kind: "team" },
-  { key: "hockey", label: "Hockey", emoji: "🏑", kind: "team" },
-  { key: "basketball", label: "Basketball", emoji: "🏀", kind: "team" },
-  { key: "volleyball", label: "Volleyball", emoji: "🏐", kind: "team" },
-  { key: "tennis", label: "Tennis", emoji: "🎾", kind: "partner" },
-  { key: "athletics", label: "Running", emoji: "🏃", kind: "group" },
-  { key: "fitness", label: "Fitness", emoji: "💪", kind: "group" },
-  { key: "swimming", label: "Swimming", emoji: "🏊", kind: "group" },
-  { key: "boxing", label: "Boxing", emoji: "🥊", kind: "group" },
+  { key: "football", icon: "soccer", label: "Football", emoji: "⚽", kind: "team" },
+  { key: "netball", icon: "basketball-hoop-outline", label: "Netball", emoji: "🥅", kind: "team" },
+  { key: "cricket", icon: "cricket", label: "Cricket", emoji: "🏏", kind: "team" },
+  { key: "rugby", icon: "rugby", label: "Rugby", emoji: "🏉", kind: "team" },
+  { key: "hockey", icon: "hockey-sticks", label: "Hockey", emoji: "🏑", kind: "team" },
+  { key: "basketball", icon: "basketball", label: "Basketball", emoji: "🏀", kind: "team" },
+  { key: "volleyball", icon: "volleyball", label: "Volleyball", emoji: "🏐", kind: "team" },
+  { key: "tennis", icon: "tennis", label: "Tennis", emoji: "🎾", kind: "partner" },
+  { key: "athletics", icon: "run-fast", label: "Running", emoji: "🏃", kind: "group" },
+  { key: "fitness", icon: "dumbbell", label: "Fitness", emoji: "💪", kind: "group" },
+  { key: "swimming", icon: "swim", label: "Swimming", emoji: "🏊", kind: "group" },
+  { key: "boxing", icon: "boxing-glove", label: "Boxing", emoji: "🥊", kind: "group" },
 ].map((sport) => ({ ...sport, team: sport.kind === "team" }));
 
 export const TEAM_SPORTS = SPORTS.filter((sport) => sport.team);
@@ -62,3 +62,10 @@ export const GROUP_ACTIVITY_HINT = {
   swimming: { label: "What you do", placeholder: "For example, lengths and drills", choices: ["Learn to swim", "Lengths", "Drills"] },
   boxing: { label: "What you do", placeholder: "For example, pads and fitness, no sparring", choices: ["Fitness boxing", "Pads", "Sparring (adults)"] },
 };
+
+export const KIND_INFO = {
+  team: { title: "Team sports", sub: "Teams play friendlies and leagues" },
+  partner: { title: "Play with a partner", sub: "Singles or doubles at your level" },
+  group: { title: "Clubs and groups", sub: "Meet up and train together" },
+};
+export const SPORT_KEYS = SPORTS.map((sport) => sport.key);
