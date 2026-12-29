@@ -34,7 +34,7 @@ import { FIREBASE_CONFIGURATION_ERROR } from "./firebaseConfig";
 import { getAppleToken, getGoogleToken, signOutSocial } from "./socialSignIn";
 import {
   isPhoneAuthEmail,
-  normalizeZimbabwePhone,
+  normalizePhone,
   phoneNumberFromAuthEmail,
   resolvePasswordAuthEmail,
 } from "./accountIdentifiers";
@@ -93,7 +93,7 @@ async function writeUserProfile(user, values = {}) {
   const primaryRole = safeRole(values.primaryRole);
   const roles = safeRoles(values.roles, primaryRole);
   const phoneNumber =
-    normalizeZimbabwePhone(values.phoneNumber) ||
+    normalizePhone(values.phoneNumber) ||
     phoneNumberFromAuthEmail(user.email);
   const email =
     values.email ||
@@ -148,7 +148,7 @@ function guestSession(user, role) {
 function accountSession(user, profile) {
   const role = safeRole(profile?.primaryRole);
   const phoneNumber =
-    normalizeZimbabwePhone(profile?.phoneNumber) ||
+    normalizePhone(profile?.phoneNumber) ||
     phoneNumberFromAuthEmail(user.email);
   return {
     type: "account",
@@ -194,7 +194,7 @@ export async function createAccount({
 }) {
   if (!firebaseConfigured) throw new Error(FIREBASE_CONFIGURATION_ERROR);
   try {
-    const normalizedPhone = normalizeZimbabwePhone(phoneNumber);
+    const normalizedPhone = normalizePhone(phoneNumber);
     const authEmail = resolvePasswordAuthEmail(normalizedPhone || email);
     const credential = EmailAuthProvider.credential(authEmail, password);
     const currentUser = firebaseAuth.currentUser;

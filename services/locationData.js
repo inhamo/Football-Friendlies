@@ -1,7 +1,9 @@
 import AsyncStorage from "./storage";
+import { guessPlace, loadVenues } from "./world";
 import { ZIMBABWE_PLACES } from "./zimbabwePlaces";
 
 const API_ROOT = "https://countriesnow.space/api/v0.1";
+const homeCountry = () => guessPlace()?.country || "Zimbabwe";
 const CACHE_PREFIX = "grassroots_location_v1";
 const memoryCache = new Map();
 
@@ -90,13 +92,16 @@ export const fallbackCities = (country, province) =>
   FALLBACK[country]?.[province] || [];
 
 export async function loadCountries() {
-  const key = cacheKey("countries");
+  const key = cacheKey("countries", "world");
   const cached = await readCache(key);
   if (cached) return cached;
   const data = await request("/countries/iso");
   if (!Array.isArray(data)) throw new Error("Country list unavailable");
   const countries = alphabetical(data.map((item) => item?.name));
-  const ordered = ["Zimbabwe", ...countries.filter((name) => name !== "Zimbabwe")];
+  const home = homeCountry();
+  const ordered = countries.includes(home)
+    ? [home, ...countries.filter((name) => name !== home)]
+    : countries;
   await writeCache(key, ordered);
   return ordered;
 }
@@ -137,13 +142,17 @@ export async function loadCities(country, provinceApiName) {
 
 // ---- OpenStreetMap (free, no key). Data © OpenStreetMap contributors, ODbL. ----
 // Runs on the phone; results are cached so each area is only fetched once.
-const OVERPASS = "https://overpass-api.de/api/interpreter";
-const overpass = async (query) => {
+const OVERPASS_SERVERS = [
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter",
+];
+const askOverpass = async (server, query) => {
   const controller =
     typeof AbortController !== "undefined" ? new AbortController() : null;
-  const timeout = controller ? setTimeout(() => controller.abort(), 15000) : null;
+  const timeout = controller ? setTimeout(() => controller.abort(), 9000) : null;
   try {
-    const response = await fetch(OVERPASS, {
+    const response = await fetch(server, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: `data=${encodeURIComponent(query)}`,
@@ -155,6 +164,18 @@ const overpass = async (query) => {
   } finally {
     if (timeout) clearTimeout(timeout);
   }
+};
+// These free servers are often busy, so try the next one before giving up.
+const overpass = async (query) => {
+  let problem;
+  for (const server of OVERPASS_SERVERS) {
+    try {
+      return await askOverpass(server, query);
+    } catch (error) {
+      problem = error;
+    }
+  }
+  throw problem;
 };
 const pointOf = (element) =>
   element.lat != null
@@ -201,13 +222,19 @@ export async function loadNearbyPlayingPlaces(coordinate, radiusKm = 6) {
   if (cached) return cached;
   const { latitude, longitude } = coordinate;
   const r = Math.round(radiusKm * 1000);
-  const elements = await overpass(
+  let elements;
+  try {
+    elements = await overpass(
     `[out:json][timeout:25];(` +
       `nwr["leisure"="pitch"]["sport"~"soccer|football|multi"](around:${r},${latitude},${longitude});` +
       `nwr["leisure"~"^(stadium|sports_centre)$"](around:${r},${latitude},${longitude});` +
       `nwr["amenity"="school"](around:${r},${latitude},${longitude});` +
       `);out center tags 300;`,
-  );
+    );
+  } catch {
+    // Named stadiums and clubs still come from the search service.
+    return (await loadVenues(coordinate)).map((place) => ({ ...place, surface: "" }));
+  }
   const places = elements
     .map((element) => {
       const point = pointOf(element);

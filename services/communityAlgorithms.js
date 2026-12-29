@@ -59,37 +59,34 @@ export function travelFairness(team, opponent, distanceKm) {
   return clamp01(distanceScore * 0.65 + debtBoost * 0.35);
 }
 
-export function locationCompatibility(team, opponent) {
-  const zone = (area) => {
-    const value = String(area || "").toLowerCase();
-    const known = {
-      harare: [
-        "harare",
-        "avondale",
-        "mbare",
-        "highfield",
-        "greendale",
-        "borrowdale",
-        "belgravia",
-        "arcadia",
-        "glen view",
-        "glen norah",
-        "dzivarasekwa",
-        "warren park",
-      ],
-      bulawayo: ["bulawayo", "nkulumane", "luveve", "magwegwe", "pumula"],
-      nyanga: ["nyanga"],
-      mutare: ["mutare", "dangamvura", "sakubva"],
-      chitungwiza: ["chitungwiza", "seke", "zengeza", "unit l", "st mary"],
-      gweru: ["gweru", "mkoba"],
-      masvingo: ["masvingo", "mucheke"],
-    };
-    return (
-      Object.entries(known).find(([, aliases]) =>
-        aliases.some((alias) => value.includes(alias)),
-      )?.[0] || ""
+// Areas are saved as "suburb, city, province, country".
+const ZIMBABWE_AREAS = {
+  harare: ["harare", "avondale", "mbare", "highfield", "greendale", "borrowdale", "belgravia", "arcadia", "glen view", "glen norah", "dzivarasekwa", "warren park"],
+  bulawayo: ["bulawayo", "nkulumane", "luveve", "magwegwe", "pumula"],
+  nyanga: ["nyanga"],
+  mutare: ["mutare", "dangamvura", "sakubva"],
+  chitungwiza: ["chitungwiza", "seke", "zengeza", "unit l", "st mary"],
+  gweru: ["gweru", "mkoba"],
+  masvingo: ["masvingo", "mucheke"],
+};
+// The town an area belongs to, or "" when the text does not say.
+export function townOf(area = "") {
+  const value = String(area || "").toLowerCase();
+  const parts = value.split(",").map((part) => part.trim()).filter(Boolean);
+  const country = parts.length >= 3 ? parts[parts.length - 1] : "";
+  if (!country || country === "zimbabwe") {
+    const known = Object.entries(ZIMBABWE_AREAS).find(([, names]) =>
+      names.some((name) => value.includes(name)),
     );
-  };
+    if (known) return known[0];
+  }
+  if (!country) return "";
+  const city = parts[parts.length - 3];
+  return country === "zimbabwe" ? city : `${city}, ${country}`;
+}
+
+export function locationCompatibility(team, opponent) {
+  const zone = townOf;
   const teamZone = zone(team.area);
   const opponentZone = zone(opponent.area);
   if (teamZone && opponentZone) return teamZone === opponentZone ? 1 : 0.15;

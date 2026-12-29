@@ -18,6 +18,8 @@ import {
   Platform,
   Linking,
   AppState,
+  BackHandler,
+  FlatList,
   useWindowDimensions,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
@@ -180,7 +182,20 @@ import {
   KIND_INFO,
   SPORT_KEYS,
 } from "./services/sports";
-import { normalizeZimbabwePhone } from "./services/accountIdentifiers";
+import { normalizePhone } from "./services/accountIdentifiers";
+import { townOf } from "./services/communityAlgorithms";
+import {
+  COUNTRIES,
+  countryName,
+  dialCode,
+  guessPlace,
+  loadMyPlace,
+  loadVenues,
+  placeAt,
+  placeLabel,
+  saveMyPlace,
+  searchPlaces,
+} from "./services/world";
 import { UiPrefsProvider, useUiPrefs, displayText, readableSize, LANGS } from "./services/uiPrefs";
 import { SCREEN_HELP, translate } from "./services/translations";
 import { speakText, stopSpeaking } from "./services/voice";
@@ -336,13 +351,13 @@ const TERMS_SECTIONS = [
     title: "Availability and enforcement",
     body: [
       "The service may change, pause or contain errors, especially while features are being tested. We may restrict or remove accounts, content or access where reasonably necessary for safety, security, legal compliance or serious breaches of these Terms.",
-      "To the extent permitted by Zimbabwean law, Grassroots is provided without a guarantee that every match, opportunity, profile or connection will be successful. Nothing in these Terms excludes rights or liability that cannot lawfully be excluded.",
+      "To the extent permitted by law, Grassroots is provided without a guarantee that every match, opportunity, profile or connection will be successful. Nothing in these Terms excludes rights or liability that cannot lawfully be excluded.",
     ],
   },
   {
     title: "Law and changes",
     body: [
-      "These Terms are governed by the laws of Zimbabwe. We may update them when the service or legal requirements change. The effective date above will change when a new version is published.",
+      "These Terms are governed by the laws of Zimbabwe, where Grassroots is run. They do not take away consumer rights you have under the law of the country where you live. We may update them when the service or legal requirements change. The effective date above will change when a new version is published.",
       "Questions about these Terms can be raised through the support or safeguarding channels available in Grassroots.",
     ],
   },
@@ -383,8 +398,8 @@ const PRIVACY_SECTIONS = [
   {
     title: "Our privacy commitment",
     body: [
-      "Grassroots processes personal information to run a community football platform in Zimbabwe. This policy explains what we collect, why we use it and the choices available to you.",
-      "We aim to follow Zimbabwe's Cyber and Data Protection Act [Chapter 12:07] and applicable guidance from the Data Protection Authority.",
+      "Grassroots processes personal information to run a community sport platform. Grassroots is run from Zimbabwe and can be used in other countries. This policy explains what we collect, why we use it and the choices available to you.",
+      "We aim to follow Zimbabwe's Cyber and Data Protection Act [Chapter 12:07], and the data protection law that applies where you live.",
     ],
   },
   {
@@ -412,7 +427,7 @@ const PRIVACY_SECTIONS = [
   {
     title: "Children and young players",
     body: [
-      "In Zimbabwe, a child is a person under 18. Do not submit a child's personal information unless a parent or legal guardian has given written consent and remains appropriately involved.",
+      "A child is a person under 18. Do not submit a child's personal information unless a parent or legal guardian has given written consent and remains appropriately involved.",
       "Children's profiles should use the minimum information needed for football. Exact birth dates, home addresses, private guardian contacts and private conversations must remain restricted. Safeguarding concerns take priority over discovery or promotion.",
     ],
   },
@@ -433,7 +448,7 @@ const PRIVACY_SECTIONS = [
   {
     title: "Transfers and policy changes",
     body: [
-      "Service providers may process information outside Zimbabwe. Where this happens, we use reasonable contractual and technical safeguards appropriate to the information and applicable law.",
+      "Service providers may process information outside your country. Where this happens, we use reasonable contractual and technical safeguards appropriate to the information and applicable law.",
       "We may update this policy when features, providers or legal requirements change. The effective date above will show when the current version took effect.",
     ],
   },
@@ -981,50 +996,6 @@ const availabilityProblem = (post, matches = [], teamId = "") => {
     : "";
 };
 
-const TEAM_REGION_TREE = {
-  Zimbabwe: {
-    Harare: ["Harare", "Chitungwiza", "Epworth"],
-    Bulawayo: ["Bulawayo"],
-    Manicaland: ["Mutare", "Rusape", "Chipinge", "Nyanga"],
-    "Mashonaland Central": ["Bindura", "Shamva", "Mazowe"],
-    "Mashonaland East": ["Marondera", "Murehwa", "Mutoko"],
-    "Mashonaland West": ["Chinhoyi", "Kadoma", "Kariba", "Chegutu"],
-    Masvingo: ["Masvingo", "Chiredzi", "Triangle"],
-    "Matabeleland North": ["Hwange", "Victoria Falls", "Lupane"],
-    "Matabeleland South": ["Gwanda", "Beitbridge", "Plumtree"],
-    Midlands: ["Gweru", "Kwekwe", "Zvishavane", "Shurugwi"],
-  },
-  Botswana: {
-    Central: ["Serowe", "Palapye", "Francistown"],
-    Gaborone: ["Gaborone"],
-    Kweneng: ["Molepolole"],
-    "North East": ["Masunga"],
-    "South East": ["Ramotswa"],
-  },
-  Mozambique: {
-    "Maputo City": ["Maputo"],
-    "Maputo Province": ["Matola", "Boane"],
-    Manica: ["Chimoio"],
-    Sofala: ["Beira"],
-    Tete: ["Tete"],
-  },
-  "South Africa": {
-    Gauteng: ["Johannesburg", "Pretoria", "Soweto"],
-    Limpopo: ["Polokwane", "Musina"],
-    Mpumalanga: ["Mbombela", "Emalahleni"],
-    "North West": ["Rustenburg", "Mahikeng"],
-    "Western Cape": ["Cape Town", "George"],
-    "KwaZulu-Natal": ["Durban", "Pietermaritzburg"],
-  },
-  Zambia: {
-    Lusaka: ["Lusaka", "Kafue"],
-    Copperbelt: ["Ndola", "Kitwe", "Chingola"],
-    Central: ["Kabwe"],
-    Eastern: ["Chipata"],
-    Southern: ["Livingstone", "Choma"],
-  },
-};
-
 const teamLocationLabel = (location) =>
   [location?.suburb, location?.city, location?.province, location?.country]
     .map((value) => value?.trim())
@@ -1067,48 +1038,20 @@ const sameFootballCategory = (first, second) =>
   footballCategory(first) === footballCategory(second);
 
 const savedTeamLocation = (team) => ({
-  country: team?.location?.country || "Zimbabwe",
+  country: team?.location?.country || (team ? "Zimbabwe" : ""),
   province: team?.location?.province || "",
   city: team?.location?.city || "",
   suburb: team?.location?.suburb || (!team?.location ? team?.area || "" : ""),
 });
 
-const locationZone = (area = "") => {
-  const value = String(area).toLowerCase();
-  const zones = {
-    harare: [
-      "harare",
-      "avondale",
-      "mbarе",
-      "mbare",
-      "highfield",
-      "greendale",
-      "borrowdale",
-      "belgravia",
-      "arcadia",
-      "glen view",
-      "glen norah",
-      "dzivarasekwa",
-      "warren park",
-    ],
-    bulawayo: ["bulawayo", "nkulumane", "luveve", "magwegwe", "pumula"],
-    nyanga: ["nyanga"],
-    mutare: ["mutare", "dangamvura", "sakubva"],
-    chitungwiza: ["chitungwiza", "seke", "zengeza", "unit l", "st mary"],
-    gweru: ["gweru", "mkoba"],
-    masvingo: ["masvingo", "mucheke"],
-  };
-  const match = Object.entries(zones).find(([, names]) =>
-    names.some((name) => value.includes(name)),
-  );
-  if (match) return match[0];
-  return (
-    value
-      .split(/[,/|-]+/)
-      .map((part) => part.trim())
-      .find(Boolean) || ""
-  );
-};
+const locationZone = (area = "") =>
+  townOf(area) ||
+  String(area)
+    .toLowerCase()
+    .split(/[,/|]+/)
+    .map((part) => part.trim())
+    .find(Boolean) ||
+  "";
 
 const prioritizeByLocation = (items, area = "") => {
   const localZone = locationZone(area);
@@ -1365,7 +1308,7 @@ function ListenButton({ text, helpKey, dark = true }) {
       accessibilityRole="button"
       accessibilityLabel={translate("listen", lang) || "Listen"}
     >
-      <Ionicons name={on ? "stop" : "volume-high"} size={24} color={C.redDark} />
+      <Ionicons name={on ? "stop" : "volume-high-outline"} size={24} color={on || !dark ? C.redDark : C.white} />
     </MotionPressable>
   );
 }
@@ -1400,7 +1343,7 @@ function LanguageSheet({ visible, close }) {
           </MotionPressable>
           <View style={s.safeNote}>
             <Ionicons name="shield-checkmark" size={22} color={C.green} />
-            <AppText style={s.safeNoteText}>This app never asks for your EcoCash PIN.</AppText>
+            <AppText style={s.safeNoteText}>This app never asks for your bank or mobile money PIN.</AppText>
           </View>
           <MotionPressable onPress={close} style={s.langDone} accessibilityRole="button">
             <AppText style={s.langDoneText}>Done</AppText>
@@ -1442,7 +1385,7 @@ function BrandHeader({
             <Ionicons name="chevron-down" size={14} color={C.gold} />
           </Pressable>
         ) : (
-          <AppText style={s.brandHeaderSub} numberOfLines={1} maxSize={15}>Zimbabwe</AppText>
+          <AppText style={s.brandHeaderSub} numberOfLines={1} maxSize={15}>Your sport. Near you.</AppText>
         )}
       </View>
       <ListenButton text={title} helpKey={helpKey} />
@@ -1943,6 +1886,8 @@ function CommunityHome({
   matches = [],
   notifications = [],
   onClearNotification,
+  teams = [],
+  classes = [],
 }) {
   const [match, setMatch] = useState(null);
   const [posting, setPosting] = useState(false);
@@ -1967,6 +1912,16 @@ function CommunityHome({
         close={() => setShowNotifications(false)}
       />
     );
+  if (!hasTeam)
+    return (
+      <ExploreHome
+        mode="Coach"
+        teams={teams}
+        classes={classes}
+        notifications={notifications}
+        onNotifications={() => setShowNotifications(true)}
+      />
+    );
   return (
     <>
       <ScrollView
@@ -1978,9 +1933,10 @@ function CommunityHome({
           notificationCount={notifications.filter((item) => !item.read).length}
           onNotifications={() => setShowNotifications(true)}
         />
+        <ModeSwitch mode="Coach" />
         <View style={s.communityWelcome}>
           <Image
-            source={require("./assets/grassroots-network-hero.jpg")}
+            source={require("./assets/marketing/grassroots-match.jpg")}
             style={s.communityWelcomeImage}
             resizeMode="cover"
             accessible={false}
@@ -2053,45 +2009,7 @@ function CommunityHome({
           </View>
         </View>
         {onOpenTrain ? <SportsEntryCard onPress={onOpenTrain} /> : null}
-        {!hasTeam && !communityFixtures.length ? null : (
-        <View style={s.communityHomeSection}>
-          <View style={s.communitySectionHead}>
-            <View>
-              <AppText style={s.communitySectionTitle}>Today’s matches</AppText>
-              <AppText style={s.communitySectionSub}>
-                Community football near you
-              </AppText>
-            </View>
-            <MotionPressable onPress={onSeeAll} style={s.communitySeeAllButton}>
-              <AppText style={s.communitySeeAll}>See all</AppText>
-              <Ionicons name="arrow-forward" size={14} color={C.red} />
-            </MotionPressable>
-          </View>
-          <View style={s.communityMatchCard}>
-            {communityFixtures.length ? (
-              communityFixtures
-                .slice(0, 3)
-                .map((item) => (
-                  <CommunityFixtureRow
-                    key={item.id}
-                    item={item}
-                    compact
-                    narrow={narrowMatches}
-                    onPress={setMatch}
-                  />
-                ))
-            ) : (
-              <View style={s.emptyState}>
-                <Ionicons name="calendar-outline" size={30} color={C.muted} />
-                <AppText style={s.team}>No matches yet</AppText>
-                <AppText style={s.body}>
-                  Confirmed fixtures will appear here.
-                </AppText>
-              </View>
-            )}
-          </View>
-        </View>
-        )}
+        <ExploreMore />
       </ScrollView>
       <CommunityMatchSheet match={match} close={() => setMatch(null)} />
     </>
@@ -2108,6 +2026,9 @@ function TeamHub({
   conversations = [],
   publicProfiles = [],
 }) {
+  const explore = useContext(SportContext);
+  const here = explore.place;
+  const hereArea = here ? placeLabel(here) : "";
   const [name, setName] = useState("");
   const [area, setArea] = useState("");
   const [search, setSearch] = useState("");
@@ -2155,16 +2076,13 @@ function TeamHub({
       setBusy(false);
     }
   };
-  const matchingTeams = prioritizeByLocation(
-    teams.filter((item) => {
-      const needle = search.trim().toLowerCase();
-      if (!needle) return true;
-      return `${item.name || ""} ${item.area || ""}`
-        .toLowerCase()
-        .includes(needle);
-    }),
-    team?.area,
-  );
+  const needle = search.trim().toLowerCase();
+  const nearTeams = hereArea ? prioritizeByLocation(teams, hereArea) : [];
+  const matchingTeams = needle
+    ? teams.filter((item) =>
+        `${item.name || ""} ${item.area || ""}`.toLowerCase().includes(needle),
+      )
+    : [...nearTeams, ...teams.filter((item) => !nearTeams.includes(item))];
   const playerCount = publicProfiles.filter(
     (profile) =>
       profile.role === "Player" && team?.memberIds?.includes(profile.ownerId),
@@ -2324,10 +2242,14 @@ function TeamHub({
       <BrandHeader title="TEAM" />
       <View style={s.screenIntro}>
         <AppText style={s.screenTitle}>
-          {team ? team.name : "Your team space"}
+          {team ? team.name : "Find your team"}
         </AppText>
         <AppText style={s.body}>
-          Team members, chat, payments and squad decisions belong here.
+          {team
+            ? "Members, chat, payments and squad."
+            : nearTeams.length && !needle
+              ? `${nearTeams.length} ${nearTeams.length === 1 ? "team" : "teams"} near ${here.city}. Ask to join, or start your own.`
+              : "Ask to join a team, or start your own."}
         </AppText>
       </View>
       <View style={s.communityListSection}>
@@ -2367,19 +2289,19 @@ function TeamHub({
             </View>
           ) : (
             <>
-              <View style={s.emptyState}>
-                <Ionicons name="search-outline" size={30} color={C.muted} />
-                <AppText style={s.team}>Find your team</AppText>
-                <AppText style={s.body}>
-                  Search teams already using Grassroots and request to join.
-                </AppText>
-              </View>
+              <MotionPressable style={[tr.bigCta, ex.startRow]} onPress={() => explore.startTeam?.()} accessibilityRole="button">
+                <View style={tr.bigCtaIcon}><Ionicons name="add" size={24} color={C.redDark} /></View>
+                <View style={{ flex: 1 }}>
+                  <AppText style={tr.bigCtaTitle}>Start a team</AppText>
+                  <AppText style={tr.bigCtaBody}>Two minutes. Add your friends after.</AppText>
+                </View>
+              </MotionPressable>
               <TextInput
                 value={search}
                 onChangeText={setSearch}
                 placeholder="Search team name or area"
                 placeholderTextColor={C.muted}
-                style={s.formInput}
+                style={[s.formInput, ex.startRow]}
               />
               {matchingTeams.map((item) => {
                 const requested = requestedTeams.includes(item.id);
@@ -2426,9 +2348,9 @@ function TeamHub({
               })}
               {!matchingTeams.length ? (
                 <View style={s.emptyState}>
-                  <AppText style={s.team}>No matching teams</AppText>
+                  <AppText style={s.team}>{needle ? "No matching teams" : "No teams here yet"}</AppText>
                   <AppText style={s.body}>
-                    Try a shorter team name or search by area.
+                    {needle ? "Try a shorter team name or search by area." : "Be the first. Start a team and share it with your friends."}
                   </AppText>
                 </View>
               ) : null}
@@ -3163,7 +3085,7 @@ function UpcomingMatchCard({
         <View style={[s.safeNote, { marginTop: 10 }]}>
           <Ionicons name="shield-checkmark" size={20} color={C.green} />
           <AppText style={s.safeNoteText}>
-            Pay cash or EcoCash yourself. This app never takes money and never asks for a PIN.
+            Pay each other directly. This app never takes money and never asks for a PIN.
           </AppText>
         </View>
       ) : null}
@@ -3835,6 +3757,7 @@ function CommunityMatches({
   onSaveReview,
   matchReviews = [],
 }) {
+  const explore = useContext(SportContext);
   const { width } = useWindowDimensions();
   const compact = width < 390;
   const [view, setView] = useState("Upcoming");
@@ -4788,8 +4711,11 @@ function CommunityMatches({
                   <Ionicons name="calendar-outline" size={30} color={C.muted} />
                   <AppText style={s.team}>No upcoming matches</AppText>
                   <AppText style={s.body}>
-                    Matches you arrange will appear here.
+                    {team ? "Matches you arrange will appear here." : "Join a team or start one, and its matches appear here."}
                   </AppText>
+                  <Pressable style={ex.emptyBtn} onPress={() => explore.go?.("Teams")} accessibilityRole="button">
+                    <AppText style={ex.emptyBtnText}>{team ? "Find a team to play" : "See teams"}</AppText>
+                  </Pressable>
                 </View>
               )}
             </View>
@@ -8293,8 +8219,10 @@ function TeamRegionFields({ value, onChange, required = false, onCoordinate }) {
   );
   const [loadingLevel, setLoadingLevel] = useState("countries");
   const [locationListMessage, setLocationListMessage] = useState("");
+  const [useLists, setUseLists] = useState(false);
 
   useEffect(() => {
+    if (!useLists) return undefined;
     let active = true;
     loadLocationCountries()
       .then((items) => active && setCountries(items))
@@ -8303,9 +8231,10 @@ function TeamRegionFields({ value, onChange, required = false, onCoordinate }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [useLists]);
 
   useEffect(() => {
+    if (!useLists) return;
     if (!value.country) {
       setProvinces([]);
       setCities([]);
@@ -8331,9 +8260,10 @@ function TeamRegionFields({ value, onChange, required = false, onCoordinate }) {
     return () => {
       active = false;
     };
-  }, [value.country]);
+  }, [value.country, useLists]);
 
   useEffect(() => {
+    if (!useLists) return;
     if (!value.country || !value.province) {
       setCities([]);
       return;
@@ -8364,7 +8294,7 @@ function TeamRegionFields({ value, onChange, required = false, onCoordinate }) {
     return () => {
       active = false;
     };
-  }, [value.country, value.province, provinces]);
+  }, [value.country, value.province, provinces, useLists]);
 
   useEffect(() => {
     setSuburbs([]);
@@ -8386,6 +8316,39 @@ function TeamRegionFields({ value, onChange, required = false, onCoordinate }) {
 
   return (
     <>
+      {value.city && !useLists ? (
+        <View style={ex.townCard}>
+          <Ionicons name="location" size={22} color={C.redDark} />
+          <View style={{ flex: 1 }}>
+            <AppText style={ex.townName}>{value.city}</AppText>
+            <AppText style={ex.townSub}>{[value.province !== value.city && value.province, value.country].filter(Boolean).join(", ")}</AppText>
+          </View>
+          <Pressable
+            onPress={() => onChange({ country: value.country, province: "", city: "", suburb: "" })}
+            style={ex.linkBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Change town"
+          >
+            <AppText style={ex.linkText}>Change</AppText>
+          </Pressable>
+        </View>
+      ) : null}
+      {!value.city && !useLists ? (
+        <>
+          <FormLabel required={required}>Town or area</FormLabel>
+          <PlaceSearch
+            onPick={(place) => {
+              onChange({ country: place.country, province: place.province || place.city, city: place.city, suburb: place.suburb || "" });
+              onCoordinate?.({ latitude: place.latitude, longitude: place.longitude });
+            }}
+          />
+          <Pressable onPress={() => setUseLists(true)} style={ex.linkBtn} accessibilityRole="button">
+            <AppText style={ex.linkText}>Choose from lists instead</AppText>
+          </Pressable>
+        </>
+      ) : null}
+      {useLists ? (
+      <>
       <DropdownField
         label="Country"
         required={required}
@@ -8400,12 +8363,12 @@ function TeamRegionFields({ value, onChange, required = false, onCoordinate }) {
         }}
       />
       <DropdownField
-        label="Province"
+        label="Province, state or region"
         required={required}
         options={provinces.map((item) => item.name)}
         value={value.province}
         placeholder={
-          value.country ? "Choose province" : "Choose a country first"
+          value.country ? "Choose province, state or region" : "Choose a country first"
         }
         disabled={!value.country}
         searchable
@@ -8430,7 +8393,14 @@ function TeamRegionFields({ value, onChange, required = false, onCoordinate }) {
       {locationListMessage ? (
         <AppText style={s.locationListMessage}>{locationListMessage}</AppText>
       ) : null}
-      <FormLabel required={required}>Suburb or local area</FormLabel>
+      <Pressable onPress={() => setUseLists(false)} style={ex.linkBtn} accessibilityRole="button">
+        <AppText style={ex.linkText}>Search by name instead</AppText>
+      </Pressable>
+      </>
+      ) : null}
+      {value.city ? (
+      <>
+      <FormLabel>Suburb or local area</FormLabel>
       {suburbChoices.length && value.city ? (
         <View style={s.suburbChips}>
           {suburbChoices.map((item) => {
@@ -8471,11 +8441,13 @@ function TeamRegionFields({ value, onChange, required = false, onCoordinate }) {
           value.city
             ? suburbChoices.length
               ? "Tap one above, or type it"
-              : "For example, Highfield"
-            : "Choose a city first"
+              : "Suburb, village or street"
+            : "Choose a town first"
         }
         placeholderTextColor={C.muted}
       />
+      </>
+      ) : null}
     </>
   );
 }
@@ -8583,64 +8555,6 @@ function TeamColourPicker({ value, onChange }) {
   );
 }
 
-const normaliseLiveAddress = (address, current) => {
-  const normalise = (value) =>
-    String(value || "")
-      .toLowerCase()
-      .replace(/\bprovince\b/g, "")
-      .trim();
-  const country =
-    Object.keys(TEAM_REGION_TREE).find(
-      (item) => normalise(item) === normalise(address?.country),
-    ) ||
-    current.country ||
-    "";
-  const provinceOptions = Object.keys(TEAM_REGION_TREE[country] || {});
-  const provinceCandidates = [
-    address?.region,
-    address?.subregion,
-    address?.district,
-  ];
-  const province =
-    provinceOptions.find((item) =>
-      provinceCandidates.some((candidate) => {
-        const first = normalise(item);
-        const second = normalise(candidate);
-        return (
-          first === second || first.includes(second) || second.includes(first)
-        );
-      }),
-    ) ||
-    (TEAM_REGION_TREE[country]?.[current.province] ? current.province : "");
-  const cityOptions = TEAM_REGION_TREE[country]?.[province] || [];
-  const cityCandidates = [
-    address?.city,
-    address?.subregion,
-    address?.district,
-    address?.name,
-  ];
-  const city =
-    cityOptions.find((item) =>
-      cityCandidates.some((candidate) => {
-        const first = normalise(item);
-        const second = normalise(candidate);
-        return (
-          first === second || first.includes(second) || second.includes(first)
-        );
-      }),
-    ) || (cityOptions.includes(current.city) ? current.city : "");
-  return {
-    country,
-    province,
-    city,
-    suburb:
-      address?.district ||
-      address?.street ||
-      address?.name ||
-      (city ? current.suburb : ""),
-  };
-};
-
 const CREATE_TEAM_STEPS = [
   { key: "name", title: "What is your team called?", help: "Use the name people already know your team by." },
   { key: "place", title: "Where does your team play?", help: "Teams nearby use this to find you for friendlies." },
@@ -8658,14 +8572,19 @@ function CreateTeamScreenV2({ close, onCreateTeam }) {
   const [sport, setSport] = useState(facetSport || DEFAULT_SPORT);
   const [teamName, setTeamName] = useState("");
   const [coachName, setCoachName] = useState("");
-  const [location, setLocation] = useState(savedTeamLocation());
+  const [location, setLocation] = useState(() =>
+    facet.place && !facet.place.guess
+      ? { country: facet.place.country, province: facet.place.province || facet.place.city, city: facet.place.city, suburb: facet.place.suburb || "" }
+      : savedTeamLocation(),
+  );
   const [ageGroup, setAgeGroup] = useState("Senior");
   const [teamCategory, setTeamCategory] = useState("Men's");
   const [sponsor, setSponsor] = useState("");
-  const [groundCoordinate, setGroundCoordinate] = useState({
-    latitude: -17.8249,
-    longitude: 31.053,
-  });
+  const [groundCoordinate, setGroundCoordinate] = useState(() =>
+    Number.isFinite(facet.place?.latitude)
+      ? { latitude: facet.place.latitude, longitude: facet.place.longitude }
+      : { latitude: -17.8249, longitude: 31.053 },
+  );
   const [groundTouched, setGroundTouched] = useState(false);
   const [badgeColor, setBadgeColor] = useState(C.red);
   const [badgeShape, setBadgeShape] = useState(0);
@@ -8701,8 +8620,7 @@ function CreateTeamScreenV2({ close, onCreateTeam }) {
   const placeComplete = Boolean(
     location.country &&
       location.province &&
-      location.city &&
-      location.suburb?.trim(),
+      location.city,
   );
   const stepReady =
     current.key === "name"
@@ -8771,21 +8689,12 @@ function CreateTeamScreenV2({ close, onCreateTeam }) {
       };
       setGroundCoordinate(coordinate);
       setGroundTouched(true);
-      if (Platform.OS === "web") {
-        setLocationMessage("Map pin added. Now choose your area below.");
-        return;
-      }
-      const addresses = await Location.reverseGeocodeAsync(coordinate);
-      if (addresses[0]) {
-        const nextLocation = normaliseLiveAddress(addresses[0], location);
-        setLocation(nextLocation);
-        setLocationMessage(
-          nextLocation.city
-            ? "Location added. Check the area below is right."
-            : "Map pin added. Choose your province and city below.",
-        );
+      const found = await placeAt(coordinate).catch(() => null);
+      if (found) {
+        setLocation({ country: found.country, province: found.province, city: found.city, suburb: found.suburb });
+        setLocationMessage("Location added. Check the area below is right.");
       } else {
-        setLocationMessage("Map pin added. Now choose your area below.");
+        setLocationMessage("Map pin added. Now search for your town below.");
       }
     } catch (error) {
       setLocationMessage(
@@ -8977,7 +8886,7 @@ function CreateTeamScreenV2({ close, onCreateTeam }) {
               value={teamName}
               onChangeText={setTeamName}
               style={s.formInput}
-              placeholder="For example, Mbare Lions"
+              placeholder="For example, Riverside Lions"
               placeholderTextColor={C.muted}
               autoCapitalize="words"
               returnKeyType="next"
@@ -9318,8 +9227,7 @@ function TeamSettingsScreen({ team, close, onUpdateTeam }) {
       !name.trim() ||
       !location.country ||
       !location.province ||
-      !location.city ||
-      !location.suburb.trim()
+      !location.city
     )
       return;
     setSyncState("Saving");
@@ -13144,6 +13052,8 @@ function More({
       contentContainerStyle={{ paddingBottom: 24 }}
     >
       <BrandHeader title="MORE" />
+      <ModeSwitch mode="Coach" />
+      <SwitchRows />
       <RoleBarSection />
       <LanguageSheet visible={langOpen} close={() => setLangOpen(false)} />
       <View style={s.communityListSection}>
@@ -13221,6 +13131,8 @@ function AuthGateway({
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
+  const [phoneCountry, setPhoneCountry] = useState(() => guessPlace()?.iso || "ZW");
+  const [choosingCountry, setChoosingCountry] = useState(false);
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -13257,9 +13169,11 @@ function AuthGateway({
     setError("");
     if (contactMethod === "email" && (!email.trim() || !email.includes("@")))
       return setAuthError("Enter a valid email address.");
-    if (contactMethod === "phone" && !normalizeZimbabwePhone(phoneNumber))
+    const fullPhone =
+      contactMethod === "phone" ? normalizePhone(phoneNumber, phoneCountry) : "";
+    if (contactMethod === "phone" && !fullPhone)
       return setAuthError(
-        "Enter a valid Zimbabwe mobile number beginning with 07 or +263.",
+        `That number does not look right for ${countryName(phoneCountry)}. Check the number and the country.`,
       );
     if (mode === "signup" && name.trim().length < 2)
       return setAuthError("Enter your name.");
@@ -13274,12 +13188,12 @@ function AuthGateway({
           ? await createAccount({
               name,
               email: contactMethod === "email" ? email : "",
-              phoneNumber: contactMethod === "phone" ? phoneNumber : "",
+              phoneNumber: fullPhone,
               password,
               role: accountRole,
             })
           : await signIn({
-              identifier: contactMethod === "phone" ? phoneNumber : email,
+              identifier: contactMethod === "phone" ? fullPhone : email,
               password,
             });
       onAuthenticated(session, mode === "signup" ? intent : undefined);
@@ -13352,141 +13266,29 @@ function AuthGateway({
     </View>
   );
 
-  if (mode === "welcome") {
+  if (mode === "welcome")
     return (
-      <SafeAreaView style={s.authSafe}>
-        <StatusBar barStyle="light-content" />
-        <ScrollView
-          contentContainerStyle={s.cinematicWelcome}
-          showsVerticalScrollIndicator={false}
-        >
-          <View style={[s.cinematicHero, cinematicWide && s.cinematicHeroWide]}>
-            <Image
-              source={require("./assets/grassroots-network-hero.jpg")}
-              style={[s.cinematicHeroImage, !cinematicWide && s.cinematicHeroImageMobile]}
-              resizeMode="cover"
-              accessibilityLabel="Community football matches connected across Harare at dusk"
-            />
-            <View style={s.cinematicImageShade} />
-            <View style={s.cinematicLowerShade} />
-            <View style={s.cinematicFrame}>
-              <View style={s.cinematicHeader}>
-                <View style={s.cinematicBrandRow}>
-                  <Image
-                    source={require("./assets/grassroots-mark.png")}
-                    style={s.cinematicMarkImage}
-                    accessibilityLabel="Grassroots"
-                  />
-                  <View>
-                    <AppText style={s.cinematicBrand}>GRASSROOTS</AppText>
-                    <AppText style={s.cinematicBrandSub}>ZIMBABWE / OUR SPORT</AppText>
-                  </View>
-                </View>
-                <View style={s.cinematicHeaderActions}>
-                  <Pressable onPress={() => setMode("signin")} style={s.cinematicSignIn}>
-                    <AppText style={s.cinematicSignInText}>SIGN IN</AppText>
-                  </Pressable>
-                  {cinematicWide ? (
-                    <Pressable onPress={() => setMode("signup")} style={s.cinematicCreate}>
-                      <AppText style={s.cinematicCreateText}>JOIN THE NETWORK</AppText>
-                    </Pressable>
-                  ) : null}
-                </View>
-              </View>
-
-              <View style={[s.cinematicHeroBody, cinematicWide && s.cinematicHeroBodyWide]}>
-                <AppText style={[s.cinematicTitle, cinematicWide && s.cinematicTitleWide]}>
-                  YOUR SPORT.{"\n"}NEAR YOU.
-                </AppText>
-                <AppText style={[s.cinematicIntro, cinematicWide && s.cinematicIntroWide]}>
-                  Find teams near you at your level and arrange the match. Join a
-                  coach's group class. Football, netball, cricket, rugby and more.
-                </AppText>
-
-                <View style={[s.cinematicEntry, cinematicWide && s.cinematicEntryWide]}>
-                  <Pressable
-                    style={s.cinematicPrimary}
-                    onPress={() => onGuest("Player")}
-                    accessibilityRole="button"
-                  >
-                    <AppText style={s.cinematicPrimaryText}>GET STARTED</AppText>
-                    <Ionicons name="arrow-forward" size={20} color={C.redDark} />
-                  </Pressable>
-                  <AppText style={s.cinematicNoPressure}>Choose your sport next. No email needed to look around.</AppText>
-                </View>
-              </View>
-
-              <View style={s.cinematicFootRail}>
-                <AppText style={s.cinematicFootRailText}>MADE FOR THE GROUNDS WE ACTUALLY PLAY ON</AppText>
-                <View style={s.cinematicFootRailRule} />
-                <Ionicons name="football-outline" size={17} color={C.gold} />
-              </View>
-            </View>
-          </View>
-
-          <View style={s.cinematicHow}>
-            <View style={[s.cinematicHowInner, cinematicWide && s.cinematicHowInnerWide]}>
-              <View style={s.cinematicHowLead}>
-                <AppText style={[s.cinematicHowTitle, cinematicWide && s.cinematicHowTitleWide]}>
-                  Sport starts with people ready to play.
-                </AppText>
-                <AppText style={s.cinematicHowCopy}>
-                  More teams in the network means more suitable matches for everyone—not
-                  just the same opponent every weekend.
-                </AppText>
-              </View>
-              <View style={s.cinematicSteps}>
-                {[
-                  ["01", "Set the day", "Post when and where your team can play."],
-                  ["02", "Find the fit", "See teams matched by distance and level."],
-                  ["03", "Play and record", "Confirm the fixture and keep the result."],
-                  ["04", "Train with a coach", "Join a group class near you, or register free if you coach."],
-                ].map(([number, title, copy]) => (
-                  <View key={number} style={s.cinematicStep}>
-                    <AppText style={s.cinematicStepNumber}>{number}</AppText>
-                    <View style={s.cinematicStepCopyWrap}>
-                      <AppText style={s.cinematicStepTitle}>{title}</AppText>
-                      <AppText style={s.cinematicStepCopy}>{copy}</AppText>
-                    </View>
-                    <Ionicons name="arrow-forward" size={21} color={C.red} />
-                  </View>
-                ))}
-              </View>
-            </View>
-          </View>
-
-          <View style={s.cinematicJoinBand}>
-            <View style={[s.cinematicJoinInner, cinematicWide && s.cinematicJoinInnerWide]}>
-              <View style={s.cinematicJoinCopy}>
-                <AppText style={s.cinematicJoinTitle}>MORE TEAMS. BETTER MATCHES.</AppText>
-                <AppText style={s.cinematicJoinText}>
-                  Join the network and make weekend sport easier to organise.
-                </AppText>
-              </View>
-              <Pressable onPress={() => setMode("signup")} style={s.cinematicJoinButton}>
-                <AppText style={s.cinematicJoinButtonText}>CREATE ACCOUNT</AppText>
-                <Ionicons name="arrow-forward" size={20} color={C.white} />
-              </Pressable>
-            </View>
-            <View style={s.cinematicFooter}>
-              <View style={s.cinematicFooterLinks}>
-                <Pressable onPress={() => onOpenPublicRoute("/terms")}>
-                  <AppText style={s.cinematicFooterLink}>Terms</AppText>
-                </Pressable>
-                <Pressable onPress={() => onOpenPublicRoute("/privacy")}>
-                  <AppText style={s.cinematicFooterLink}>Privacy</AppText>
-                </Pressable>
-              </View>
-              <Pressable onPress={() => setMode("signin")}>
-                <AppText style={s.cinematicFooterLink}>Already joined? Sign in</AppText>
-              </Pressable>
-            </View>
-          </View>
-        </ScrollView>
-      </SafeAreaView>
+      <WelcomeScreen
+        wide={cinematicWide}
+        onLookAround={() => onGuest("Player")}
+        onJoin={() => setMode("signup")}
+        onSignIn={() => setMode("signin")}
+        onOpenPublicRoute={onOpenPublicRoute}
+      />
     );
-  }
 
+  if (choosingCountry)
+    return (
+      <CountryPicker
+        value={phoneCountry}
+        onPick={(iso) => {
+          setPhoneCountry(iso);
+          setError("");
+          setChoosingCountry(false);
+        }}
+        onClose={() => setChoosingCountry(false)}
+      />
+    );
   const isSignup = mode === "signup";
   return (
     <SafeAreaView style={s.safe}>
@@ -13525,7 +13327,7 @@ function AuthGateway({
                 value={name}
                 onChangeText={setName}
                 style={s.authInput}
-                placeholder="e.g. Taku Nhamo"
+                placeholder="Your name"
                 placeholderTextColor="#4A5363"
                 textContentType="name"
                 autoCapitalize="words"
@@ -13569,20 +13371,31 @@ function AuthGateway({
           <AppText style={s.authFieldLabel}>Use</AppText>
           {contactPicker}
           <AppText style={s.authFieldLabel}>
-            {contactMethod === "phone" ? "Zimbabwe mobile number" : "Email"}
+            {contactMethod === "phone" ? "Phone number" : "Email"}
           </AppText>
           {contactMethod === "phone" ? (
             <>
+              <View style={ex.phoneRow}>
+              <Pressable
+                onPress={() => setChoosingCountry(true)}
+                style={ex.phoneCode}
+                accessibilityRole="button"
+                accessibilityLabel={`Country: ${countryName(phoneCountry)}. Change country`}
+              >
+                <AppText style={ex.phoneCodeText} maxSize={17}>{phoneCountry} {dialCode(phoneCountry)}</AppText>
+                <Ionicons name="chevron-down" size={16} color={C.red} />
+              </Pressable>
               <TextInput
                 value={phoneNumber}
                 onChangeText={setPhoneNumber}
-                style={s.authInput}
-                placeholder="077 123 4567"
+                style={[s.authInput, { flex: 1, minWidth: 0 }]}
+                placeholder="Your number"
                 placeholderTextColor="#4A5363"
                 keyboardType="phone-pad"
                 textContentType="telephoneNumber"
                 autoComplete="tel"
               />
+              </View>
               <AppText style={s.authFieldHelp}>
                 Keep your password safe. Google or Apple sign-in is safer.
               </AppText>
@@ -13603,7 +13416,7 @@ function AuthGateway({
           <View style={[s.safeNote, { marginTop: 14 }]}>
             <Ionicons name="shield-checkmark" size={22} color={C.green} />
             <AppText style={s.safeNoteText}>
-              Never use your EcoCash PIN as your password. This app will never ask for it.
+              Never use your bank or mobile money PIN as your password. This app will never ask for it.
             </AppText>
           </View>
           <AppText style={s.authFieldLabel}>Password</AppText>
@@ -13655,11 +13468,11 @@ function AuthGateway({
           </Pressable>
           {!isSignup && !canClose ? (
             <Pressable
-              onPress={() => setMode("welcome")}
+              onPress={() => onGuest("Player")}
               style={s.authExploreButton}
             >
               <Ionicons name="location-outline" size={18} color={C.red} />
-              <AppText style={s.authExploreButtonText}>Preview the app</AppText>
+              <AppText style={s.authExploreButtonText}>Look around first</AppText>
             </Pressable>
           ) : null}
           <Pressable
@@ -14766,10 +14579,10 @@ function RoleProfile({ role, data, update, onSaveProfile }) {
             <AppText style={s.settingsGroupTitle}>PERSONAL & PHYSICAL</AppText>
             {[
               ["Date of birth", "dateOfBirth", "14 May 2002"],
-              ["Nationality", "nationality", "Zimbabwean"],
+              ["Nationality", "nationality", "For example, Kenyan"],
               ["Height (cm)", "heightCm", "181"],
               ["Weight (kg)", "weightKg", "74"],
-              ["Languages", "languages", "English, Shona"],
+              ["Languages", "languages", "For example, English, Swahili"],
               ["Registration ID", "registrationId", "Association registration"],
             ].map(([label, key, placeholder]) => (
               <React.Fragment key={key}>
@@ -15382,7 +15195,7 @@ function AccountRoleBar({ roles, activeRole, onSwitch, onAdd, onRemove }) {
 }
 
 function RoleWorkspace({
-  onOpenSports,
+  classes = [],
   role,
   section,
   data,
@@ -15404,7 +15217,7 @@ function RoleWorkspace({
   onOpenPublicRoute,
   matchReviews = [],
 }) {
-  const facetSport = useContext(SportContext).sport || DEFAULT_SPORT;
+  const explore = useContext(SportContext);
   const [roleLangOpen, setRoleLangOpen] = useState(false);
   const [detail, setDetail] = useState(null);
   const [draft, setDraft] = useState("");
@@ -15784,6 +15597,9 @@ function RoleWorkspace({
               <AppText style={s.body}>
                 A chat starts when you message a player, coach or team.
               </AppText>
+              <Pressable style={ex.emptyBtn} onPress={() => explore.go?.("Coaches")} accessibilityRole="button">
+                <AppText style={ex.emptyBtnText}>Find coaches and classes</AppText>
+              </Pressable>
             </View>
           ) : null}
         </View>
@@ -15964,7 +15780,8 @@ function RoleWorkspace({
           contentContainerStyle={{ paddingBottom: 12 }}
         >
           <RoleHeader role={role} title="Account & tools" />
-          <RoleBarSection />
+          <ModeSwitch mode={role} />
+          <SwitchRows />
           <View style={s.communityListSection}>
           <RoleAction
             icon="person-circle-outline"
@@ -16014,102 +15831,17 @@ function RoleWorkspace({
       </View>
     );
   return (
-    <ScrollView contentContainerStyle={{ paddingBottom: 28 }}>
-      <BrandHeader
-        title={role.toUpperCase()}
-        notificationCount={notifications.filter((item) => !item.read).length}
-        onNotifications={() => setShowNotificationInbox(true)}
-      />
-      <View style={s.roleHomeHero}>
-        <AppText style={s.roleHomeTitle}>
-          {playerLike
-            ? data.club
-              ? `Ready for ${data.club}.`
-              : `Find your ${sportInfo(facetSport).label.toLowerCase()}.`
-            : role === "Referee"
-              ? "Keep the game fair."
-              : `Find your ${sportInfo(facetSport).label.toLowerCase()}.`}
-        </AppText>
-        <AppText style={s.roleHomeCopy}>
-          {playerLike
-            ? "Games, training, team requests and your verified playing record."
-            : role === "Referee"
-              ? "Appointments, volunteering and your refereeing record."
-              : "Games, training and your playing record."}
-        </AppText>
-      </View>
-      {onOpenSports ? <SportsEntryCard onPress={onOpenSports} /> : null}
-      <View style={s.communityListSection}>
-        <AppText style={s.communitySectionTitle}>Next actions</AppText>
-        {playerLike ? (
-          <>
-            <View style={s.playerNextActions}>
-              {MEDIA_UPLOADS_ENABLED ? (
-              <RoleAction
-                icon="videocam-outline"
-                title="30-second evidence clips"
-                copy={`${data.videos.length}/8 clips in your international player CV`}
-                action={pickVideo}
-                label="ADD"
-                style={s.playerNextActionItem}
-              />
-              ) : null}
-              <RoleAction
-                icon="add-circle-outline"
-                title="Add an appearance"
-                copy={
-                  (data.appearanceClaims || []).length
-                    ? `${data.appearanceClaims.length} awaiting team confirmation`
-                    : "Log a match you played outside the app"
-                }
-                action={() => setDetail("appearance")}
-                label="ADD"
-                style={s.playerNextActionItem}
-              />
-            </View>
-            <View style={s.playerMetricRow}>
-              {[
-                [data.appearances, "MATCHES"],
-                [data.goals, "GOALS"],
-                [data.assists, "ASSISTS"],
-                [
-                  Number(data.yellowCards || 0) + Number(data.redCards || 0),
-                  "CARDS",
-                ],
-              ].map(([value, label]) => (
-                <View key={label} style={s.playerMetric}>
-                  <AppText style={s.playerMetricValue}>{value}</AppText>
-                  <AppText style={s.playerMetricLabel}>{label}</AppText>
-                </View>
-              ))}
-            </View>
-          </>
-        ) : role === "Referee" ? (
-          <>
-            <RoleAction
-              icon="calendar-outline"
-              title="Referee requests"
-              copy={
-                data.availability
-                  ? "Teams can find and request you for upcoming matches."
-                  : "Your profile stays saved, but teams cannot request you."
-              }
-              action={() => update({ availability: !data.availability })}
-              label={data.availability ? "ACCEPTING" : "PAUSED"}
-              complete={data.availability}
-            />
-          </>
-        ) : (
-          <View style={s.emptyState}>
-            <Ionicons name="eye-outline" size={30} color={C.muted} />
-            <AppText style={s.team}>Nothing here yet</AppText>
-            <AppText style={s.body}>
-              Verified players and fixtures will appear here.
-            </AppText>
-          </View>
-        )}
-      </View>
-    </ScrollView>
+    <ExploreHome
+      mode={role}
+      team={team}
+      teams={teams}
+      classes={classes}
+      data={data}
+      notifications={notifications}
+      onNotifications={() => setShowNotificationInbox(true)}
+      onAddAppearance={() => setDetail("appearance")}
+      onToggleAvailability={() => update({ availability: !data.availability })}
+    />
   );
 }
 
@@ -16169,14 +15901,21 @@ function App() {
   const [activeSport, setActiveSport] = useState(null);
   const [sportReady, setSportReady] = useState(false);
   const [sportPickerOpen, setSportPickerOpen] = useState(false);
-  const [teamRoleAsked, setTeamRoleAsked] = useState(false);
+  const [myPlace, setMyPlace] = useState(null);
+  const [placeAsked, setPlaceAsked] = useState(false);
+  const [placePickerOpen, setPlacePickerOpen] = useState(false);
+  // Pressing the open tab again, or Back, returns that tab to its first screen.
+  const [visit, setVisit] = useState(0);
+  const tabTrail = useRef([]);
   useEffect(() => {
     Promise.all([
       AsyncStorage.getItem("grassroots.sport").catch(() => null),
-      AsyncStorage.getItem("grassroots.teamRoleAsked").catch(() => null),
-    ]).then(([savedSport, asked]) => {
+      loadMyPlace(),
+      AsyncStorage.getItem("grassroots.placeAsked").catch(() => null),
+    ]).then(([savedSport, savedPlace, asked]) => {
       if (SPORT_KEYS.includes(savedSport)) setActiveSport(savedSport);
-      setTeamRoleAsked(asked === "1");
+      setMyPlace(savedPlace || guessPlace());
+      setPlaceAsked(Boolean(savedPlace) || asked === "1");
       setSportReady(true);
     });
   }, []);
@@ -16782,6 +16521,48 @@ function App() {
     return () => clearInterval(timer);
   }, [tab, userRole]);
 
+  // Back goes to the last tab, then Home, instead of leaving the app.
+  const tabNow = useRef(tab);
+  tabNow.current = tab;
+  const openTab = useCallback((next) => {
+    const current = tabNow.current;
+    setVisit((count) => count + 1);
+      if (current !== next) {
+        tabTrail.current = [...tabTrail.current, current];
+        if (Platform.OS === "web")
+          globalThis.history?.pushState?.({ tabDepth: tabTrail.current.length }, "");
+      }
+    setTab(next);
+  }, []);
+  const goBack = useCallback(() => {
+    const previous = tabTrail.current.pop();
+    setVisit((count) => count + 1);
+    setTab(previous || "Home");
+  }, []);
+  useEffect(() => {
+    if (Platform.OS === "web") {
+      const onPop = (event) => {
+        setSportPickerOpen(false);
+        setPlacePickerOpen(false);
+        const depth = event.state?.tabDepth || 0;
+        while (tabTrail.current.length > depth) goBack();
+      };
+      globalThis.addEventListener?.("popstate", onPop);
+      return () => globalThis.removeEventListener?.("popstate", onPop);
+    }
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (sportPickerOpen || placePickerOpen) {
+        setSportPickerOpen(false);
+        setPlacePickerOpen(false);
+        return true;
+      }
+      if (tab === "Home" && !tabTrail.current.length) return false;
+      goBack();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [goBack, placePickerOpen, sportPickerOpen, tab]);
+
   if (uiLoading) return <BrandOpening onDone={() => setIntroDone(true)} />;
   const openPublicRoute = (route) => {
     if (Platform.OS === "web" && globalThis.history?.pushState) {
@@ -16870,31 +16651,39 @@ function App() {
       />
     );
   const sportKind = sportInfo(activeSport).kind;
-  if (sportKind === "team" && !teamRoleAsked)
+  const closePlacePicker = () => {
+    setPlaceAsked(true);
+    AsyncStorage.setItem("grassroots.placeAsked", "1").catch(() => {});
+    setPlacePickerOpen(false);
+  };
+  if (!placeAsked || placePickerOpen)
     return (
-      <TeamRolePicker
-        sport={activeSport}
-        current={userRole}
-        onBack={() => setSportPickerOpen(true)}
-        onPick={async (role) => {
-          try {
-            if (authSession.type === "account") {
-              const roles = authSession.user.roles || [authSession.user.role];
-              if (!roles.includes(role)) {
-                const session = await addAccountRole(role);
-                setAuthSession(session);
-              }
-            }
-          } catch (error) {
-            console.warn("Role was not added", error?.code || error?.message);
-          }
-          setUserRole(role);
-          setTeamRoleAsked(true);
-          AsyncStorage.setItem("grassroots.teamRoleAsked", "1").catch(() => {});
-          setTab("Home");
+      <PlacePickerScreen
+        current={myPlace}
+        firstTime={!placeAsked}
+        onPick={(place) => {
+          const chosen = { ...place, guess: false };
+          setMyPlace(chosen);
+          saveMyPlace(chosen);
+          closePlacePicker();
         }}
+        onClose={closePlacePicker}
       />
     );
+  // Play, run a team or referee: change at any time, signed in or not.
+  const changeMode = async (role, nextTab = "Home") => {
+    setUserRole(role);
+    openTab(nextTab);
+    if (authSession.type !== "account") return;
+    const roles = authSession.user.roles || [authSession.user.role];
+    if (roles.includes(role)) return;
+    try {
+      setAuthSession(await addAccountRole(role));
+      setUserRole(role);
+    } catch (error) {
+      console.warn("Role was not added", error?.code || error?.message);
+    }
+  };
   const signOut = async () => {
     await clearSession();
     setCloudHydratedUid(null);
@@ -17011,7 +16800,7 @@ function App() {
       ["More", "ellipsis-horizontal"],
     ],
     Referee: [
-      ["Appointments", "flag-outline"],
+      ["Appointments", "flag-outline", "Requests"],
       ["Matches", "calendar-outline"],
       ["Home", "home"],
         ["Profile", "person-outline"],
@@ -17855,6 +17644,8 @@ function App() {
           Home: (
             <CommunityHome
               onOpenTrain={() => setTab("Coaches")}
+              teams={sportTeams}
+              classes={classes}
               team={facetTeam}
               onOpenTeam={() => setTab("Teams")}
               onFindFriendly={() => {
@@ -17957,7 +17748,7 @@ function App() {
               />
             ) : (
               <RoleWorkspace
-                onOpenSports={() => setTab("Coaches")}
+                classes={classes}
                 role={workspaceRole}
                 section={tab}
                 data={currentData}
@@ -17983,7 +17774,16 @@ function App() {
         };
   return (
     <SportContext.Provider
-      value={{ sport: activeSport, openPicker: () => setSportPickerOpen(true) }}
+      value={{
+        sport: activeSport,
+        openPicker: () => setSportPickerOpen(true),
+        pickSport: chooseSport,
+        place: myPlace,
+        openPlace: () => setPlacePickerOpen(true),
+        go: openTab,
+        changeMode,
+        startTeam: () => changeMode("Coach", "Teams"),
+      }}
     >
     <SafeAreaView style={s.safe}>
       <StatusBar barStyle="dark-content" />
@@ -17991,17 +17791,14 @@ function App() {
         <View style={s.guestBar}>
           <View style={s.guestBarIdentity}>
             <Ionicons name="sparkles-outline" size={16} color={C.gold} />
-            <AppText style={s.guestBarText}>
-              Exploring {sportInfo(activeSport).label.toLowerCase()}
-              {sportKind === "team" ? ` as ${userRole.toLowerCase()}` : ""}
-            </AppText>
+            <AppText style={s.guestBarText} numberOfLines={1}>You are looking around</AppText>
           </View>
           <Pressable
             onPress={() => setAuthOpen(true)}
             style={s.guestBarButton}
             accessibilityLabel="Create an account to save your progress"
           >
-            <AppText style={s.guestBarButtonText}>Save progress</AppText>
+            <AppText style={s.guestBarButtonText}>Join free</AppText>
           </Pressable>
         </View>
       ) : null}
@@ -18042,7 +17839,7 @@ function App() {
           },
         ]}
       >
-        {screens[tab]}
+        <React.Fragment key={visit}>{screens[tab]}</React.Fragment>
       </Animated.View>
       </RoleBarContext.Provider>
       </DeleteTeamContext.Provider>
@@ -18057,7 +17854,7 @@ function App() {
               accessibilityRole="tab"
               accessibilityLabel={x[0]}
               accessibilityState={{ selected: active }}
-              onPress={() => setTab(x[0])}
+              onPress={() => openTab(x[0])}
               style={[
                 s.navItem,
                 active && !home && s.navItemActive,
@@ -18087,7 +17884,7 @@ function App() {
                   home && s.homeNavText,
                 ]}
               >
-                {x[0]}
+                {x[2] || x[0]}
               </AppText>
             </MotionPressable>
           );
@@ -18179,7 +17976,7 @@ function TrainerForm({ initial, defaultSport, profileName, onSave, close }) {
     setError("");
     if (name.trim().length < 2) return setError("Write your name.");
     if (!sports.length) return setError("Choose at least one sport you coach.");
-    if (area.trim().length < 2) return setError("Write where you coach, for example Mbare, Harare.");
+    if (area.trim().length < 2) return setError("Write where you coach: area and town.");
     if (!promise) return setError("Read and agree to the coach promise.");
     setSaving(true);
     try {
@@ -18213,11 +18010,11 @@ function TrainerForm({ initial, defaultSport, profileName, onSave, close }) {
           <FormLabel required>What do you coach?</FormLabel>
           <SportPicker multiple compact value={sports} onChange={setSports} />
           <FormLabel required>Where do you coach?</FormLabel>
-          <TextInput value={area} onChangeText={setArea} style={s.formInput} placeholder="For example, Mbare, Harare" placeholderTextColor={C.muted} maxLength={160} />
+          <TextInput value={area} onChangeText={setArea} style={s.formInput} placeholder="Area and town" placeholderTextColor={C.muted} maxLength={160} />
           <FormLabel>Price for one session</FormLabel>
           <QuickChoices options={["Free", "$1", "$2", "$5", "$10"]} value={price} onChange={setPrice} />
           <TextInput value={price} onChangeText={setPrice} style={[s.formInput, { marginTop: 8 }]} placeholder="Or write your own, for example $15 a month" placeholderTextColor={C.muted} maxLength={40} />
-          <AppText style={tr.hint}>People pay you directly, with cash or EcoCash. Grassroots takes nothing.</AppText>
+          <AppText style={tr.hint}>People pay you directly. Grassroots takes nothing.</AppText>
           <FormLabel>Coaching badge or course (if you have one)</FormLabel>
           <TextInput value={qualification} onChangeText={setQualification} style={s.formInput} placeholder="For example, CAF C licence, ITF Play Tennis" placeholderTextColor={C.muted} maxLength={120} />
           <FormLabel>About you (short)</FormLabel>
@@ -18382,7 +18179,7 @@ function PlaceForm({ defaultSports = [], onSave, close }) {
           <FormLabel required>Name of the place</FormLabel>
           <TextInput value={name} onChangeText={setName} style={s.formInput} placeholder="For example, Mufakose basketball courts" placeholderTextColor={C.muted} maxLength={120} />
           <FormLabel required>Suburb and city</FormLabel>
-          <TextInput value={area} onChangeText={setArea} style={s.formInput} placeholder="For example, Mufakose, Harare" placeholderTextColor={C.muted} maxLength={160} />
+          <TextInput value={area} onChangeText={setArea} style={s.formInput} placeholder="Area and town" placeholderTextColor={C.muted} maxLength={160} />
           <FormLabel>Near what? (landmark)</FormLabel>
           <TextInput value={landmark} onChangeText={setLandmark} style={s.formInput} placeholder="For example, behind the clinic" placeholderTextColor={C.muted} maxLength={200} />
           <FormLabel required>What do people play there?</FormLabel>
@@ -18674,7 +18471,7 @@ function PartnerForm({ sport, initial, profileName, onSave, onDelete, close }) {
           <FormLabel required>Singles or doubles?</FormLabel>
           <QuickChoices options={PARTNER_FORMATS} value={format} onChange={setFormat} />
           <FormLabel required>Where can you play?</FormLabel>
-          <TextInput value={area} onChangeText={setArea} style={s.formInput} placeholder="For example, Mufakose courts, Harare" placeholderTextColor={C.muted} maxLength={160} />
+          <TextInput value={area} onChangeText={setArea} style={s.formInput} placeholder="Courts or area, and town" placeholderTextColor={C.muted} maxLength={160} />
           <FormLabel required>Days</FormLabel>
           <DayChoices value={days} onChange={setDays} />
           <FormLabel>Time</FormLabel>
@@ -18807,7 +18604,7 @@ function GroupForm({ sport, profileName, onSave, close }) {
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 40 }}>
         <View style={s.formSection}>
           <FormLabel required>Group name</FormLabel>
-          <TextInput value={name} onChangeText={setName} style={s.formInput} placeholder={sport === "athletics" ? "For example, Mbare Morning Runners" : `For example, Highfield ${info.label} Club`} placeholderTextColor={C.muted} maxLength={80} />
+          <TextInput value={name} onChangeText={setName} style={s.formInput} placeholder={sport === "athletics" ? "For example, Sunrise Runners" : `For example, Riverside ${info.label} Club`} placeholderTextColor={C.muted} maxLength={80} />
           <FormLabel required>Your name (organiser)</FormLabel>
           <TextInput value={organiserName} onChangeText={setOrganiserName} style={s.formInput} placeholder="Your name" placeholderTextColor={C.muted} maxLength={80} />
           <FormLabel required>Meeting place</FormLabel>
@@ -19002,47 +18799,595 @@ function SportPickerScreen({ current, onPick, onClose }) {
   );
 }
 
-const TEAM_ROLES = [
-  ["Coach", "clipboard-outline", "I run a team", "Create the team, find opponents, arrange friendlies."],
-  ["Player", "person-outline", "I play", "Join a team, see your matches and your record."],
-  ["Referee", "flag-outline", "I referee or umpire", "Take match appointments and build your record."],
-];
+// ---- Any country: choose a town, choose a phone country ----
+async function locateMe() {
+  const permission = await Location.requestForegroundPermissionsAsync();
+  if (permission.status !== "granted")
+    throw new Error("Location is turned off for Grassroots. Type your town instead.");
+  const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+  const place = await placeAt({ latitude: position.coords.latitude, longitude: position.coords.longitude });
+  if (!place) throw new Error("We could not name this place. Type your town instead.");
+  return place;
+}
 
-function TeamRolePicker({ sport, current, onPick, onBack }) {
-  const info = sportInfo(sport);
+function PlaceSearch({ onPick }) {
+  const [text, setText] = useState("");
+  const [state, setState] = useState("idle");
+  const [results, setResults] = useState([]);
+  const search = async () => {
+    if (text.trim().length < 2) return;
+    setState("busy");
+    try {
+      const found = await searchPlaces(text);
+      setResults(found);
+      setState("done");
+    } catch {
+      setResults([]);
+      setState("failed");
+    }
+  };
+  return (
+    <View style={{ gap: 10 }}>
+      <View style={ex.searchRow}>
+        <TextInput
+          value={text}
+          onChangeText={setText}
+          onSubmitEditing={search}
+          returnKeyType="search"
+          style={ex.searchInput}
+          placeholder="Town, suburb or village"
+          placeholderTextColor={C.muted}
+          autoCorrect={false}
+          maxLength={80}
+          accessibilityLabel="Town, suburb or village"
+        />
+        <Pressable onPress={search} style={ex.searchBtn} accessibilityRole="button" accessibilityLabel="Search">
+          {state === "busy" ? <ActivityIndicator color={C.white} /> : <Ionicons name="search" size={22} color={C.white} />}
+        </Pressable>
+      </View>
+      {results.map((place) => (
+        <Pressable key={placeLabel(place)} onPress={() => onPick(place)} style={ex.placeRow} accessibilityRole="button">
+          <Ionicons name="location-outline" size={22} color={C.red} />
+          <View style={{ flex: 1 }}>
+            <AppText style={ex.placeName}>{place.suburb || place.city}</AppText>
+            <AppText style={ex.placeSub} numberOfLines={1}>
+              {[...new Set([place.suburb && place.city, place.province, place.country].filter(Boolean))].join(", ")}
+            </AppText>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={C.muted} />
+        </Pressable>
+      ))}
+      {state === "done" && !results.length ? (
+        <AppText style={ex.hint}>No place found. Check the spelling, or try the nearest big town.</AppText>
+      ) : null}
+      {state === "failed" ? (
+        <AppText style={ex.hint}>Search did not work. Check your connection and try again.</AppText>
+      ) : null}
+      {results.length ? <AppText style={ex.credit}>Places © OpenStreetMap contributors</AppText> : null}
+    </View>
+  );
+}
+
+function PlacePickerScreen({ current, firstTime, onPick, onClose }) {
+  const [locating, setLocating] = useState(false);
+  const [error, setError] = useState("");
+  const useMyLocation = async () => {
+    if (locating) return;
+    setLocating(true);
+    setError("");
+    try {
+      onPick(await locateMe());
+    } catch (problem) {
+      setError(problem?.message || "We could not find you. Type your town instead.");
+      setLocating(false);
+    }
+  };
   return (
     <SafeAreaView style={[s.safe, { backgroundColor: C.cream }]}>
       <StatusBar barStyle="light-content" />
-      <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+      <ScrollView contentContainerStyle={{ paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
         <View style={sp.top}>
           <View style={sp.topRow}>
-            <Pressable onPress={onBack} style={sp.close} accessibilityRole="button" accessibilityLabel="Choose another sport" hitSlop={8}>
-              <Ionicons name="arrow-back" size={24} color={C.white} />
+            <Image source={require("./assets/grassroots-mark.png")} style={sp.mark} accessibilityLabel="Grassroots" />
+            <Pressable onPress={onClose} style={firstTime ? ex.skip : sp.close} accessibilityRole="button" accessibilityLabel={firstTime ? "Skip" : "Close"} hitSlop={8}>
+              {firstTime ? <AppText style={ex.skipText}>Skip</AppText> : <Ionicons name="close" size={24} color={C.white} />}
             </Pressable>
           </View>
-          <View style={sp.roleSport}>
-            <SportIcon sport={sport} size={22} color={C.gold} />
-            <AppText style={sp.roleSportText}>{info.label}</AppText>
-          </View>
-          <AppText style={sp.title}>How do you take part?</AppText>
-          <AppText style={sp.sub}>You can add another role later in More.</AppText>
+          <AppText style={sp.title}>Where do you play?</AppText>
+          <AppText style={sp.sub}>Any town, any country. We show what is near you.</AppText>
         </View>
-        <View style={sp.roleList}>
-          {TEAM_ROLES.map(([role, icon, title, body]) => (
-            <MotionPressable key={role} onPress={() => onPick(role)} style={[sp.roleRow, current === role && sp.roleRowOn]} accessibilityRole="button" accessibilityLabel={title}>
-              <View style={sp.roleIcon}><Ionicons name={icon} size={24} color={C.redDark} /></View>
+        <View style={ex.pickBody}>
+          <Pressable onPress={useMyLocation} style={ex.locateBtn} accessibilityRole="button">
+            {locating ? <ActivityIndicator color={C.redDark} /> : <Ionicons name="navigate" size={22} color={C.redDark} />}
+            <AppText style={ex.locateText}>{locating ? "Finding you…" : "Use my location"}</AppText>
+          </Pressable>
+          {error ? <AppText style={ex.hint}>{error}</AppText> : null}
+          <PlaceSearch onPick={onPick} />
+          {current?.guess ? (
+            <Pressable onPress={() => onPick(current)} style={ex.placeRow} accessibilityRole="button">
+              <Ionicons name="help-circle-outline" size={22} color={C.red} />
               <View style={{ flex: 1 }}>
-                <AppText style={sp.roleTitle}>{title}</AppText>
-                <AppText style={sp.roleBody}>{body}</AppText>
+                <AppText style={ex.placeName}>{current.city}?</AppText>
+                <AppText style={ex.placeSub}>{current.country}. Our guess from your device clock.</AppText>
               </View>
-              <Ionicons name="chevron-forward" size={22} color={C.muted} />
-            </MotionPressable>
-          ))}
+              <Ionicons name="chevron-forward" size={20} color={C.muted} />
+            </Pressable>
+          ) : null}
         </View>
       </ScrollView>
     </SafeAreaView>
   );
 }
+
+function CountryPicker({ value, onPick, onClose }) {
+  const [text, setText] = useState("");
+  const needle = text.trim().toLowerCase();
+  const guess = guessPlace()?.iso;
+  const first = [...new Set([value, guess].filter(Boolean))];
+  const list = needle
+    ? COUNTRIES.filter((item) => item.name.toLowerCase().includes(needle) || dialCode(item.iso).includes(needle))
+    : [...first.map((iso) => ({ iso, name: countryName(iso) })), ...COUNTRIES.filter((item) => !first.includes(item.iso))];
+  return (
+    <SafeAreaView style={[s.safe, { backgroundColor: C.cream }]}>
+      <View style={ex.countryTop}>
+        <Pressable onPress={onClose} style={ex.linkBtn} accessibilityRole="button" accessibilityLabel="Back">
+          <Ionicons name="arrow-back" size={24} color={C.ink} />
+        </Pressable>
+        <TextInput
+          value={text}
+          onChangeText={setText}
+          style={ex.searchInput}
+          placeholder="Search country"
+          placeholderTextColor={C.muted}
+          autoCorrect={false}
+          accessibilityLabel="Search country"
+        />
+      </View>
+      <FlatList
+        data={list}
+        keyExtractor={(item) => item.iso}
+        keyboardShouldPersistTaps="handled"
+        initialNumToRender={16}
+        renderItem={({ item }) => (
+          <Pressable onPress={() => onPick(item.iso)} style={ex.countryRow} accessibilityRole="button">
+            <AppText style={ex.placeName}>{item.name}</AppText>
+            <AppText style={ex.placeSub}>{dialCode(item.iso)}</AppText>
+          </Pressable>
+        )}
+      />
+    </SafeAreaView>
+  );
+}
+
+// ---- Welcome ----
+const WELCOME_CARDS = [
+  [require("./assets/marketing/grassroots-match.jpg"), "Play teams at your level", "Not the same opponent every weekend."],
+  [require("./assets/marketing/grassroots-opportunity.jpg"), "Start a team, or join one", "Agree the day and place, then play."],
+  [require("./assets/marketing/grassroots-organisers.jpg"), "Learn with a coach", "Join a group class, or teach your own."],
+];
+
+function WelcomeScreen({ wide, onLookAround, onJoin, onSignIn, onOpenPublicRoute }) {
+  const { height } = useWindowDimensions();
+  return (
+    <SafeAreaView style={[s.safe, { backgroundColor: C.redDark }]}>
+      <StatusBar barStyle="light-content" />
+      <ScrollView style={{ backgroundColor: C.cream }} showsVerticalScrollIndicator={false}>
+        <View style={[wl.hero, { minHeight: Math.max(560, Math.min(height - 28, 820)) }]}>
+          <Image source={require("./assets/grassroots-kickoff.jpg")} style={[wl.photo, wide && wl.photoWide]} resizeMode="cover" accessible={false} />
+          <Svg style={wl.shade} width="100%" height="100%" preserveAspectRatio="none">
+            <Defs>
+              <LinearGradient id="welcomeShade" x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0" stopColor={C.shell} stopOpacity="0.35" />
+                <Stop offset="0.22" stopColor={C.shell} stopOpacity="0" />
+                <Stop offset="0.42" stopColor={C.shell} stopOpacity="0.1" />
+                <Stop offset="0.68" stopColor={C.shell} stopOpacity="0.82" />
+                <Stop offset="1" stopColor={C.shell} stopOpacity="0.97" />
+              </LinearGradient>
+            </Defs>
+            <Rect x="0" y="0" width="100%" height="100%" fill="url(#welcomeShade)" />
+          </Svg>
+          <View style={[wl.inner, wide && wl.innerWide]}>
+            <View style={wl.bar}>
+              <Image source={require("./assets/grassroots-mark.png")} style={wl.mark} accessible={false} />
+              <AppText style={wl.brand} maxSize={20}>Grassroots</AppText>
+              <Pressable onPress={onSignIn} style={wl.signIn} accessibilityRole="button">
+                <AppText style={wl.signInText} maxSize={16}>Sign in</AppText>
+              </Pressable>
+            </View>
+            <View style={{ flex: 1 }} />
+            <AppText style={[wl.title, wide && wl.titleWide]} maxSize={wide ? 84 : 58}>Find your{"\n"}next game.</AppText>
+            <AppText style={wl.sub}>Teams, coaches and places to play near you, wherever you live.</AppText>
+            <MotionPressable style={wl.primary} onPress={onLookAround} accessibilityRole="button">
+              <AppText style={wl.primaryText}>Look around</AppText>
+              <Ionicons name="arrow-forward" size={22} color={C.redDark} />
+            </MotionPressable>
+            <Pressable style={wl.secondary} onPress={onJoin} accessibilityRole="button">
+              <AppText style={wl.secondaryText}>Create a free account</AppText>
+            </Pressable>
+          </View>
+        </View>
+        <View style={[wl.cards, wide && wl.cardsWide]}>
+          {WELCOME_CARDS.map(([photo, title, copy]) => (
+            <Pressable key={title} style={[wl.card, wide && { flex: 1 }]} onPress={onLookAround} accessibilityRole="button">
+              <Image source={photo} style={wl.cardPhoto} resizeMode="cover" accessible={false} />
+              <View style={wl.cardBody}>
+                <AppText style={wl.cardTitle}>{title}</AppText>
+                <AppText style={wl.cardCopy}>{copy}</AppText>
+              </View>
+            </Pressable>
+          ))}
+        </View>
+        <View style={wl.sports}>
+          {SPORTS.map((item) => (
+            <View key={item.key} style={wl.sport}>
+              <SportIcon sport={item.key} size={20} color={C.redDark} />
+              <AppText style={wl.sportText}>{item.label}</AppText>
+            </View>
+          ))}
+        </View>
+        <View style={wl.foot}>
+          <Pressable onPress={() => onOpenPublicRoute("terms")} style={ex.linkBtn}><AppText style={ex.linkText}>Terms</AppText></Pressable>
+          <Pressable onPress={() => onOpenPublicRoute("privacy")} style={ex.linkBtn}><AppText style={ex.linkText}>Privacy</AppText></Pressable>
+          <AppText style={ex.credit}>Made by Layback</AppText>
+        </View>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+// ---- Explore: the first page for anyone without a team ----
+const MODES = [
+  ["Player", "Play"],
+  ["Coach", "Run a team"],
+  ["Referee", "Referee"],
+];
+
+function ModeSwitch({ mode }) {
+  const { changeMode, sport } = useContext(SportContext);
+  if (!changeMode || sportInfo(sport).kind !== "team") return null;
+  return (
+    <View style={ex.modes} accessibilityRole="tablist">
+      {MODES.map(([role, label]) => {
+        const on = role === mode;
+        return (
+          <Pressable
+            key={role}
+            onPress={() => !on && changeMode(role)}
+            style={[ex.mode, on && ex.modeOn]}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: on }}
+          >
+            <AppText style={[ex.modeText, on && ex.modeTextOn]} maxSize={17} numberOfLines={1}>{label}</AppText>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+function SwitchRows() {
+  const { sport, openPicker, place, openPlace } = useContext(SportContext);
+  if (!openPicker) return null;
+  return (
+    <View style={ex.switchRows}>
+      <Pressable onPress={openPicker} style={ex.placeRow} accessibilityRole="button">
+        <SportIcon sport={sport} size={22} color={C.red} />
+        <View style={{ flex: 1 }}>
+          <AppText style={ex.placeName}>{sportInfo(sport).label}</AppText>
+          <AppText style={ex.placeSub}>Change sport</AppText>
+        </View>
+        <Ionicons name="chevron-forward" size={20} color={C.muted} />
+      </Pressable>
+      <Pressable onPress={openPlace} style={ex.placeRow} accessibilityRole="button">
+        <Ionicons name="location-outline" size={22} color={C.red} />
+        <View style={{ flex: 1 }}>
+          <AppText style={ex.placeName}>{place?.guess || !place ? "Set your town" : place.suburb || place.city}</AppText>
+          <AppText style={ex.placeSub}>{place && !place.guess ? "Change town" : "See what is near you"}</AppText>
+        </View>
+        <Ionicons name="chevron-forward" size={20} color={C.muted} />
+      </Pressable>
+    </View>
+  );
+}
+
+const openInMaps = (item) =>
+  Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${item.latitude},${item.longitude}`).catch(() => {});
+
+// Places to play and other sports. Real data in any country, even before
+// anyone nearby has joined.
+function ExploreMore() {
+  const { place, openPlace, sport, pickSport } = useContext(SportContext);
+  const [venues, setVenues] = useState([]);
+  const [state, setState] = useState("idle");
+  const [all, setAll] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const known = place && !place.guess && Number.isFinite(place.latitude);
+  useEffect(() => {
+    if (!known) return undefined;
+    let active = true;
+    setState("busy");
+    setAll(false);
+    loadVenues(place)
+      .then((items) => {
+        if (!active) return;
+        setVenues(items);
+        setState("done");
+      })
+      .catch(() => active && setState("failed"));
+    return () => {
+      active = false;
+    };
+  }, [known, place?.latitude, place?.longitude, attempt]);
+  return (
+    <>
+      <View style={ex.section}>
+        <AppText style={ex.sectionTitle}>{known ? `Places to play near ${place.city}` : "Places to play"}</AppText>
+        {!known ? (
+          <Pressable onPress={openPlace} style={ex.placeRow} accessibilityRole="button">
+            <Ionicons name="location-outline" size={22} color={C.red} />
+            <View style={{ flex: 1 }}>
+              <AppText style={ex.placeName}>Set your town</AppText>
+              <AppText style={ex.placeSub}>See stadiums, clubs and sports grounds near you</AppText>
+            </View>
+            <Ionicons name="chevron-forward" size={20} color={C.muted} />
+          </Pressable>
+        ) : state === "busy" && !venues.length ? (
+          <ActivityIndicator color={C.red} style={{ marginVertical: 18 }} />
+        ) : state === "failed" ? (
+          <Pressable onPress={() => setAttempt((count) => count + 1)} style={ex.placeRow} accessibilityRole="button">
+            <Ionicons name="refresh" size={22} color={C.red} />
+            <AppText style={[ex.placeSub, { flex: 1 }]}>The places did not load. Tap to try again.</AppText>
+          </Pressable>
+        ) : venues.length ? (
+          <>
+            {venues.slice(0, all ? 30 : 4).map((item) => (
+              <Pressable key={item.id} onPress={() => openInMaps(item)} style={ex.placeRow} accessibilityRole="link" accessibilityLabel={`${item.name}, ${item.distanceKm} kilometres. Open the map`}>
+                <View style={ex.pin}><Ionicons name={item.kind === "Stadium" ? "trophy-outline" : "location-outline"} size={20} color={C.redDark} /></View>
+                <View style={{ flex: 1 }}>
+                  <AppText style={ex.placeName} numberOfLines={1}>{item.name}</AppText>
+                  <AppText style={ex.placeSub}>{item.kind} · {item.distanceKm} km</AppText>
+                </View>
+                <Ionicons name="map-outline" size={20} color={C.red} />
+              </Pressable>
+            ))}
+            {venues.length > 4 ? (
+              <Pressable onPress={() => setAll((value) => !value)} style={ex.linkBtn} accessibilityRole="button">
+                <AppText style={ex.linkText}>{all ? "Show fewer" : `See all ${venues.length}`}</AppText>
+              </Pressable>
+            ) : null}
+            <AppText style={ex.credit}>Places © OpenStreetMap contributors. Ask before you use a ground.</AppText>
+          </>
+        ) : (
+          <AppText style={ex.hint}>No named grounds on the map here yet.</AppText>
+        )}
+      </View>
+      <View style={ex.section}>
+        <AppText style={ex.sectionTitle}>Try another sport</AppText>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={ex.bleed} contentContainerStyle={ex.sportsRow}>
+          {SPORTS.filter((item) => item.key !== sport).map((item) => (
+            <MotionPressable key={item.key} onPress={() => pickSport?.(item.key)} style={ex.sportChip} accessibilityRole="button" accessibilityLabel={item.label}>
+              <SportIcon sport={item.key} size={28} color={C.redDark} />
+              <AppText style={ex.sportChipText} maxSize={16}>{item.label}</AppText>
+            </MotionPressable>
+          ))}
+        </ScrollView>
+      </View>
+    </>
+  );
+}
+
+function ExploreHome({
+  mode,
+  team,
+  teams = [],
+  classes = [],
+  data,
+  notifications = [],
+  onNotifications,
+  onAddAppearance,
+  onToggleAvailability,
+}) {
+  const { sport, place, openPlace, go, startTeam } = useContext(SportContext);
+  const { width } = useWindowDimensions();
+  const info = sportInfo(sport || DEFAULT_SPORT);
+  const known = place && !place.guess;
+  const area = known ? placeLabel(place) : "";
+  const near = area ? prioritizeByLocation(teams, area) : teams;
+  const sportClasses = classes.filter((item) => item.sport === info.key);
+  const played = Number(data?.appearances || 0);
+  const hero = {
+    Player: {
+      photo: require("./assets/marketing/grassroots-match.jpg"),
+      title: team ? `Ready for ${team.name}?` : "Find a team to play for",
+      primary: [team ? "Open my team" : "See teams", () => go("Teams")],
+      secondary: team ? ["Matches", () => go("Matches")] : ["Start a team", startTeam],
+    },
+    Coach: {
+      photo: require("./assets/marketing/grassroots-opportunity.jpg"),
+      title: "Start your team, then find a match",
+      primary: ["Create a team", () => go("Teams")],
+      secondary: null,
+    },
+    Referee: {
+      photo: require("./assets/marketing/grassroots-organisers.jpg"),
+      title: "Referee games near you",
+      primary: ["See requests", () => go("Appointments")],
+      secondary: onToggleAvailability
+        ? [data?.availability ? "Pause requests" : "Accept requests", onToggleAvailability]
+        : null,
+    },
+  }[mode] || {};
+  return (
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 32 }}>
+      <BrandHeader
+        title="HOME"
+        notificationCount={notifications.filter((item) => !item.read).length}
+        onNotifications={onNotifications}
+      />
+      <View style={ex.page}>
+      <ModeSwitch mode={mode} />
+      <View style={ex.hero}>
+        <Image source={hero.photo} style={[ex.heroPhoto, width > 640 && { height: 300 }]} resizeMode="cover" accessible={false} />
+        <View style={ex.heroBody}>
+          <Pressable onPress={openPlace} style={ex.where} accessibilityRole="button" accessibilityLabel={known ? `Near ${place.city}. Change town` : "Set your town"} hitSlop={8}>
+            <Ionicons name="location" size={16} color={C.gold} />
+            <AppText style={ex.whereText} numberOfLines={1}>{known ? place.suburb ? `${place.suburb}, ${place.city}` : `${place.city}, ${place.country}` : "Set your town"}</AppText>
+            <Ionicons name="chevron-down" size={14} color={C.gold} />
+          </Pressable>
+          <AppText style={ex.heroTitle}>{hero.title}</AppText>
+          <View style={ex.heroActions}>
+            <MotionPressable style={ex.heroPrimary} onPress={hero.primary[1]} accessibilityRole="button">
+              <AppText style={ex.heroPrimaryText}>{hero.primary[0]}</AppText>
+            </MotionPressable>
+            {hero.secondary ? (
+              <Pressable style={ex.heroSecondary} onPress={hero.secondary[1]} accessibilityRole="button">
+                <AppText style={ex.heroSecondaryText}>{hero.secondary[0]}</AppText>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      </View>
+
+      <View style={ex.section}>
+        <AppText style={ex.sectionTitle}>{known ? `${info.label} teams near ${place.city}` : `${info.label} teams`}</AppText>
+        {near.length ? (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={ex.bleed} contentContainerStyle={ex.sportsRow}>
+            {near.slice(0, 10).map((item) => (
+              <Pressable key={item.id} style={ex.teamCard} onPress={() => go("Teams")} accessibilityRole="button" accessibilityLabel={`${item.name}, ${item.area || ""}`}>
+                <CrestPreview shape={item.crest?.shape || 0} color={item.crest?.color || C.red} label={item.crest?.label || initials(item.name)} small />
+                <AppText style={ex.teamName} numberOfLines={1}>{item.name}</AppText>
+                <AppText style={ex.placeSub} numberOfLines={1}>{String(item.area || "").split(",")[0] || item.ageGroup || ""}</AppText>
+              </Pressable>
+            ))}
+          </ScrollView>
+        ) : (
+          <Pressable style={ex.firstCard} onPress={startTeam} accessibilityRole="button">
+            <View style={ex.firstIcon}><Ionicons name="flag" size={22} color={C.redDark} /></View>
+            <View style={{ flex: 1 }}>
+              <AppText style={ex.placeName}>Be the first team{known ? ` in ${place.city}` : ""}</AppText>
+              <AppText style={ex.placeSub}>Start it now and invite your friends.</AppText>
+            </View>
+            <Ionicons name="chevron-forward" size={20} color={C.muted} />
+          </Pressable>
+        )}
+      </View>
+
+      <View style={ex.section}>
+        <AppText style={ex.sectionTitle}>Learn with a coach</AppText>
+        <Pressable style={ex.placeRow} onPress={() => go("Coaches")} accessibilityRole="button">
+          <View style={ex.pin}><Ionicons name="ribbon-outline" size={20} color={C.redDark} /></View>
+          <View style={{ flex: 1 }}>
+            <AppText style={ex.placeName}>{sportClasses.length ? `${sportClasses.length} ${info.label.toLowerCase()} ${sportClasses.length === 1 ? "class" : "classes"} open` : `${info.label} classes`}</AppText>
+            <AppText style={ex.placeSub}>{sportClasses.length ? "Join one, or teach your own" : "Do you coach? Post the first class"}</AppText>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={C.muted} />
+        </Pressable>
+        {mode === "Player" && onAddAppearance ? (
+          <Pressable style={ex.placeRow} onPress={onAddAppearance} accessibilityRole="button">
+            <View style={ex.pin}><Ionicons name="stats-chart-outline" size={20} color={C.redDark} /></View>
+            <View style={{ flex: 1 }}>
+              <AppText style={ex.placeName}>Your playing record</AppText>
+              <AppText style={ex.placeSub}>{played ? `${played} matches · ${data.goals || 0} goals · ${data.assists || 0} assists` : "Add a match you played"}</AppText>
+            </View>
+            <Ionicons name="add" size={22} color={C.red} />
+          </Pressable>
+        ) : null}
+      </View>
+      <ExploreMore />
+      </View>
+    </ScrollView>
+  );
+}
+
+const row = { flexDirection: "row", alignItems: "center" };
+const ex = StyleSheet.create({
+  page: { width: "100%", maxWidth: 820, alignSelf: "center" },
+  modes: { flexDirection: "row", marginHorizontal: 16, marginTop: 14, padding: 4, borderRadius: 14, backgroundColor: "#E6E9F1" },
+  mode: { flex: 1, minHeight: 44, borderRadius: 11, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
+  modeOn: { backgroundColor: C.redDark },
+  modeText: { fontSize: 15, fontFamily: F.bold, color: C.redDark },
+  modeTextOn: { color: C.white },
+  switchRows: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 18, gap: 8 },
+  startRow: { marginBottom: 14 },
+  hero: { marginHorizontal: 16, marginTop: 14, borderRadius: 20, overflow: "hidden", backgroundColor: C.redDark },
+  heroPhoto: { width: "100%", height: 176 },
+  heroBody: { padding: 18 },
+  where: { ...row, gap: 5, alignSelf: "flex-start", maxWidth: "100%", minHeight: 28 },
+  whereText: { color: C.gold, fontSize: 15, fontFamily: F.bold, flexShrink: 1 },
+  heroTitle: { color: C.white, fontSize: 27, lineHeight: 32, fontFamily: F.black, letterSpacing: -0.5, marginTop: 6 },
+  heroActions: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 16 },
+  heroPrimary: { flexGrow: 1, minHeight: 50, borderRadius: 14, backgroundColor: C.gold, alignItems: "center", justifyContent: "center", paddingHorizontal: 18 },
+  heroPrimaryText: { color: C.redDark, fontSize: 16, fontFamily: F.black },
+  heroSecondary: { flexGrow: 1, minHeight: 50, borderRadius: 14, borderWidth: 1.5, borderColor: "rgba(255,255,255,0.5)", alignItems: "center", justifyContent: "center", paddingHorizontal: 18 },
+  heroSecondaryText: { color: C.white, fontSize: 16, fontFamily: F.bold },
+  section: { paddingHorizontal: 16, paddingTop: 26, gap: 10 },
+  sectionTitle: { fontSize: 20, lineHeight: 26, fontFamily: F.black, color: C.ink, letterSpacing: -0.3 },
+  bleed: { marginHorizontal: -16 },
+  sportsRow: { paddingHorizontal: 16, gap: 10 },
+  sportChip: { width: 104, alignItems: "center", gap: 8, paddingVertical: 16, borderRadius: 16, backgroundColor: C.white, borderWidth: 1, borderColor: C.line },
+  sportChipText: { fontSize: 14, fontFamily: F.bold, color: C.ink },
+  teamCard: { width: 148, padding: 14, gap: 6, borderRadius: 16, backgroundColor: C.white, borderWidth: 1, borderColor: C.line },
+  teamName: { fontSize: 15, fontFamily: F.bold, color: C.ink, marginTop: 4 },
+  firstCard: { ...row, gap: 12, padding: 16, borderRadius: 16, backgroundColor: "#FFF6D9", borderWidth: 1, borderColor: C.gold },
+  firstIcon: { width: 44, height: 44, borderRadius: 22, backgroundColor: C.gold, alignItems: "center", justifyContent: "center" },
+  placeRow: { ...row, gap: 12, minHeight: 64, paddingHorizontal: 14, paddingVertical: 11, borderRadius: 14, backgroundColor: C.white, borderWidth: 1, borderColor: C.line },
+  pin: { width: 40, height: 40, borderRadius: 20, backgroundColor: "#EEF2FB", alignItems: "center", justifyContent: "center" },
+  placeName: { fontSize: 16, fontFamily: F.bold, color: C.ink },
+  placeSub: { fontSize: 14, fontFamily: F.medium, color: C.muted, marginTop: 1 },
+  hint: { fontSize: 15, lineHeight: 21, fontFamily: F.medium, color: C.muted },
+  credit: { fontSize: 14, fontFamily: F.regular, color: C.muted },
+  linkBtn: { minHeight: 44, minWidth: 44, justifyContent: "center", alignSelf: "flex-start" },
+  linkText: { fontSize: 15, fontFamily: F.bold, color: C.red },
+  emptyBtn: { marginTop: 14, minHeight: 46, paddingHorizontal: 18, borderRadius: 12, backgroundColor: C.gold, alignItems: "center", justifyContent: "center" },
+  emptyBtnText: { fontSize: 15, fontFamily: F.black, color: C.redDark },
+  searchRow: { ...row, gap: 8 },
+  searchInput: { flex: 1, minWidth: 0, minHeight: 52, borderRadius: 14, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.white, paddingHorizontal: 14, fontSize: 16, fontFamily: F.medium, color: C.ink },
+  searchBtn: { width: 52, height: 52, borderRadius: 14, backgroundColor: C.redDark, alignItems: "center", justifyContent: "center" },
+  pickBody: { padding: 16, gap: 14 },
+  locateBtn: { ...row, gap: 10, minHeight: 54, justifyContent: "center", borderRadius: 14, backgroundColor: C.gold },
+  locateText: { fontSize: 17, fontFamily: F.black, color: C.redDark },
+  skip: { minHeight: 44, paddingHorizontal: 14, justifyContent: "center" },
+  skipText: { color: C.white, fontSize: 16, fontFamily: F.bold },
+  countryTop: { ...row, gap: 8, padding: 12 },
+  countryRow: { ...row, justifyContent: "space-between", gap: 12, minHeight: 54, paddingHorizontal: 18, borderBottomWidth: 1, borderBottomColor: C.line },
+  phoneRow: { flexDirection: "row", gap: 8 },
+  phoneCode: { ...row, gap: 4, paddingHorizontal: 12, minHeight: 50, borderRadius: 8, borderWidth: 1, borderColor: C.line, backgroundColor: C.white },
+  phoneCodeText: { fontSize: 16, fontFamily: F.bold, color: C.ink },
+  townCard: { ...row, gap: 12, padding: 14, borderRadius: 14, backgroundColor: "#EEF2FB" },
+  townName: { fontSize: 18, fontFamily: F.black, color: C.ink },
+  townSub: { fontSize: 14, fontFamily: F.medium, color: C.muted },
+});
+const wl = StyleSheet.create({
+  hero: { overflow: "hidden", backgroundColor: C.redDark },
+  photo: { position: "absolute", left: 0, top: "-32%", width: "100%", height: "135%" },
+  photoWide: { top: "-60%", height: "190%" },
+  shade: { position: "absolute", left: 0, top: 0 },
+  inner: { flex: 1, padding: 22, paddingBottom: 26 },
+  innerWide: { width: "100%", maxWidth: 1100, alignSelf: "center", paddingBottom: 56 },
+  bar: { ...row, gap: 10 },
+  mark: { width: 44, height: 44, borderRadius: 11 },
+  brand: { flex: 1, color: C.white, fontSize: 19, fontFamily: F.black },
+  signIn: { minHeight: 44, paddingHorizontal: 16, borderRadius: 22, justifyContent: "center", backgroundColor: "rgba(7,20,51,0.55)" },
+  signInText: { color: C.white, fontSize: 15, fontFamily: F.bold },
+  title: { color: C.white, fontSize: 48, lineHeight: 50, fontFamily: F.black, letterSpacing: -1.6 },
+  titleWide: { fontSize: 76, lineHeight: 78 },
+  sub: { color: C.white, fontSize: 17, lineHeight: 25, fontFamily: F.medium, marginTop: 12, maxWidth: 460 },
+  primary: { ...row, justifyContent: "center", gap: 10, minHeight: 58, borderRadius: 16, backgroundColor: C.gold, marginTop: 22, maxWidth: 460 },
+  primaryText: { color: C.redDark, fontSize: 18, fontFamily: F.black },
+  secondary: { minHeight: 52, alignItems: "center", justifyContent: "center", marginTop: 6, maxWidth: 460 },
+  secondaryText: { color: C.white, fontSize: 16, fontFamily: F.bold },
+  cards: { padding: 16, paddingTop: 22, gap: 14 },
+  cardsWide: { flexDirection: "row", maxWidth: 1130, width: "100%", alignSelf: "center" },
+  card: { borderRadius: 20, overflow: "hidden", backgroundColor: C.white, borderWidth: 1, borderColor: C.line },
+  cardPhoto: { width: "100%", height: 190 },
+  cardBody: { padding: 16 },
+  cardTitle: { fontSize: 20, fontFamily: F.black, color: C.ink, letterSpacing: -0.3 },
+  cardCopy: { fontSize: 15, fontFamily: F.medium, color: C.muted, marginTop: 3 },
+  sports: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8, paddingHorizontal: 16, paddingTop: 8 },
+  sport: { ...row, gap: 7, paddingHorizontal: 13, paddingVertical: 9, borderRadius: 20, backgroundColor: "#EEF2FB" },
+  sportText: { fontSize: 14, fontFamily: F.bold, color: C.redDark },
+  foot: { ...row, flexWrap: "wrap", justifyContent: "center", gap: 18, padding: 22 },
+});
 
 function SportsEntryCard({ sport, onPress }) {
   const facet = useContext(SportContext);
@@ -19217,6 +19562,7 @@ function SportFacet({
             <AppText style={tr.notes}>No {info.kind === "partner" ? "courts" : "places"} added yet. Add the ones you know so others can find them.</AppText>
           )}
         </View>
+        <ExploreMore />
       </>
     );
   } else if (section === "Partners") {
@@ -19707,11 +20053,10 @@ const s = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: C.gold,
     alignItems: "center",
     justifyContent: "center",
   },
-  listenButtonOn: { backgroundColor: C.white },
+  listenButtonOn: { backgroundColor: C.gold },
   headerLang: {
     minWidth: 48,
     height: 48,
