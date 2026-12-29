@@ -1893,6 +1893,7 @@ function CommunityHome({
   onClearNotification,
   teams = [],
   classes = [],
+  leagues = [],
 }) {
   const [match, setMatch] = useState(null);
   const [posting, setPosting] = useState(false);
@@ -1921,6 +1922,7 @@ function CommunityHome({
     return (
       <ExploreHome
         mode="Coach"
+        leagues={leagues}
         teams={teams}
         classes={classes}
         notifications={notifications}
@@ -1938,7 +1940,7 @@ function CommunityHome({
           notificationCount={notifications.filter((item) => !item.read).length}
           onNotifications={() => setShowNotifications(true)}
         />
-        <ModeSwitch mode="Coach" />
+        <ModeSwitch />
         <View style={s.communityWelcome}>
           <Image
             source={require("./assets/marketing/grassroots-match.jpg")}
@@ -2013,8 +2015,9 @@ function CommunityHome({
             )}
           </View>
         </View>
-        {onOpenTrain ? <SportsEntryCard onPress={onOpenTrain} /> : null}
+        <RankingsPreview teams={teams} team={team} leagues={leagues} />
         <ExploreMore />
+        {onOpenTrain ? <SportsEntryCard onPress={onOpenTrain} /> : null}
       </ScrollView>
       <CommunityMatchSheet match={match} close={() => setMatch(null)} />
     </>
@@ -12908,6 +12911,7 @@ function More({
   onStartDirectChat,
   onOpenPublicRoute,
 }) {
+  const { go } = useContext(SportContext);
   const [langOpen, setLangOpen] = useState(false);
   const [section, setSection] = useState(null);
   useEffect(() => {
@@ -13026,6 +13030,7 @@ function More({
       "Team chat, player chat and temporary game logistics",
     ],
     ["shield-outline", "Team", "Identity, staff, home ground and team record"],
+    ["shirt-outline", "Squad", "Your players and requests to join"],
     ["people-outline", "Players", "Registered squad members and free agents"],
     [
       "people-circle-outline",
@@ -13057,7 +13062,7 @@ function More({
       contentContainerStyle={{ paddingBottom: 24 }}
     >
       <BrandHeader title="MORE" />
-      <ModeSwitch mode="Coach" />
+      <ModeSwitch />
       <SwitchRows />
       <RoleBarSection />
       <LanguageSheet visible={langOpen} close={() => setLangOpen(false)} />
@@ -13066,7 +13071,9 @@ function More({
           <Pressable
             key={item[1]}
             onPress={() =>
-              item[1] === "Language and text size"
+              item[1] === "Squad"
+                ? go?.("Squad")
+                : item[1] === "Language and text size"
                 ? setLangOpen(true)
                 : item[1] === "Terms & Conditions"
                 ? onOpenPublicRoute("terms")
@@ -15784,10 +15791,18 @@ function RoleWorkspace({
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingBottom: 12 }}
         >
-          <RoleHeader role={role} title="Account & tools" />
-          <ModeSwitch mode={role} />
+          {explore.mode ? <RoleHeader role={role} title="Account & tools" /> : <BrandHeader title="MORE" />}
+          <ModeSwitch />
           <SwitchRows />
           <View style={s.communityListSection}>
+          <RoleAction
+            icon="chatbubbles-outline"
+            title="Chat"
+            copy="Your messages"
+            action={() => explore.go?.("Chat")}
+            label="OPEN"
+          />
+          {explore.mode ? (
           <RoleAction
             icon="person-circle-outline"
             title={`${role} profile`}
@@ -15795,6 +15810,7 @@ function RoleWorkspace({
             action={() => setDetail("profile")}
             label="OPEN"
           />
+          ) : null}
           {playerLike && MEDIA_UPLOADS_ENABLED ? (
             <>
               <RoleAction
@@ -15837,6 +15853,7 @@ function RoleWorkspace({
     );
   return (
     <ExploreHome
+      leagues={leagues}
       mode={role}
       team={team}
       teams={teams}
@@ -15907,6 +15924,9 @@ function App() {
   const [sportReady, setSportReady] = useState(false);
   const [sportPickerOpen, setSportPickerOpen] = useState(false);
   const [myPlace, setMyPlace] = useState(null);
+  // null: not chosen yet. A guest then has no role; an account keeps its own.
+  const [hasRole, setHasRole] = useState(null);
+  const [rankStart, setRankStart] = useState("Teams");
   const [placeAsked, setPlaceAsked] = useState(false);
   const [placePickerOpen, setPlacePickerOpen] = useState(false);
   const [placeFormOpen, setPlaceFormOpen] = useState(false);
@@ -15922,7 +15942,9 @@ function App() {
       AsyncStorage.getItem("grassroots.sport").catch(() => null),
       loadMyPlace(),
       AsyncStorage.getItem("grassroots.placeAsked").catch(() => null),
-    ]).then(([savedSport, savedPlace, asked]) => {
+      AsyncStorage.getItem("grassroots.hasRole").catch(() => null),
+    ]).then(([savedSport, savedPlace, asked, savedHasRole]) => {
+      if (savedHasRole) setHasRole(savedHasRole === "1");
       if (SPORT_KEYS.includes(savedSport)) setActiveSport(savedSport);
       setMyPlace(savedPlace || guessPlace());
       setPlaceAsked(Boolean(savedPlace) || asked === "1");
@@ -16534,7 +16556,8 @@ function App() {
   // Back goes to the last tab, then Home, instead of leaving the app.
   const tabNow = useRef(tab);
   tabNow.current = tab;
-  const openTab = useCallback((next) => {
+  const openTab = useCallback((next, part) => {
+    if (next === "Rankings") setRankStart(part || "Teams");
     const current = tabNow.current;
     setVisit((count) => count + 1);
       if (current !== next) {
@@ -16652,6 +16675,8 @@ function App() {
   };
   const enterAccount = (session, options) => {
     setAuthSession(session);
+    setHasRole(true);
+    AsyncStorage.setItem("grassroots.hasRole", "1").catch(() => {});
     setUserRole(session.user.role);
     setTab("Home");
     setAuthOpen(false);
@@ -16682,6 +16707,7 @@ function App() {
       />
     );
   const sportKind = sportInfo(activeSport).kind;
+  const roleNow = (hasRole ?? authSession.type === "account") ? userRole : null;
   const closePlacePicker = () => {
     setPlaceAsked(true);
     AsyncStorage.setItem("grassroots.placeAsked", "1").catch(() => {});
@@ -16702,7 +16728,17 @@ function App() {
       />
     );
   // Play, run a team or referee: change at any time, signed in or not.
+  const rememberRole = (value) => {
+    setHasRole(value);
+    AsyncStorage.setItem("grassroots.hasRole", value ? "1" : "0").catch(() => {});
+  };
+  const leaveMode = () => {
+    rememberRole(false);
+    setUserRole("Player");
+    openTab("Home");
+  };
   const changeMode = async (role, nextTab = "Home") => {
+    rememberRole(true);
     setUserRole(role);
     openTab(nextTab);
     if (authSession.type !== "account") return;
@@ -16815,29 +16851,17 @@ function App() {
       ],
     );
   };
-  const coachNav = [
+  // The same five tabs for everyone; Rankings never moves.
+  const teamNav = [
+    ["Rankings", "podium-outline"],
     ["Teams", "shield-outline"],
-    ["Matches", "calendar-outline"],
     ["Home", "home"],
-    ["Squad", "shirt-outline"],
+    ["Matches", "calendar-outline"],
     ["More", "ellipsis-horizontal"],
   ];
-  const roleNav = {
-    Player: [
-      ["Matches", "calendar-outline"],
-      ["Teams", "shield-outline"],
-      ["Home", "home"],
-        ["Chat", "chatbubbles-outline"],
-      ["More", "ellipsis-horizontal"],
-    ],
-    Referee: [
-      ["Appointments", "flag-outline", "Requests"],
-      ["Matches", "calendar-outline"],
-      ["Home", "home"],
-        ["Profile", "person-outline"],
-      ["More", "ellipsis-horizontal"],
-    ],
-  };
+  const refereeNav = teamNav.map((item) =>
+    item[0] === "Teams" ? ["Appointments", "flag-outline", "Requests"] : item,
+  );
   const facetNav = [
     sportKind === "partner"
       ? ["Partners", "people-outline"]
@@ -16850,9 +16874,9 @@ function App() {
   const navItems =
     sportKind !== "team"
       ? facetNav
-      : userRole === "Coach"
-        ? coachNav
-        : roleNav[userRole] || roleNav.Player;
+      : roleNow === "Referee"
+        ? refereeNav
+        : teamNav;
   const accountRolesRaw = (
     authSession.type === "account"
       ? authSession.user.roles || [authSession.user.role]
@@ -17079,7 +17103,7 @@ function App() {
   const startDirectChat = async (profile) => {
     await ensureDirectConversation(currentUid, profile);
     setConversations(await loadConversations(currentUid, activeTeam?.id));
-    setTab(userRole === "Player" ? "Chat" : "Home");
+    setTab(userRole === "Coach" ? "Home" : "Chat");
     return profile;
   };
   const removePlayer = async (profile) => {
@@ -17566,7 +17590,7 @@ function App() {
     runSingleFlight(
       `create-league:${currentUid}:${values.name?.trim().toLowerCase()}`,
       async () => {
-        const league = await createLeagueRecord(currentUid, activeTeam, values);
+        const league = await createLeagueRecord(currentUid, activeTeam, { ...values, sport: activeSport });
         if (values.invitedUserIds?.length) {
           await createNotifications(
             values.invitedUserIds,
@@ -17621,12 +17645,31 @@ function App() {
   );
   const facetTeam =
     activeTeam && sportOf(activeTeam) === activeSport ? activeTeam : null;
+  const sportLeagues = leagues.filter((item) => sportOf(item) === activeSport);
+  const rankingsScreen = (
+    <RankingsScreen
+      start={rankStart}
+      team={facetTeam}
+      teams={sportTeams}
+      leagues={sportLeagues}
+      matches={confirmedMatches}
+      publicProfiles={activeSport === DEFAULT_SPORT ? publicProfiles : []}
+      currentUid={currentUid}
+      guest={authSession.type === "guest"}
+      onNeedAccount={() => setAuthOpen(true)}
+      onJoinLeague={joinLeague}
+      onCreateLeague={createLeague}
+      notifications={notifications}
+    />
+  );
   const facetTabs =
     sportKind === "team" ? ["Coaches"] : ["Home", "Partners", "Groups", "Coaches"];
   const workspaceRole = sportKind === "team" ? userRole : "Player";
   const screens =
     userRole === "Coach" && sportKind === "team"
       ? {
+          Rankings: rankingsScreen,
+
           Teams: (
             <Community
               startFinder={teamFinderRequested}
@@ -17677,6 +17720,7 @@ function App() {
               onOpenTrain={() => setTab("Coaches")}
               teams={sportTeams}
               classes={classes}
+              leagues={sportLeagues}
               team={facetTeam}
               onOpenTeam={() => setTab("Teams")}
               onFindFriendly={() => {
@@ -17764,7 +17808,9 @@ function App() {
         }
       : {
           [tab]:
-            facetTabs.includes(tab) ? (
+            tab === "Rankings" ? (
+              rankingsScreen
+            ) : facetTabs.includes(tab) ? (
               facetScreen(tab)
             ) : tab === "Teams" ? (
               <TeamHub
@@ -17796,7 +17842,7 @@ function App() {
                 team={facetTeam}
                 notifications={notifications}
                 onClearNotification={dismissNotification}
-                leagues={leagues}
+                leagues={sportLeagues}
                 onStartDirectChat={startDirectChat}
                 onOpenPublicRoute={openPublicRoute}
                 matchReviews={matchReviews}
@@ -17817,6 +17863,8 @@ function App() {
     openPlace: () => setPlacePickerOpen(true),
     go: openTab,
     changeMode,
+    leaveMode,
+    mode: roleNow,
     startTeam: () => changeMode("Coach", "Teams"),
     grounds: communityGrounds,
     addPlace: () =>
@@ -17849,14 +17897,14 @@ function App() {
         <View style={s.guestBar}>
           <View style={s.guestBarIdentity}>
             <Ionicons name="sparkles-outline" size={16} color={C.gold} />
-            <AppText style={s.guestBarText} numberOfLines={1}>You are looking around</AppText>
+            <AppText style={s.guestBarText} numberOfLines={1}>Join free and get on the table</AppText>
           </View>
           <Pressable
             onPress={() => setAuthOpen(true)}
             style={s.guestBarButton}
             accessibilityLabel="Create an account to save your progress"
           >
-            <AppText style={s.guestBarButtonText}>Join free</AppText>
+            <AppText style={s.guestBarButtonText}>Join</AppText>
           </Pressable>
         </View>
       ) : null}
@@ -19115,31 +19163,318 @@ function WelcomeScreen({ wide, onLookAround, onJoin, onSignIn, onOpenPublicRoute
 }
 
 // ---- Explore: the first page for anyone without a team ----
+// ---- Rankings: open to everyone, with or without a role ----
+const pointsOrder = (first, second) => {
+  const a = first.stats;
+  const b = second.stats;
+  const n = (value) => Number(value || 0);
+  return (
+    n(b.points) - n(a.points) ||
+    n(b.goalsFor) - n(b.goalsAgainst) - (n(a.goalsFor) - n(a.goalsAgainst)) ||
+    n(b.goalsFor) - n(a.goalsFor) ||
+    n(b.matches) - n(a.matches) ||
+    String(first.team.name).localeCompare(String(second.team.name))
+  );
+};
+const rankTeams = (teams, statsOf) =>
+  teams.map((team) => ({ team, stats: statsOf(team) || {} })).sort(pointsOrder);
+const inTown = (area, place) => Boolean(place) && prioritizeByLocation([{ area }], placeLabel(place)).length > 0;
+const inCountry = (item, place) => {
+  const country = String(item.location?.country || String(item.area || "").split(",").pop() || "").trim().toLowerCase();
+  return country === String(place?.country || "").toLowerCase();
+};
+const MEDALS = ["#E5B611", "#B9C0CC", "#C98B52"];
+
+function RankRow({ position, team, stats = {}, mine, onPress }) {
+  const n = (value) => Number(value || 0);
+  const gap = n(stats.goalsFor) - n(stats.goalsAgainst);
+  const medal = n(stats.matches) ? MEDALS[position - 1] : null;
+  return (
+    <Pressable onPress={onPress} disabled={!onPress} style={[rk.row, mine && rk.rowMine]} accessibilityRole="button" accessibilityLabel={`${position}. ${team.name}, ${n(stats.points)} points`}>
+      <View style={[rk.pos, medal && { backgroundColor: medal }]}><AppText style={rk.posText} maxSize={16}>{position}</AppText></View>
+      <CrestPreview shape={team.crest?.shape || 0} color={team.crest?.color || C.red} label={team.crest?.label || initials(team.name)} small />
+      <View style={{ flex: 1 }}>
+        <AppText style={rk.name} numberOfLines={2}>{team.name}</AppText>
+        <AppText style={rk.sub} numberOfLines={1}>{mine ? "Your team" : String(team.area || "").split(",")[0]}</AppText>
+      </View>
+      <AppText style={rk.cell} maxSize={16}>{n(stats.matches)}</AppText>
+      <AppText style={rk.cell} maxSize={16}>{gap > 0 ? `+${gap}` : gap}</AppText>
+      <AppText style={rk.points} maxSize={18}>{n(stats.points)}</AppText>
+    </Pressable>
+  );
+}
+
+const RankHead = () => (
+  <View style={rk.head}>
+    <AppText style={[rk.headText, { flex: 1 }]} maxSize={15}>Team</AppText>
+    <AppText style={[rk.headText, rk.headCell]} maxSize={15}>Pl</AppText>
+    <AppText style={[rk.headText, rk.headCell]} maxSize={15}>GD</AppText>
+    <AppText style={[rk.headText, rk.headCell]} maxSize={15}>Pts</AppText>
+  </View>
+);
+
+// A free place on the table. Nothing is made up: it says it is empty.
+const OpenRow = ({ position, onPress }) => (
+  <Pressable onPress={onPress} style={rk.row} accessibilityRole="button" accessibilityLabel={`Place ${position} is open. Start a team`}>
+    <View style={[rk.pos, rk.posOpen]}><AppText style={rk.posText} maxSize={16}>{position}</AppText></View>
+    <AppText style={rk.open}>Open place</AppText>
+    <Ionicons name="add" size={22} color={C.red} />
+  </Pressable>
+);
+
+// Top of the table on every team sport's Home.
+function RankingsPreview({ teams = [], team, leagues = [] }) {
+  const { place, sport, go, startTeam } = useContext(SportContext);
+  const known = place && !place.guess;
+  const local = known ? teams.filter((item) => inTown(item.area, place)) : [];
+  const pool = local.length ? local : teams;
+  const table = rankTeams(pool, (item) => item.stats);
+  const shown = table.slice(0, 5);
+  const mine = team ? table.findIndex((entry) => entry.team.id === team.id) : -1;
+  const label = sportInfo(sport || DEFAULT_SPORT).label;
+  return (
+    <View style={ex.section}>
+      <View style={rk.titleRow}>
+        <AppText style={[ex.sectionTitle, { flex: 1 }]}>{known && (local.length || !teams.length) ? `${label} rankings in ${place.city}` : `${label} rankings`}</AppText>
+        <Pressable onPress={() => go?.("Rankings")} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>See all</AppText></Pressable>
+      </View>
+      <View style={rk.card}>
+        <RankHead />
+        {shown.map((entry, index) => (
+          <RankRow key={entry.team.id} position={index + 1} team={entry.team} stats={entry.stats} mine={entry.team.id === team?.id} onPress={() => go?.("Rankings")} />
+        ))}
+        {mine > 4 ? <RankRow position={mine + 1} team={table[mine].team} stats={table[mine].stats} mine onPress={() => go?.("Rankings")} /> : null}
+        {Array.from({ length: Math.max(0, 3 - shown.length) }, (_, i) => (
+          <OpenRow key={`open-${i}`} position={shown.length + i + 1} onPress={startTeam} />
+        ))}
+      </View>
+      <Pressable onPress={() => go?.("Rankings", "Leagues")} style={ex.placeRow} accessibilityRole="button">
+        <View style={ex.pin}><Ionicons name="trophy-outline" size={20} color={C.redDark} /></View>
+        <View style={{ flex: 1 }}>
+          <AppText style={ex.placeName}>{leagues.length ? `${leagues.length} ${leagues.length === 1 ? "league" : "leagues"} to follow` : "Leagues and tournaments"}</AppText>
+          <AppText style={ex.placeSub}>{leagues.length ? "See the tables, or join one" : "Start the first one"}</AppText>
+        </View>
+        <Ionicons name="chevron-forward" size={20} color={C.muted} />
+      </Pressable>
+    </View>
+  );
+}
+
+const PLAYER_BOARDS = [["Goals", "goals"], ["Assists", "assists"], ["Matches", "appearances"]];
+
+function RankingsScreen({ start, team, teams = [], leagues = [], matches = [], publicProfiles = [], currentUid, guest, onNeedAccount, onJoinLeague, onCreateLeague, notifications = [] }) {
+  const { place, openPlace, sport, startTeam } = useContext(SportContext);
+  const known = Boolean(place && !place.guess);
+  const [view, setView] = useState(start || "Teams");
+  const [board, setBoard] = useState("goals");
+  const [teamOpen, setTeamOpen] = useState(null);
+  const [leagueOpen, setLeagueOpen] = useState(null);
+  const [manage, setManage] = useState(null);
+  const townTeams = known ? teams.filter((item) => inTown(item.area, place)) : [];
+  const countryTeams = known ? teams.filter((item) => inCountry(item, place)) : [];
+  const [scope, setScope] = useState(known && (townTeams.length || !teams.length) ? "town" : "all");
+  const info = sportInfo(sport || DEFAULT_SPORT);
+  const everyTeam = [...new Map([...teams, team].filter(Boolean).map((item) => [item.id, item])).values()];
+  const pool = !known || scope === "all" ? everyTeam : scope === "town" ? townTeams : countryTeams;
+  const table = rankTeams(pool, (item) => item.stats);
+
+  if (manage === "Create League")
+    return <CreateLeagueScreen close={() => setManage(null)} onCreateLeague={onCreateLeague} publicProfiles={publicProfiles} team={team} />;
+  if (manage === "Leagues")
+    return (
+      <MoreDetail section="Leagues" close={() => setManage(null)} navigate={setManage} role="Coach" team={team} publicProfiles={publicProfiles} leagues={leagues} onJoinLeague={onJoinLeague} currentUid={currentUid} teams={everyTeam} matches={matches} />
+    );
+  if (teamOpen)
+    return (
+      <ScrollView contentContainerStyle={{ paddingBottom: 32 }}>
+        <View style={s.subHeader}>
+          <Pressable onPress={() => setTeamOpen(null)} accessibilityRole="button" accessibilityLabel="Back to rankings" hitSlop={12}><Ionicons name="arrow-back" size={25} color={C.ink} /></Pressable>
+          <View style={{ flex: 1, marginLeft: 14 }}>
+            <AppText style={s.headerTitle}>{teamOpen.name}</AppText>
+            <AppText style={s.headerSub}>{teamOpen.area}</AppText>
+          </View>
+        </View>
+        <View style={[ex.page, { paddingHorizontal: 16 }]}><PublicTeamStatsProfile team={teamOpen} matches={matches} leagues={leagues} period="All time" /></View>
+      </ScrollView>
+    );
+  if (leagueOpen) {
+    const joined = everyTeam.filter((item) => leagueOpen.teamIds?.includes(item.id));
+    const played = competitionStandings(joined, matches.filter((match) => match.competitionId === leagueOpen.id));
+    const live = played.some((entry) => entry.played);
+    const rows = live
+      ? played.map((entry) => ({ team: entry.team, stats: { ...entry, matches: entry.played } }))
+      : rankTeams(joined, (item) => item.statsByCompetition?.[`competition_${leagueOpen.id}`]);
+    const full = joined.length >= Number(leagueOpen.maxTeams || Infinity);
+    const inIt = team && leagueOpen.teamIds?.includes(team.id);
+    return (
+      <ScrollView contentContainerStyle={{ paddingBottom: 32 }}>
+        <View style={s.subHeader}>
+          <Pressable onPress={() => setLeagueOpen(null)} accessibilityRole="button" accessibilityLabel="Back to leagues" hitSlop={12}><Ionicons name="arrow-back" size={25} color={C.ink} /></Pressable>
+          <View style={{ flex: 1, marginLeft: 14 }}>
+            <AppText style={s.headerTitle}>{leagueOpen.name}</AppText>
+            <AppText style={s.headerSub}>{leagueOpen.competitionType || "Round robin"}</AppText>
+          </View>
+        </View>
+        <View style={[ex.page, ex.section]}>
+          <View style={rk.card}>
+            <RankHead />
+            {rows.map((entry, index) => <RankRow key={entry.team.id} position={index + 1} team={entry.team} stats={entry.stats} mine={entry.team.id === team?.id} onPress={() => setTeamOpen(entry.team)} />)}
+            {!rows.length ? <AppText style={[ex.hint, { padding: 16 }]}>No teams have joined yet.</AppText> : null}
+          </View>
+          <AppText style={ex.hint}>{joined.length} of {leagueOpen.maxTeams || "any number of"} teams{leagueOpen.joiningFee ? ` · $${leagueOpen.joiningFee} to join` : ""}</AppText>
+          {inIt ? null : full ? <AppText style={ex.hint}>This league is full.</AppText> : (
+            <MotionPressable style={ex.bigBtn} onPress={() => (guest ? onNeedAccount() : team ? setManage("Leagues") : startTeam())} accessibilityRole="button">
+              <AppText style={ex.bigBtnText}>{team ? "Join this league" : "Start a team to join"}</AppText>
+            </MotionPressable>
+          )}
+        </View>
+      </ScrollView>
+    );
+  }
+  const chips = (options, value, onChange) => (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={ex.bleed} contentContainerStyle={ex.sportsRow}>
+      {options.map(([key, label]) => (
+        <Pressable key={key} onPress={() => onChange(key)} style={[ex.chip, value === key && ex.chipOn]} accessibilityRole="radio" accessibilityState={{ checked: value === key }}>
+          <AppText style={[ex.chipText, value === key && ex.chipTextOn]} maxSize={17}>{label}</AppText>
+        </Pressable>
+      ))}
+    </ScrollView>
+  );
+  const scopes = known ? chips([["town", place.city], ["country", place.country], ["all", "Everywhere"]], scope, setScope) : (
+    <Pressable onPress={openPlace} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>Set your town to see local rankings</AppText></Pressable>
+  );
+  const players = publicProfiles
+    .filter((profile) => profile.role === "Player" && (!known || scope === "all" || (scope === "town" ? inTown(profile.area, place) : inCountry(profile, place))))
+    .map((profile) => ({ profile, value: Number(playerStatsForPeriod(profile, "All time")[board] || 0) }))
+    .filter((entry) => entry.value > 0)
+    .sort((a, b) => b.value - a.value)
+    .slice(0, 50);
+  return (
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 32 }}>
+      <BrandHeader title="RANKINGS" notificationCount={notifications.filter((item) => !item.read).length} />
+      <View style={ex.page}>
+        <View style={ex.modes} accessibilityRole="tablist">
+          {["Teams", "Players", "Leagues"].map((name) => (
+            <Pressable key={name} onPress={() => setView(name)} style={[ex.mode, view === name && ex.modeOn]} accessibilityRole="tab" accessibilityState={{ selected: view === name }}>
+              <AppText style={[ex.modeText, view === name && ex.modeTextOn]} maxSize={17}>{name}</AppText>
+            </Pressable>
+          ))}
+        </View>
+        <View style={ex.section}>
+          {view === "Teams" ? (
+            <>
+              {scopes}
+              <View style={rk.card}>
+                <RankHead />
+                {table.map((entry, index) => <RankRow key={entry.team.id} position={index + 1} team={entry.team} stats={entry.stats} mine={entry.team.id === team?.id} onPress={() => setTeamOpen(entry.team)} />)}
+                {Array.from({ length: Math.max(0, 5 - table.length) }, (_, i) => <OpenRow key={`open-${i}`} position={table.length + i + 1} onPress={startTeam} />)}
+              </View>
+              <AppText style={ex.hint}>Win 3 points. Draw 1. Both teams must confirm the score.</AppText>
+              {!team ? (
+                <MotionPressable style={ex.bigBtn} onPress={startTeam} accessibilityRole="button"><AppText style={ex.bigBtnText}>Get your team on the table</AppText></MotionPressable>
+              ) : null}
+            </>
+          ) : view === "Players" ? (
+            <>
+              {scopes}
+              {chips(PLAYER_BOARDS.map(([label, key]) => [key, label]), board, setBoard)}
+              <View style={rk.card}>
+                {players.map(({ profile, value }, index) => (
+                  <View key={profile.id} style={rk.row}>
+                    <View style={[rk.pos, MEDALS[index] && { backgroundColor: MEDALS[index] }]}><AppText style={rk.posText} maxSize={16}>{index + 1}</AppText></View>
+                    <View style={{ flex: 1 }}>
+                      <AppText style={rk.name} numberOfLines={1}>{profile.displayName || profile.name || "Player"}</AppText>
+                      <AppText style={rk.sub} numberOfLines={1}>{String(profile.area || "").split(",")[0]}</AppText>
+                    </View>
+                    <AppText style={rk.points} maxSize={18}>{value}</AppText>
+                  </View>
+                ))}
+                {!players.length ? <AppText style={[ex.hint, { padding: 16 }]}>Nobody has {board === "appearances" ? "a confirmed match" : `any ${board}`} here yet. The first name goes to the top.</AppText> : null}
+              </View>
+            </>
+          ) : (
+            <>
+              {leagues.map((league) => {
+                const count = new Set(league.teamIds || []).size;
+                return (
+                  <Pressable key={league.id} style={ex.placeRow} onPress={() => setLeagueOpen(league)} accessibilityRole="button">
+                    <View style={ex.pin}><Ionicons name="trophy-outline" size={20} color={C.redDark} /></View>
+                    <View style={{ flex: 1 }}>
+                      <AppText style={ex.placeName} numberOfLines={2}>{league.name}</AppText>
+                      <AppText style={ex.placeSub}>{count}{league.maxTeams ? ` of ${league.maxTeams}` : ""} teams{league.joiningFee ? ` · $${league.joiningFee}` : " · Free"}</AppText>
+                    </View>
+                    <Ionicons name="chevron-forward" size={20} color={C.muted} />
+                  </Pressable>
+                );
+              })}
+              {!leagues.length ? <AppText style={ex.hint}>No {info.label.toLowerCase()} leagues yet. Start the first one and invite teams.</AppText> : null}
+              <MotionPressable style={ex.bigBtn} onPress={() => (guest ? onNeedAccount() : setManage("Create League"))} accessibilityRole="button">
+                <Ionicons name="add" size={22} color={C.redDark} />
+                <AppText style={ex.bigBtnText}>Start a league or tournament</AppText>
+              </MotionPressable>
+            </>
+          )}
+        </View>
+      </View>
+    </ScrollView>
+  );
+}
+
+const rk = StyleSheet.create({
+  titleRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  card: { borderRadius: 18, overflow: "hidden", backgroundColor: C.white, borderWidth: 1, borderColor: C.line },
+  head: { flexDirection: "row", alignItems: "center", paddingHorizontal: 14, minHeight: 38, backgroundColor: C.redDark },
+  headText: { color: C.white, fontSize: 14, fontFamily: F.bold },
+  headCell: { width: 34, textAlign: "center" },
+  row: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 62, paddingHorizontal: 11, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: "#EDE9DE" },
+  rowMine: { backgroundColor: "#FFF6D9" },
+  pos: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: "#EEF2FB" },
+  posOpen: { backgroundColor: "transparent", borderWidth: 1.5, borderColor: C.line, borderStyle: "dashed" },
+  posText: { fontSize: 15, fontFamily: F.black, color: C.redDark },
+  name: { fontSize: 15, lineHeight: 19, fontFamily: F.bold, color: C.ink },
+  sub: { fontSize: 14, fontFamily: F.medium, color: C.muted },
+  cell: { width: 26, textAlign: "center", fontSize: 15, fontFamily: F.medium, color: C.muted },
+  points: { minWidth: 32, textAlign: "center", fontSize: 18, fontFamily: F.black, color: C.redDark },
+  open: { flex: 1, fontSize: 16, fontFamily: F.medium, color: C.muted },
+});
+
 const MODES = [
   ["Player", "Play"],
   ["Coach", "Run a team"],
   ["Referee", "Referee"],
 ];
 
-function ModeSwitch({ mode }) {
-  const { changeMode, sport } = useContext(SportContext);
+const MODE_NOW = { Player: "You are here as a player.", Coach: "You are here to run a team.", Referee: "You are here as a referee." };
+function ModeSwitch() {
+  const { changeMode, leaveMode, mode, sport } = useContext(SportContext);
   if (!changeMode || sportInfo(sport).kind !== "team") return null;
   return (
-    <View style={ex.modes} accessibilityRole="tablist">
-      {MODES.map(([role, label]) => {
-        const on = role === mode;
-        return (
-          <Pressable
-            key={role}
-            onPress={() => !on && changeMode(role)}
-            style={[ex.mode, on && ex.modeOn]}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: on }}
-          >
-            <AppText style={[ex.modeText, on && ex.modeTextOn]} maxSize={17} numberOfLines={1}>{label}</AppText>
+    <View>
+      <View style={ex.modes} accessibilityRole="tablist">
+        {MODES.map(([role, label]) => {
+          const on = role === mode;
+          return (
+            <Pressable
+              key={role}
+              onPress={() => (on ? leaveMode() : changeMode(role))}
+              style={[ex.mode, on && ex.modeOn]}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: on }}
+            >
+              <AppText style={[ex.modeText, on && ex.modeTextOn]} maxSize={17} numberOfLines={1}>{label}</AppText>
+            </Pressable>
+          );
+        })}
+      </View>
+      {mode ? (
+        <View style={ex.modeLine}>
+          <AppText style={ex.placeSub}>{MODE_NOW[mode]}</AppText>
+          <Pressable onPress={leaveMode} style={ex.modeLeave} accessibilityRole="button">
+            <Ionicons name="close-circle" size={18} color={C.red} />
+            <AppText style={ex.linkText}>Leave role</AppText>
           </Pressable>
-        );
-      })}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -19533,8 +19868,9 @@ function ExploreHome({
   onNotifications,
   onAddAppearance,
   onToggleAvailability,
+  leagues = [],
 }) {
-  const { sport, place, openPlace, go, startTeam } = useContext(SportContext);
+  const { sport, place, openPlace, go, startTeam, mode: roleNow } = useContext(SportContext);
   const { width } = useWindowDimensions();
   const info = sportInfo(sport || DEFAULT_SPORT);
   const known = place && !place.guess;
@@ -19543,6 +19879,12 @@ function ExploreHome({
   const sportClasses = classes.filter((item) => item.sport === info.key);
   const played = Number(data?.appearances || 0);
   const hero = {
+    None: {
+      photo: require("./assets/marketing/grassroots-match.jpg"),
+      title: "Who is the best team around you?",
+      primary: ["See rankings", () => go("Rankings")],
+      secondary: ["Start a team", startTeam],
+    },
     Player: {
       photo: require("./assets/marketing/grassroots-match.jpg"),
       title: team ? `Ready for ${team.name}?` : "Find a team to play for",
@@ -19563,7 +19905,7 @@ function ExploreHome({
         ? [data?.availability ? "Pause requests" : "Accept requests", onToggleAvailability]
         : null,
     },
-  }[mode] || {};
+  }[roleNow || "None"] || {};
   return (
     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 32 }}>
       <BrandHeader
@@ -19572,9 +19914,9 @@ function ExploreHome({
         onNotifications={onNotifications}
       />
       <View style={ex.page}>
-      <ModeSwitch mode={mode} />
+      {roleNow ? <ModeSwitch /> : null}
       <View style={ex.hero}>
-        <Image source={hero.photo} style={[ex.heroPhoto, width > 640 && { height: 300 }]} resizeMode="cover" accessible={false} />
+        <Image source={hero.photo} style={[ex.heroPhoto, !roleNow && { height: 116 }, width > 640 && { height: 260 }]} resizeMode="cover" accessible={false} />
         <View style={ex.heroBody}>
           <Pressable onPress={openPlace} style={ex.where} accessibilityRole="button" accessibilityLabel={known ? `Near ${place.city}. Change town` : "Set your town"} hitSlop={8}>
             <Ionicons name="location" size={16} color={C.gold} />
@@ -19595,6 +19937,7 @@ function ExploreHome({
         </View>
       </View>
 
+      <RankingsPreview teams={teams} team={team} leagues={leagues} />
       <MakeGameCard />
       <View style={ex.section}>
         <AppText style={ex.sectionTitle}>{known ? `${info.label} teams near ${place.city}` : `${info.label} teams`}</AppText>
@@ -19631,7 +19974,7 @@ function ExploreHome({
           </View>
           <Ionicons name="chevron-forward" size={20} color={C.muted} />
         </Pressable>
-        {mode === "Player" && onAddAppearance ? (
+        {roleNow === "Player" && onAddAppearance ? (
           <Pressable style={ex.placeRow} onPress={onAddAppearance} accessibilityRole="button">
             <View style={ex.pin}><Ionicons name="stats-chart-outline" size={20} color={C.redDark} /></View>
             <View style={{ flex: 1 }}>
@@ -19642,6 +19985,12 @@ function ExploreHome({
           </Pressable>
         ) : null}
       </View>
+      {!roleNow ? (
+        <View>
+          <View style={ex.section}><AppText style={ex.sectionTitle}>Take part</AppText></View>
+          <ModeSwitch />
+        </View>
+      ) : null}
       <OtherSports />
       </View>
     </ScrollView>
@@ -19686,6 +20035,8 @@ const ex = StyleSheet.create({
   modeOn: { backgroundColor: C.redDark },
   modeText: { fontSize: 15, fontFamily: F.bold, color: C.redDark },
   modeTextOn: { color: C.white },
+  modeLine: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: 12, paddingHorizontal: 18 },
+  modeLeave: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 44 },
   switchRows: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 18, gap: 8 },
   startRow: { marginBottom: 14 },
   hero: { marginHorizontal: 16, marginTop: 14, borderRadius: 20, overflow: "hidden", backgroundColor: C.redDark },
