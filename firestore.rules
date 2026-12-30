@@ -34,6 +34,38 @@ service cloud.firestore {
         && textOk("teamName", 60) && textOk("displayName", 80);
     }
 
+    // ---- Checks an attacker cannot skip by writing straight to the database ----
+    function before(field, none) { return resource.data.get(field, none); }
+    function changed() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+    function sameOwner() {
+      return request.resource.data.ownerId == resource.data.ownerId;
+    }
+    function teamData(teamId) {
+      return get(/databases/$(database)/documents/teams/$(teamId)).data;
+    }
+    // Owner, admin, coach or captain.
+    function runs(teamId) {
+      return signedIn() && (
+        request.auth.uid == teamData(teamId).ownerId
+        || request.auth.uid in teamData(teamId).get("adminIds", [])
+        || request.auth.uid in teamData(teamId).get("coachIds", [])
+        || request.auth.uid in teamData(teamId).get("captainIds", [])
+      );
+    }
+    function peopleOf(teamId) {
+      return teamData(teamId).get("memberIds", []).concat([teamData(teamId).ownerId])
+        .concat(teamData(teamId).get("adminIds", []))
+        .concat(teamData(teamId).get("coachIds", []))
+        .concat(teamData(teamId).get("captainIds", []));
+    }
+    function isMinor(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid))
+        && get(/databases/$(database)/documents/users/$(uid)).data
+          .get("agreed", {}).get("age", "") in ["13-17", "under13"];
+    }
+
     function teamAdmin(teamId) {
       return signedIn()
         && exists(/databases/$(database)/documents/teams/$(teamId))
@@ -91,24 +123,42 @@ service cloud.firestore {
         );
     }
 
+    function numberIn(data, field) {
+      return data.get(field, 0);
+    }
+    // A team's record moves only in the same step in which the other team
+    // confirms a real result, and only by exactly what that result is worth.
     function verifiedMatchStatsUpdate(teamId) {
+      let id = request.resource.data.lastStatsMatchId;
+      let was = get(/databases/$(database)/documents/matches/$(id)).data;
+      let now = getAfter(/databases/$(database)/documents/matches/$(id)).data;
+      let home = int(was.get("result", {}).get("homeScore", 0));
+      let away = int(was.get("result", {}).get("awayScore", 0));
+      let mine = teamId == was.homeTeamId ? home : away;
+      let theirs = teamId == was.homeTeamId ? away : home;
+      let worth = mine > theirs ? 3 : (mine == theirs ? 1 : 0);
+      let old = resource.data.get("stats", {});
+      let next = request.resource.data.stats;
       return signedIn()
-        && request.resource.data.lastStatsMatchId is string
-        && getAfter(
-          /databases/$(database)/documents/matches/$(request.resource.data.lastStatsMatchId)
-        ).data.status == "completed"
-        && request.auth.uid in getAfter(
-          /databases/$(database)/documents/matches/$(request.resource.data.lastStatsMatchId)
-        ).data.participantUserIds
-        && teamId in getAfter(
-          /databases/$(database)/documents/matches/$(request.resource.data.lastStatsMatchId)
-        ).data.participantTeamIds
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          "stats",
-          "statsByCompetition",
-          "lastStatsMatchId",
-          "updatedAt"
-        ]);
+        && was.get("statsApplied", false) != true
+        && now.statsApplied == true
+        && now.status == "completed"
+        && request.auth.uid in was.participantUserIds
+        && teamId in was.participantTeamIds
+        && changed().hasOnly(["stats", "statsByCompetition", "lastStatsMatchId", "updatedAt"])
+        && next.matches == numberIn(old, "matches") + 1
+        && next.points == numberIn(old, "points") + worth
+        && next.goalsFor == numberIn(old, "goalsFor") + mine
+        && next.goalsAgainst == numberIn(old, "goalsAgainst") + theirs
+        && next.rankingScore <= numberIn(old, "rankingScore") + worth * 2
+        && next.get("tournamentsWon", 0) == numberIn(old, "tournamentsWon")
+        && next.get("players", 0) == numberIn(old, "players");
+    }
+    // Admins look after their team, never its results.
+    function recordUntouched() {
+      return !changed().hasAny(["statsByCompetition", "lastStatsMatchId", "ownerId"])
+        && request.resource.data.get("stats", {})
+          .diff(resource.data.get("stats", {})).affectedKeys().hasOnly(["players"]);
     }
 
     function leagueAdmin(leagueId) {
@@ -142,8 +192,15 @@ service cloud.firestore {
     }
 
     match /users/{uid} {
-      allow create: if isOwner(uid);
-      allow read, update, delete: if isOwner(uid);
+      allow create: if isOwner(uid) && fieldsAtMost(60) && textOk("displayName", 80);
+      allow read, delete: if isOwner(uid);
+      allow update: if isOwner(uid) && fieldsAtMost(60) && textOk("displayName", 80)
+        && (
+          !(resource.data.get("agreed", {}).get("age", "") in ["13-17", "under13"])
+          || request.resource.data.get("agreed", {}).get("age", "")
+            == resource.data.agreed.age
+          || request.time > resource.data.agreed.at + duration.value(300, "d")
+        );
 
       match /private/{documentId} {
         allow read, write: if isOwner(uid);
@@ -170,7 +227,7 @@ service cloud.firestore {
         && resource.data.ownerId == request.auth.uid
         && (
           request.method == "delete"
-          || profileTextOk() && !request.resource.data.keys().hasAny([
+          || sameOwner() && profileTextOk() && !request.resource.data.keys().hasAny([
             "phone",
             "phoneNumber",
             "email",
@@ -192,8 +249,13 @@ service cloud.firestore {
         && request.auth.uid in request.resource.data.memberIds
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0
+        && request.resource.data.get("stats", {}).get("matches", 0) == 0
+        && request.resource.data.get("stats", {}).get("points", 0) == 0
+        && request.resource.data.get("stats", {}).get("rankingScore", 0) == 0
+        && request.resource.data.get("stats", {}).get("tournamentsWon", 0) == 0
+        && request.resource.data.get("statsByCompetition", {}).keys().size() == 0
         && teamTextOk();
-      allow update: if (teamAdmin(teamId) && teamTextOk())
+      allow update: if (teamAdmin(teamId) && teamTextOk() && recordUntouched())
         || verifiedMatchStatsUpdate(teamId);
       allow delete: if teamAdmin(teamId);
     }
@@ -206,7 +268,10 @@ service cloud.firestore {
         );
       allow create: if signedIn()
         && teamAdminAfter(request.resource.data.teamId);
-      allow update, delete: if teamManager(resource.data.teamId)
+      allow update: if teamManager(resource.data.teamId)
+        && request.resource.data.teamId == resource.data.teamId
+        && request.resource.data.userId == resource.data.userId;
+      allow delete: if teamManager(resource.data.teamId)
         || isOwner(resource.data.userId);
     }
 
@@ -219,47 +284,185 @@ service cloud.firestore {
     }
 
     match /matchRequests/{requestId} {
-      allow read: if signedIn()
-        && (
-          isOwner(resource.data.ownerId)
-          || request.auth.uid in resource.data.recipientUserIds
-        );
+      function part() {
+        return signedIn()
+          && (isOwner(resource.data.ownerId) || request.auth.uid in resource.data.recipientUserIds);
+      }
+      function sizeOk() {
+        return fieldsAtMost(30)
+          && request.resource.data.recipientUserIds is list
+          && request.resource.data.recipientUserIds.size() <= 40
+          && textOk("senderTeamName", 60) && textOk("recipientTeamName", 60);
+      }
+      // The same two teams, even when a suggested change swaps who asks whom.
+      function sameTeams() {
+        return request.resource.data.get("senderTeamId", "") in [before("senderTeamId", ""), before("recipientTeamId", "")]
+          && request.resource.data.get("recipientTeamId", "") in [before("senderTeamId", ""), before("recipientTeamId", "")]
+          && (request.resource.data.get("senderTeamId", "") == ""
+            || request.resource.data.senderTeamId != request.resource.data.recipientTeamId);
+      }
+      function accepts() {
+        return request.resource.data.status == "accepted" && resource.data.status != "accepted";
+      }
+      allow read: if part();
       allow create: if signedIn()
-        && request.resource.data.ownerId == request.auth.uid;
-      allow update, delete: if signedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.status == "pending"
+        && sizeOk()
         && (
-          isOwner(resource.data.ownerId)
-          || request.auth.uid in resource.data.recipientUserIds
+          request.resource.data.type == "team_join"
+          || (
+            request.resource.data.type == "team_challenge"
+            && request.resource.data.senderTeamId != request.resource.data.recipientTeamId
+            && runs(request.resource.data.senderTeamId)
+          )
         );
+      allow update: if part()
+        && sizeOk()
+        && request.resource.data.type == resource.data.type
+        && request.resource.data.get("teamId", "") == before("teamId", "")
+        && sameTeams()
+        // whoever suggests new terms becomes the one asking, for their own team
+        && (sameOwner()
+          || (request.resource.data.ownerId == request.auth.uid
+            && request.resource.data.status == "negotiating"
+            && runs(request.resource.data.senderTeamId)))
+        // nobody can say yes to their own challenge
+        && (!accepts()
+          || (request.auth.uid != resource.data.ownerId
+            && (resource.data.type == "team_join"
+              ? runs(resource.data.teamId)
+              : runs(resource.data.recipientTeamId))));
+      allow delete: if isOwner(resource.data.ownerId);
     }
 
     match /matches/{matchId} {
+      function clean() {
+        return request.resource.data.status == "confirmed"
+          && !("statsApplied" in request.resource.data)
+          && !("result" in request.resource.data)
+          && request.resource.data.participantTeamIds is list
+          && request.resource.data.participantTeamIds.size() == 2
+          && request.resource.data.participantTeamIds[0] != request.resource.data.participantTeamIds[1]
+          && request.resource.data.homeTeamId in request.resource.data.participantTeamIds
+          && request.resource.data.awayTeamId in request.resource.data.participantTeamIds
+          && request.resource.data.homeTeamId != request.resource.data.awayTeamId
+          && request.resource.data.participantUserIds is list
+          && request.resource.data.participantUserIds.size() <= 200
+          && fieldsAtMost(60) && textOk("venue", 200);
+      }
+      // A friendly exists only because the other team said yes to a challenge.
+      function fromChallenge() {
+        let id = request.resource.data.challengeId;
+        let was = get(/databases/$(database)/documents/matchRequests/$(id)).data;
+        let now = getAfter(/databases/$(database)/documents/matchRequests/$(id)).data;
+        return matchId == "match_" + id
+          && was.status != "accepted"
+          && now.status == "accepted"
+          && was.ownerId != request.auth.uid
+          && was.senderTeamId in request.resource.data.participantTeamIds
+          && was.recipientTeamId in request.resource.data.participantTeamIds;
+      }
+      function fromLeague() {
+        let league = get(/databases/$(database)/documents/leagues/$(request.resource.data.competitionId)).data;
+        return leagueAdmin(request.resource.data.competitionId)
+          && request.resource.data.homeTeamId in league.teamIds
+          && request.resource.data.awayTeamId in league.teamIds;
+      }
+      function mine() {
+        return signedIn()
+          && (resource.data.createdBy == request.auth.uid
+            || request.auth.uid in resource.data.participantUserIds);
+      }
+      function sameGame() {
+        return !changed().hasAny([
+          "participantTeamIds", "participantUserIds", "homeTeamId", "awayTeamId",
+          "homeTeamName", "awayTeamName", "createdBy", "challengeId", "competitionId", "matchType"
+        ]);
+      }
+      function decides() {
+        return changed().hasAny([
+          "status", "result", "statsApplied", "resultSubmittedBy", "resultSubmittedByTeamId",
+          "resultConfirmationTeamId", "cancellationDecision", "cancellationPenaltyTeamIds"
+        ]);
+      }
+      function submits() {
+        return request.resource.data.status == "result_pending"
+          && resource.data.status in ["confirmed", "result_pending", "result_disputed"]
+          && !changed().hasAny(["statsApplied", "cancellationPenaltyTeamIds"])
+          && request.resource.data.resultSubmittedBy == request.auth.uid
+          && request.resource.data.resultSubmittedByTeamId in resource.data.participantTeamIds
+          && request.resource.data.resultConfirmationTeamId in resource.data.participantTeamIds
+          && request.resource.data.resultConfirmationTeamId != request.resource.data.resultSubmittedByTeamId
+          && runs(request.resource.data.resultSubmittedByTeamId);
+      }
+      // The other team confirms, and it cannot be the person who sent the score.
+      function confirms() {
+        return request.resource.data.status == "completed"
+          && request.resource.data.statsApplied == true
+          && before("statsApplied", false) != true
+          && resource.data.status in ["result_pending", "completed"]
+          && !changed().hasAny(["result", "resultSubmittedBy", "resultSubmittedByTeamId", "resultConfirmationTeamId", "cancellationPenaltyTeamIds"])
+          && request.auth.uid != before("resultSubmittedBy", "")
+          && runs(resource.data.resultConfirmationTeamId);
+      }
+      function disputes() {
+        return request.resource.data.status == "result_disputed"
+          && resource.data.status in ["result_pending", "result_disputed"]
+          && !changed().hasAny(["result", "statsApplied", "resultSubmittedBy", "resultSubmittedByTeamId", "resultConfirmationTeamId", "cancellationPenaltyTeamIds"])
+          && request.resource.data.disputedBy == request.auth.uid
+          && request.resource.data.disputedByTeamId in resource.data.participantTeamIds
+          && runs(request.resource.data.disputedByTeamId);
+      }
+      // Only the team that was asked can agree to a cancellation or a no-show.
+      function callsOff() {
+        return request.resource.data.status in ["cancelled", "confirmed"]
+          && resource.data.status == "confirmed"
+          && !changed().hasAny(["result", "statsApplied", "resultSubmittedBy", "resultSubmittedByTeamId", "resultConfirmationTeamId"])
+          && ((before("cancellationStatus", "") == "pending" && runs(resource.data.cancellationConfirmationTeamId))
+            || (before("noShowStatus", "") == "pending_confirmation" && runs(resource.data.noShowConfirmationTeamId)));
+      }
+      // Asking for a change always hands the answer to the other team.
+      function fairAsk(by, to) {
+        return !changed().hasAny([by, to])
+          || (request.resource.data[by] in resource.data.participantTeamIds
+            && request.resource.data[to] in resource.data.participantTeamIds
+            && request.resource.data[by] != request.resource.data[to]
+            && runs(request.resource.data[by]));
+      }
+      function refereeKeys() {
+        return changed().hasAny([
+          "refereeId", "refereeName", "proposedRefereeFee", "refereeFee", "refereeStatus",
+          "refereeRequestedByTeamId", "refereeTeamApprovalIds", "refereeApprovedBy"
+        ]);
+      }
       allow read: if signedIn();
       allow create: if signedIn()
-        && request.resource.data.createdBy == request.auth.uid;
-      allow update: if signedIn()
-        && (
-          resource.data.createdBy == request.auth.uid
-          || (
-            request.auth.uid in resource.data.participantUserIds
-            && (
-              !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-                "refereeId",
-                "refereeName",
-                "proposedRefereeFee",
-                "refereeFee",
-                "refereeStatus",
-                "refereeRequestedByTeamId",
-                "refereeTeamApprovalIds",
-                "refereeApprovedBy"
-              ])
-              || matchTeamManager(resource.data)
-            )
-          )
-          || resource.data.refereeId == request.auth.uid
+        && request.resource.data.createdBy == request.auth.uid
+        && clean()
+        && ("competitionId" in request.resource.data ? fromLeague() : fromChallenge());
+      allow update: if (
+          mine()
+          && sameGame()
+          && fieldsAtMost(100)
+          && (!decides() || submits() || confirms() || disputes() || callsOff())
+          && (!changed().hasAny(["matchDate", "kickoff"])
+            || (before("rescheduleStatus", "") == "pending" && runs(resource.data.rescheduleConfirmationTeamId)))
+          && fairAsk("cancellationRequestedByTeamId", "cancellationConfirmationTeamId")
+          && fairAsk("noShowReportedByTeamId", "noShowConfirmationTeamId")
+          && fairAsk("rescheduleRequestedByTeamId", "rescheduleConfirmationTeamId")
+          && (!refereeKeys() || matchTeamManager(resource.data))
+        )
+        || (
+          signedIn()
+          && resource.data.get("refereeId", "") == request.auth.uid
+          && changed().hasOnly(["refereeStatus", "refereeFee", "updatedAt"])
+          && request.resource.data.refereeStatus in ["team_confirmation", "needed"]
         );
       allow delete: if signedIn()
-        && resource.data.createdBy == request.auth.uid;
+        && resource.data.createdBy == request.auth.uid
+        && resource.data.status == "confirmed"
+        && !("result" in resource.data);
     }
 
     match /matchReviews/{reviewId} {
@@ -277,8 +480,11 @@ service cloud.firestore {
         && request.auth.uid in get(
           /databases/$(database)/documents/matches/$(request.resource.data.matchId)
         ).data.participantUserIds
+        && reviewId == request.resource.data.matchId + "_" + request.resource.data.teamId
+        && runs(request.resource.data.teamId)
         && reviewOk();
       allow update: if isOwner(resource.data.ownerId)
+        && request.resource.data.matchId == resource.data.matchId
         && request.resource.data.ownerId == resource.data.ownerId
         && reviewOk();
       allow delete: if isOwner(resource.data.ownerId);
@@ -289,47 +495,64 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.resource.data.ownerId == request.auth.uid
         && fieldsAtMost(30) && textOk("area", 160) && textOk("teamName", 60);
-      allow update: if isOwner(resource.data.ownerId)
+      allow update: if isOwner(resource.data.ownerId) && sameOwner()
         && fieldsAtMost(30) && textOk("area", 160) && textOk("teamName", 60);
       allow delete: if isOwner(resource.data.ownerId);
     }
 
-    match /lineups/{lineupId} {
-      allow read: if teamMember(resource.data.teamId);
-      allow create: if signedIn()
-        && request.resource.data.ownerId == request.auth.uid;
-      allow update, delete: if isOwner(resource.data.ownerId)
-        || teamAdmin(resource.data.teamId);
+    // Not used by the app: closed.
+    match /lineups/{id} {
+      allow read, write: if false;
     }
 
-    match /appearanceClaims/{claimId} {
-      allow read: if signedIn()
-        && (
-          isOwner(resource.data.playerId)
-          || request.auth.uid in resource.data.reviewerIds
-        );
-      allow create: if signedIn()
-        && request.resource.data.playerId == request.auth.uid
-        && request.resource.data.status == "awaiting_confirmation";
-      allow update: if signedIn()
-        && (
-          (
-            isOwner(resource.data.playerId)
-            && request.resource.data.status == resource.data.status
-            && request.resource.data.official == resource.data.official
-          )
-          || request.auth.uid in resource.data.reviewerIds
-        );
-      allow delete: if isOwner(resource.data.playerId);
+    // Not used by the app: closed.
+    match /appearanceClaims/{id} {
+      allow read, write: if false;
     }
 
     match /conversations/{conversationId} {
+      function roomOk() {
+        return fieldsAtMost(40) && textOk("title", 200) && textOk("lastMessage", 2000)
+          && request.resource.data.participantIds is list
+          && request.resource.data.participantIds.size() <= 300;
+      }
+      // Private chats: one per pair, so a block cannot be dodged with a new one,
+      // and never between an adult and a child on their own.
+      function directOk() {
+        let who = request.resource.data.participantIds;
+        return conversationId == "direct_" + who[0] + "_" + who[1]
+          && (who.size() == 3 || (!isMinor(who[0]) && !isMinor(who[1])));
+      }
+      // Group chats hold only people who are in the teams.
+      function onlyTeamPeople() {
+        let who = request.resource.data.participantIds.toSet();
+        return request.resource.data.scope == "team"
+          ? who.difference(peopleOf(request.resource.data.teamId).toSet()).size() == 0
+          : request.resource.data.scope in ["match", "captains"]
+            ? who.difference(peopleOf(request.resource.data.teamIds[0])
+                .concat(peopleOf(request.resource.data.teamIds[1])).toSet()).size() == 0
+            : true;
+      }
+      function peopleOk() {
+        return request.resource.data.participantIds == resource.data.participantIds
+          || (resource.data.scope != "direct" && onlyTeamPeople()
+            && (resource.data.scope != "player" || runs(resource.data.teamId)));
+      }
+      // You can block or mute for yourself, never undo somebody else's block.
+      function onlyMyself(field) {
+        let was = before(field, []).toSet();
+        let now = request.resource.data.get(field, []).toSet();
+        return was.difference(now).union(now.difference(was))
+          .difference([request.auth.uid].toSet()).size() == 0;
+      }
       // The first check lets people list their own chats; a rule that looks
       // the document up again can only approve opening one at a time.
       allow read: if (signedIn() && request.auth.uid in resource.data.participantIds)
         || conversationMember(conversationId);
       allow create: if signedIn()
         && request.auth.uid in request.resource.data.participantIds
+        && roomOk() && onlyTeamPeople()
+        && !("blockedBy" in request.resource.data)
         && (
           (
             request.resource.data.scope == "team"
@@ -346,6 +569,7 @@ service cloud.firestore {
             && request.resource.data.participantIds is list
             && request.resource.data.participantIds.size() >= 2
             && request.resource.data.participantIds.size() <= 3
+            && directOk()
           )
           || (
             (
@@ -393,6 +617,9 @@ service cloud.firestore {
           && teamAdmin(resource.data.teamId)
           )
         )
+        && roomOk() && peopleOk()
+        && !changed().hasAny(["scope", "teamId", "teamIds", "matchId"])
+        && onlyMyself("blockedBy") && onlyMyself("mutedBy")
         && (
           !("youthParticipantIds" in request.resource.data)
           || request.resource.data.youthParticipantIds.size() == 0
@@ -418,6 +645,8 @@ service cloud.firestore {
         allow read: if conversationMember(conversationId);
         allow create: if conversationMember(conversationId)
           && request.resource.data.senderId == request.auth.uid
+          && get(/databases/$(database)/documents/conversations/$(conversationId))
+            .data.get("blockedBy", []).size() == 0
           && fieldsAtMost(15)
           && request.resource.data.text is string
           && request.resource.data.text.size() > 0
@@ -443,35 +672,32 @@ service cloud.firestore {
               /databases/$(database)/documents/conversations/$(conversationId)
             ).data.archived != true
           );
-        allow update, delete: if signedIn()
+        allow update: if false;
+        allow delete: if signedIn()
           && resource.data.senderId == request.auth.uid;
       }
     }
 
-    match /payments/{paymentId} {
-      allow read: if teamMember(resource.data.teamId);
-      allow create: if signedIn()
-        && request.resource.data.teamId is string
-        && teamAdmin(request.resource.data.teamId);
-      allow update, delete: if teamAdmin(resource.data.teamId);
+    // Not used by the app: closed.
+    match /payments/{id} {
+      allow read, write: if false;
     }
 
-    match /media/{mediaId} {
-      allow read: if signedIn()
-        && (
-          resource.data.visibility == "public"
-          || isOwner(resource.data.ownerId)
-        );
-      allow create: if signedIn()
-        && request.resource.data.ownerId == request.auth.uid;
-      allow update, delete: if isOwner(resource.data.ownerId);
+    // Not used by the app: closed.
+    match /media/{id} {
+      allow read, write: if false;
     }
 
     match /refereeAssignments/{assignmentId} {
       allow read: if signedIn();
       allow create: if signedIn()
-        && request.resource.data.createdBy == request.auth.uid;
+        && request.resource.data.createdBy == request.auth.uid
+        && fieldsAtMost(20)
+        && request.resource.data.teamIds is list
+        && (runs(request.resource.data.teamIds[0]) || runs(request.resource.data.teamIds[1]));
       allow update: if signedIn()
+        && fieldsAtMost(20)
+        && request.resource.data.matchId == resource.data.matchId
         && (
           resource.data.createdBy == request.auth.uid
           || resource.data.refereeId == request.auth.uid
@@ -492,8 +718,9 @@ service cloud.firestore {
       allow read: if signedIn();
       allow create: if signedIn()
         && request.resource.data.ownerId == request.auth.uid
-        && request.auth.uid in request.resource.data.adminIds;
-      allow update: if leagueAdmin(leagueId)
+        && request.auth.uid in request.resource.data.adminIds
+        && fieldsAtMost(80) && textOk("name", 120);
+      allow update: if (leagueAdmin(leagueId) && sameOwner() && fieldsAtMost(80) && textOk("name", 120))
         || (
           signedIn()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -536,7 +763,10 @@ service cloud.firestore {
       allow read, update, delete: if isOwner(resource.data.ownerId);
       allow create: if signedIn()
         && request.resource.data.actorId == request.auth.uid
-        && request.resource.data.ownerId is string;
+        && request.resource.data.ownerId is string
+        && request.resource.data.read == false
+        && fieldsAtMost(12) && textOk("title", 120) && textOk("body", 700)
+        && textOk("type", 60) && textOk("relatedId", 200);
     }
 
     match /communityGrounds/{groundId} {
@@ -547,7 +777,8 @@ service cloud.firestore {
         && textOk("name", 120) && textOk("area", 160)
         && textOk("landmark", 200) && textOk("writtenDirections", 1000)
         && textOk("surface", 60) && textOk("access", 200);
-      allow update: if isOwner(resource.data.ownerId)
+      allow update: if (isOwner(resource.data.ownerId) && sameOwner() && fieldsAtMost(30)
+          && textOk("name", 120) && textOk("area", 160) && textOk("writtenDirections", 1000))
         || (
           signedIn()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -579,7 +810,7 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.resource.data.ownerId == request.auth.uid
         && opportunityTextOk();
-      allow update: if (isOwner(resource.data.ownerId) && opportunityTextOk())
+      allow update: if (isOwner(resource.data.ownerId) && sameOwner() && opportunityTextOk())
         || (
           signedIn()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -594,9 +825,12 @@ service cloud.firestore {
 
     match /opportunityResponses/{responseId} {
       allow create: if signedIn()
-        && request.resource.data.ownerId == request.auth.uid;
-      allow read, update, delete: if isOwner(resource.data.ownerId)
+        && request.resource.data.ownerId == request.auth.uid && fieldsAtMost(20);
+      allow read, delete: if isOwner(resource.data.ownerId)
         || resource.data.opportunityOwnerId == request.auth.uid;
+      allow update: if (isOwner(resource.data.ownerId)
+          || resource.data.opportunityOwnerId == request.auth.uid)
+        && sameOwner() && fieldsAtMost(20);
     }
 
     match /opportunityReports/{reportId} {
@@ -614,7 +848,9 @@ service cloud.firestore {
         && request.resource.data.ownerId == request.auth.uid
         && request.auth.uid in request.resource.data.participantUserIds;
       allow update: if signedIn()
-        && request.auth.uid in resource.data.participantUserIds;
+        && request.auth.uid in resource.data.participantUserIds
+        && fieldsAtMost(30)
+        && !changed().hasAny(["ownerId", "participantUserIds", "matchId"]);
       allow delete: if isOwner(resource.data.ownerId);
     }
 
@@ -631,7 +867,7 @@ service cloud.firestore {
           && textOk("qualification", 120) && textOk("bio", 600);
       }
       allow read: if signedIn();
-      allow create, update: if isOwner(uid) && trainerOk();
+      allow create, update: if isOwner(uid) && trainerOk() && !isMinor(uid);
       allow delete: if isOwner(uid);
     }
 
@@ -698,7 +934,7 @@ service cloud.firestore {
           && textOk("area", 160) && textOk("time", 20) && textOk("note", 300);
       }
       allow read: if signedIn();
-      allow create: if signedIn() && partnerOk();
+      allow create: if signedIn() && partnerOk() && !isMinor(request.auth.uid);
       allow update: if signedIn() && isOwner(resource.data.ownerId) && partnerOk();
       allow delete: if isOwner(resource.data.ownerId);
     }
@@ -744,6 +980,7 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.memberIds == [request.auth.uid]
+        && !isMinor(request.auth.uid)
         && request.resource.data.status == "open"
         && groupTextOk();
       allow update: if (
