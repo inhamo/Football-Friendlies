@@ -80,7 +80,9 @@ import {
   addAccountRole,
   createAccount,
   deleteAccount,
+  saveAgreement,
   sendPasswordLink,
+  TERMS_VERSION,
   signInWithProvider,
   createGuestSession,
   getCurrentSession,
@@ -332,20 +334,22 @@ function MotionPressable({ style, onPressIn, onPressOut, children, ...props }) {
   );
 }
 
-const LEGAL_EFFECTIVE_DATE = "8 August 2026";
+const LEGAL_EFFECTIVE_DATE = "30 December 2026";
 
 const TERMS_SECTIONS = [
   {
     title: "Using Grassroots",
     body: [
       "These Terms govern your use of the Grassroots website and app. By creating an account, exploring as a guest or using a team feature, you agree to these Terms.",
-      "Grassroots is a community football platform. It helps people discover teams, arrange matches, communicate, record agreed results and build football profiles. It is not a football association, club, scout, sponsor, referee or emergency service.",
+      "Grassroots is a community sport platform. It helps people find teams, players, groups, coaches and places, arrange matches, communicate, record agreed results and share pictures. It is not a sports association, club, scout, sponsor, referee, employer of coaches or emergency service.",
     ],
   },
   {
     title: "Accounts and eligibility",
     body: [
       "Give accurate information, keep your password private and use only accounts or team roles you are authorised to manage. You are responsible for activity performed through your account.",
+      "You must be 13 or older to have your own account. If you are 13 to 17, a parent or legal guardian must say yes before you join. A parent can run an account for a younger child.",
+      "To protect young people, members under 18 cannot start private chats, post that they want to play, start groups, register as coaches or add pictures to the open board. They can still join teams and use team chats.",
       "A person under 18 may only have personal information submitted to Grassroots with the written consent and appropriate involvement of a parent or legal guardian. Adults must not use the platform to bypass a club's safeguarding rules.",
     ],
   },
@@ -357,9 +361,23 @@ const TERMS_SECTIONS = [
     ],
   },
   {
+    title: "Your health and safety",
+    body: [
+      "Sport can cause injury. You choose whether you are fit to play, and you play at your own risk. If you are ill, hurt or unsure, speak to a health worker first.",
+      "Meet people you do not know in a public place, tell someone where you are going, and leave if you feel unsafe.",
+    ],
+  },
+  {
+    title: "Coaches, classes and money",
+    body: [
+      "Coaches and organisers are independent people. Grassroots does not employ them or check their qualifications, so ask for proof before you pay or send a child.",
+      "Grassroots does not take or hold payments. Any fee is agreed and paid between the people involved. Grassroots will never ask for your password or your bank or mobile money PIN.",
+    ],
+  },
+  {
     title: "Acceptable conduct",
     body: [
-      "Do not impersonate people or teams, publish false results, threaten or harass others, exploit children, arrange unlawful activity, upload content without permission, interfere with the service or use football information for betting manipulation or fraud.",
+      "Do not impersonate people or teams, publish false results, threaten or harass others, exploit children, arrange unlawful activity, upload content without permission, interfere with the service or use sports information for betting manipulation or fraud.",
       "Report serious concerns through the available reporting tools. If someone is in immediate danger, contact trusted local help or the appropriate authorities directly.",
     ],
   },
@@ -368,6 +386,7 @@ const TERMS_SECTIONS = [
     body: [
       "You keep ownership of content you submit. You give Grassroots a limited permission to store, process and display that content only as needed to operate, secure and improve the service and to show information to the audiences you select.",
       "You must have permission to share team badges, photographs, video, match information and personal details. Do not post a child's image or personal information without the required guardian consent.",
+      "Before you add a picture, the people in it must have said yes. A reported picture is taken down until it is checked. People who add harmful pictures can lose the right to add more.",
     ],
   },
   {
@@ -428,7 +447,7 @@ const PRIVACY_SECTIONS = [
   {
     title: "Information we collect",
     body: [
-      "Account information may include your name, phone number or email address, authentication details and selected roles.",
+      "Account information may include your name, phone number or email address, authentication details and selected roles. We also keep your age group, whether a parent or guardian said yes if you are under 18, and when you agreed to the Terms and this policy.",
       "Sports information may include the games and sessions you write down for yourself, which only you can see, and a team, position, age group, availability, area, venue, fixtures, results, statistics, photographs, video, referee information and profile details you choose to provide.",
       "Service information may include messages, reports, confirmations, device or browser information, approximate usage events and information stored on your device. Precise device location is requested only when a feature needs it and your device grants permission.",
       "If you turn on phone alerts, we keep the alert address your browser gives us, so we can reach that phone. It is removed when you turn alerts off, sign out or delete your account.",
@@ -452,7 +471,7 @@ const PRIVACY_SECTIONS = [
   {
     title: "Children and young players",
     body: [
-      "A child is a person under 18. Do not submit a child's personal information unless a parent or legal guardian has given written consent and remains appropriately involved.",
+      "A child is a person under 18. Children under 13 may not have their own account. Members aged 13 to 17 need a parent or guardian to say yes, are not shown as online and have fewer features. Do not submit a child's personal information unless a parent or legal guardian has given written consent and remains appropriately involved.",
       "Children's profiles should use the minimum information needed for football. Exact birth dates, home addresses, private guardian contacts and private conversations must remain restricted. Safeguarding concerns take priority over discovery or promotion.",
     ],
   },
@@ -562,7 +581,7 @@ function LegalPage({ kind, onClose, onSwitch }) {
         />
         <View style={{ flex: 1 }}>
           <AppText style={s.headerTitle}>GRASSROOTS</AppText>
-          <AppText style={s.headerSub}>OUR FOOTBALL · OUR RESPONSIBILITY</AppText>
+          <AppText style={s.headerSub}>OUR SPORT · OUR RESPONSIBILITY</AppText>
         </View>
       </View>
       <ScrollView
@@ -591,8 +610,8 @@ function LegalPage({ kind, onClose, onSwitch }) {
             {deletion
               ? "You can delete your Grassroots account and its data at any time."
               : privacy
-              ? "How Grassroots handles information while helping football communities find and organise one another."
-              : "The practical rules that keep Grassroots useful, fair and safe for the football community."}
+              ? "How Grassroots handles information while helping sports communities find and organise one another."
+              : "The practical rules that keep Grassroots useful, fair and safe for everyone who plays."}
           </AppText>
         </View>
         <View style={s.legalDocument}>
@@ -13080,6 +13099,104 @@ const ENTRY_ROLES = [
 // Sponsor and Scout roles were retired (Nov 2026). Old saved sessions fall back to Player.
 const RETIRED_ROLES = ["Sponsor", "Scout"];
 
+// ---- Saying yes to the Terms and the Privacy Policy ----
+const ASK_PARENT = "This is for members who are 18 or over. Ask a parent or your team coach to do it.";
+const NO_ANSWER = { yes: false, age: "", parent: false };
+const answerProblem = (answer) =>
+  !answer.age
+    ? "Choose your age."
+    : answer.age === "under13"
+      ? "You must be 13 or older. Ask a parent to join and run the account for you."
+      : answer.age === "13-17" && !answer.parent
+        ? "Ask your parent or guardian first, then tick their box."
+        : !answer.yes
+          ? "Tick the box to agree."
+          : "";
+
+function AgreeTick({ on, press, children }) {
+  return (
+    <Pressable onPress={press} style={my.tick} accessibilityRole="checkbox" accessibilityState={{ checked: on }} aria-checked={on}>
+      <Ionicons name={on ? "checkbox" : "square-outline"} size={30} color={on ? C.green : C.muted} />
+      <AppText style={my.tickText}>{children}</AppText>
+    </Pressable>
+  );
+}
+
+function AgreeBox({ answer, change }) {
+  const [reading, setReading] = useState("");
+  const set = (part) => change({ ...answer, ...part });
+  return (
+    <View style={{ gap: 10, marginTop: 20 }}>
+      <AppText style={my.askLabel}>How old are you?</AppText>
+      <View style={{ flexDirection: "row", gap: 8 }} accessibilityRole="radiogroup">
+        {[["under13", "Under 13"], ["13-17", "13 to 17"], ["18+", "18 or over"]].map(([key, label]) => {
+          const on = answer.age === key;
+          return (
+            <Pressable key={key} onPress={() => set({ age: key, parent: false })} style={[my.ageBtn, on && my.ageOn]} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on}>
+              <AppText style={[my.ageText, on && { color: C.white }]} maxSize={16}>{label}</AppText>
+            </Pressable>
+          );
+        })}
+      </View>
+      {answer.age === "under13" ? <AppText style={my.ageNote}>Ask a parent to join and run the account for you.</AppText> : null}
+      {answer.age === "13-17" ? <AgreeTick on={answer.parent} press={() => set({ parent: !answer.parent })}>My parent or guardian said yes.</AgreeTick> : null}
+      <AgreeTick on={answer.yes} press={() => set({ yes: !answer.yes })}>I agree to the Terms and the Privacy Policy.</AgreeTick>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        {[["terms", "Read Terms"], ["privacy", "Read Privacy"]].map(([kind, label]) => (
+          <Pressable key={kind} onPress={() => setReading(kind)} style={my.readBtn} accessibilityRole="button">
+            <AppText style={my.readText} maxSize={16}>{label}</AppText>
+          </Pressable>
+        ))}
+      </View>
+      {reading ? (
+        <Modal visible animationType="slide" onRequestClose={() => setReading("")}>
+          <LegalPage key={reading} kind={reading} onClose={() => setReading("")} onSwitch={() => setReading(reading === "terms" ? "privacy" : "terms")} />
+        </Modal>
+      ) : null}
+    </View>
+  );
+}
+
+// For anyone signed in who has not said yes yet: new Google and Apple members,
+// older accounts, and everyone when the Terms change.
+function AgreeScreen({ name, onAgreed, onLeave }) {
+  const [answer, setAnswer] = useState(NO_ANSWER);
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    const wrong = answerProblem(answer);
+    if (wrong) return setProblem(wrong);
+    setProblem("");
+    setBusy(true);
+    try {
+      onAgreed(await saveAgreement(answer));
+    } catch (error) {
+      setProblem(error?.message === "slow" ? "The connection is slow. Try again." : plainError(error) || "Your answer did not save. Try again.");
+      setBusy(false);
+    }
+  };
+  return (
+    <SafeAreaView style={s.safe}>
+      <StatusBar barStyle="dark-content" />
+      <ScrollView contentContainerStyle={[s.authFormScreen, { width: "100%", maxWidth: 560, alignSelf: "center" }]}>
+        <AppText style={[s.signInTitle, { marginTop: 40 }]}>{name ? `One thing, ${callName(name)}` : "One thing first"}</AppText>
+        <AppText style={s.signInCopy}>We ask everyone this, to keep Grassroots safe.</AppText>
+        <AgreeBox answer={answer} change={(next) => { setAnswer(next); setProblem(""); }} />
+        {problem ? (
+          <View style={s.authError} accessibilityRole="alert">
+            <Ionicons name="alert-circle-outline" size={19} color="#A62435" />
+            <AppText style={s.authErrorText}>{problem}</AppText>
+          </View>
+        ) : null}
+        <Pressable onPress={save} disabled={busy} style={[s.authSubmit, busy && s.authSubmitDisabled]} accessibilityRole="button">
+          {busy ? <ActivityIndicator color={C.white} /> : <AppText style={s.authSubmitText}>Continue</AppText>}
+        </Pressable>
+        <Pressable onPress={onLeave} style={s.authSwitch} accessibilityRole="button"><AppText style={ex.linkText}>No, sign me out</AppText></Pressable>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
 function AuthGateway({
   onGuest,
   onAuthenticated,
@@ -13109,6 +13226,7 @@ function AuthGateway({
   useBackLayer(mode !== "welcome" ? back : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [answer, setAnswer] = useState(NO_ANSWER);
   const setAuthError = (message) => setError(message);
   const [appleReady, setAppleReady] = useState(false);
   useEffect(() => {
@@ -13153,10 +13271,12 @@ function AuthGateway({
   const join = async () => {
     setError("");
     if (name.trim().length < 2) return setAuthError("Enter your name.");
+    const wrong = answerProblem(answer);
+    if (wrong) return setAuthError(wrong);
     setBusy(true);
     try {
       onAuthenticated(
-        await createAccount({ name, email: byPhone ? "" : email, phoneNumber: fullPhone, password, role: "Player" }),
+        await createAccount({ name, email: byPhone ? "" : email, phoneNumber: fullPhone, password, role: "Player", agreed: answer }),
       );
     } catch (problem) {
       if (problem.taken) {
@@ -13311,8 +13431,9 @@ function AuthGateway({
                 <Ionicons name="key" size={22} color={C.green} />
                 <AppText style={s.safeNoteText}>Next time, use {known} and the same password.</AppText>
               </View>
+              <AgreeBox answer={answer} change={(next) => { setAnswer(next); setError(""); }} />
               {problemBox}
-              {bigButton("Start playing", join)}
+              {bigButton("Join Grassroots", join)}
             </>
           ) : null}
           {mode === "enter" ? (
@@ -13427,7 +13548,7 @@ function AuthGateway({
           <AppText style={my.doorNote}>Never use your bank or mobile money PIN as your password.</AppText>
             </>
           ) : null}
-          <LegalLinks onOpen={onOpenPublicRoute} />
+          {mode === "name" ? null : <LegalLinks onOpen={onOpenPublicRoute} />}
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -16553,6 +16674,7 @@ function App() {
   // Alerts: keep this phone tied to whoever is signed in, and open the page an
   // alert is about when it is pressed.
   const alertUid = authSession?.type === "account" ? authSession.user.id : "";
+  const isMinor = authSession?.type === "account" && Boolean(authSession.user.ageBand) && authSession.user.ageBand !== "18+";
   const alertKind = activeSport ? sportInfo(activeSport).kind : "";
   useEffect(() => {
     if (alertUid) keepPush().catch(() => {});
@@ -16577,7 +16699,7 @@ function App() {
     let here = true;
     const say = () => {
       if (AppState.currentState && AppState.currentState !== "active") return;
-      sayHere(hideOnline)
+      sayHere(hideOnline || isMinor)
         .then((list) => {
           if (!here) return;
           ONLINE_NOW = new Set(list);
@@ -16593,7 +16715,7 @@ function App() {
       clearInterval(clock);
       watch.remove();
     };
-  }, [alertUid, hideOnline]);
+  }, [alertUid, hideOnline, isMinor]);
   const refreshPictures = useCallback(async () => {
     if (!alertUid || !activeSport) return setPictures({ sport: "", items: [] });
     const items = await loadPictures({ sport: activeSport }).catch(() => null);
@@ -16734,6 +16856,24 @@ function App() {
     setSportPickerOpen(false);
     setTab("Home");
   };
+  if (authSession.type === "account" && !authSession.partial && authSession.user.agreed !== TERMS_VERSION)
+    return (
+      <AgreeScreen
+        name={authSession.user.name}
+        onAgreed={(said) => setAuthSession((current) => (current?.type === "account" ? { ...current, user: { ...current.user, ...said } } : current))}
+        onLeave={() =>
+          restPush()
+            .then(clearSession)
+            .then(() => {
+              setCloudHydratedUid(null);
+              setAuthSession(null);
+              setUserRole(null);
+              setRoleData(initialRoleData);
+            })
+            .catch(() => toast("You were not signed out. Try again."))
+        }
+      />
+    );
   if (!sportReady) return null;
   if (!activeSport || sportPickerOpen)
     return (
@@ -17036,6 +17176,7 @@ function App() {
     return refreshed;
   };
   const startPlayerChat = async (profile) => {
+    if (isMinor) throw new Error(ASK_PARENT);
     if (!activeTeam?.id) throw new Error("Create a team first.");
     await ensurePlayerConversation(activeTeam, profile);
     setConversations(await loadConversations(currentUid, activeTeam.id));
@@ -17142,6 +17283,7 @@ function App() {
     />
   );
   const startDirectChat = async (profile) => {
+    if (isMinor) throw new Error(ASK_PARENT);
     await ensureDirectConversation(currentUid, profile);
     setConversations(await loadConversations(currentUid, activeTeam?.id));
     setTab(userRole === "Coach" ? "Home" : "Chat");
@@ -17899,6 +18041,7 @@ function App() {
   const me = {
     nick: journal.nick || (authSession.type === "account" ? authSession.user?.name : "") || "",
     guest: authSession.type === "guest",
+    minor: isMinor,
     join: () => setAuthOpen(true),
     journal,
     setNick: (nick) => editJournal(() => ({ nick: String(nick).trim().slice(0, 24) })),
@@ -20161,6 +20304,7 @@ const pictureDay = (item) => (item.day ? dateForMessage(item.day) : "");
 function PicturesStrip() {
   const { pictures, me, sport } = useContext(SportContext);
   if (!pictures || me?.guest) return null;
+  const canAdd = canAddPictures && !me?.minor;
   return (
     <View style={my.section}>
       <View style={my.nearRow}>
@@ -20169,7 +20313,7 @@ function PicturesStrip() {
       </View>
       {pictures.items.length ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={my.bleed} contentContainerStyle={my.picRow}>
-          {canAddPictures ? (
+          {canAdd ? (
             <Pressable onPress={() => pictures.open({ adding: true })} style={[my.picTile, my.picAdd]} accessibilityRole="button" accessibilityLabel="Add a picture">
               <Ionicons name="camera" size={28} color={C.redDark} />
               <AppText style={my.quickText} maxSize={15}>Add</AppText>
@@ -20182,10 +20326,10 @@ function PicturesStrip() {
           ))}
         </ScrollView>
       ) : (
-        <Pressable onPress={() => pictures.open({ adding: canAddPictures })} style={[my.list, my.person]} accessibilityRole="button">
+        <Pressable onPress={() => pictures.open({ adding: canAdd })} style={[my.list, my.person]} accessibilityRole="button">
           <View style={my.quickIconSmall}><Ionicons name="camera-outline" size={24} color={C.redDark} /></View>
           <View style={{ flex: 1 }}>
-            <AppText style={my.rowTitle}>{canAddPictures ? "Add the first picture" : "No pictures yet"}</AppText>
+            <AppText style={my.rowTitle}>{canAdd ? "Add the first picture" : "No pictures yet"}</AppText>
             <AppText style={my.rowSub}>From your last {sessionWord(sport || DEFAULT_SPORT, 1)}</AppText>
           </View>
         </Pressable>
@@ -20195,13 +20339,14 @@ function PicturesStrip() {
 }
 
 function PicturesScreen({ match, adding, first, close }) {
-  const { sport } = useContext(SportContext);
+  const { sport, me } = useContext(SportContext);
+  const canAdd = canAddPictures && !me?.minor;
   const { width } = useWindowDimensions();
   const [items, setItems] = useState(null);
   const [more, setMore] = useState(false);
   const [problem, setProblem] = useState("");
   const [open, setOpen] = useState(first || null);
-  const [add, setAdd] = useState(Boolean(adding));
+  const [add, setAdd] = useState(Boolean(adding && canAdd));
   useBackLayer(open ? () => setOpen(null) : add ? () => setAdd(false) : close);
   const matchId = match?.id || "";
   const load = useCallback(async (before) => {
@@ -20244,7 +20389,7 @@ function PicturesScreen({ match, adding, first, close }) {
           <AppText style={ex.sheetTitle}>Pictures</AppText>
           <AppText style={my.rowSub} numberOfLines={1}>{match ? match.title : sportInfo(sport).label}</AppText>
         </View>
-        {canAddPictures ? <Pressable onPress={() => setAdd(true)} style={my.pillDark} accessibilityRole="button"><Ionicons name="camera" size={18} color={C.white} /><AppText style={my.pillDarkText} maxSize={16}>Add</AppText></Pressable> : null}
+        {canAdd ? <Pressable onPress={() => setAdd(true)} style={my.pillDark} accessibilityRole="button"><Ionicons name="camera" size={18} color={C.white} /><AppText style={my.pillDarkText} maxSize={16}>Add</AppText></Pressable> : null}
       </View>
       <ScrollView contentContainerStyle={{ paddingBottom: 32 }}>
         <View style={[my.page, { paddingTop: 8 }]}>
@@ -20254,7 +20399,7 @@ function PicturesScreen({ match, adding, first, close }) {
             <View style={{ alignItems: "center", gap: 6, paddingVertical: 48 }}>
               <Ionicons name="images-outline" size={40} color={C.muted} />
               <AppText style={my.rowTitle}>No pictures yet</AppText>
-              <AppText style={my.rowSub}>{canAddPictures ? "Press Add to put up the first one." : "They appear here."}</AppText>
+              <AppText style={my.rowSub}>{canAdd ? "Press Add to put up the first one." : "They appear here."}</AppText>
             </View>
           ) : null}
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
@@ -20799,7 +20944,7 @@ function MeTop() {
           <Ionicons name="person-add" size={20} color={C.redDark} />
           <AppText style={my.goldText} maxSize={18}>Join free to keep this</AppText>
         </MotionPressable>
-      ) : <><AlertRow /><OnlineSwitch /></>}
+      ) : <><AlertRow />{me?.minor ? null : <OnlineSwitch />}</>}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={my.bleed} contentContainerStyle={my.sports}>
         {played.map((item) => {
           const on = item.key === info.key;
@@ -20948,6 +21093,13 @@ const my = StyleSheet.create({
   viewerTitle: { color: C.white, fontSize: 20, fontFamily: F.black },
   viewerText: { color: C.white, fontSize: 16, lineHeight: 22, fontFamily: F.regular },
   viewerSoft: { color: "rgba(255,255,255,0.8)", fontSize: 14, fontFamily: F.semibold },
+  askLabel: { fontSize: 18, fontFamily: F.black, color: C.ink },
+  ageBtn: { flex: 1, minHeight: 54, borderRadius: 18, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.white, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
+  ageOn: { backgroundColor: C.redDark, borderColor: C.redDark },
+  ageText: { fontSize: 15, fontFamily: F.bold, color: C.ink, textAlign: "center" },
+  ageNote: { fontSize: 15, lineHeight: 21, fontFamily: F.semibold, color: C.ink },
+  readBtn: { flex: 1, minHeight: 48, borderRadius: 24, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.white, alignItems: "center", justifyContent: "center" },
+  readText: { fontSize: 15, fontFamily: F.bold, color: C.red },
   doorSecond: { minHeight: 52, marginTop: 12, borderRadius: 26, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.white, alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },
   doorNote: { marginTop: 14, textAlign: "center", fontSize: 14, lineHeight: 20, color: C.muted, fontFamily: F.semibold },
   doorSecondText: { fontSize: 17, fontFamily: F.bold, color: C.redDark },
@@ -21211,7 +21363,7 @@ function SportFacet({
   const [coachView, setCoachView] = useState("classes");
   const [notice, setNotice] = useState("");
   const info = sportInfo(sport);
-  const openForm = (name) => (guest ? onNeedAccount() : setForm(name));
+  const openForm = (name) => (guest ? onNeedAccount() : explore.me?.minor && ["partner", "group", "trainer", "class"].includes(name) ? toast(ASK_PARENT) : setForm(name));
   const closeForm = (saved, message) => {
     setForm(null);
     if (saved && message) setNotice(message);

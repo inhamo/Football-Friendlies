@@ -117,6 +117,7 @@ async function writeUserProfile(user, values = {}) {
           : "email_password",
       updatedAt: serverTimestamp(),
       ...(values.createdAt ? { createdAt: values.createdAt } : {}),
+      ...(values.agreed ? { agreed: values.agreed } : {}),
     },
     { merge: true },
   );
@@ -146,6 +147,18 @@ function guestSession(user, role) {
   };
 }
 
+// The day of the Terms and Privacy Policy that people say yes to. Change it when
+// they change in a way that matters, and everyone is asked again.
+export const TERMS_VERSION = "2026-12-30";
+// Under-18s are asked again after a year, because their age and their parent's
+// answer can change.
+function stillAgreed(agreed) {
+  if (agreed?.version !== TERMS_VERSION) return false;
+  const at = agreed.at?.toMillis?.();
+  return agreed.age === "18+" || !at || Date.now() - at < 366 * 86400000;
+}
+const agreement = ({ age, parent }) => ({ version: TERMS_VERSION, age, parent: age === "18+" ? false : Boolean(parent), at: serverTimestamp() });
+
 function accountSession(user, profile) {
   const role = safeRole(profile?.primaryRole);
   const phoneNumber =
@@ -161,6 +174,8 @@ function accountSession(user, profile) {
       phoneNumber,
       role,
       roles: safeRoles(profile?.roles, role),
+      agreed: stillAgreed(profile?.agreed) ? profile.agreed.version : "",
+      ageBand: profile?.agreed?.age || "",
     },
   };
 }
@@ -180,7 +195,10 @@ export async function createGuestSession(role) {
   try {
     let user = firebaseAuth.currentUser;
     if (user && !user.isAnonymous)
-      return accountSession(user, await inTime(readUserProfile(user.uid), 3000).catch(() => null));
+    {
+      const profile = await inTime(readUserProfile(user.uid), 3000).catch(() => null);
+      return { ...accountSession(user, profile), partial: !profile };
+    }
     if (!user) user = (await signInAnonymously(firebaseAuth)).user;
     await writeUserProfile(user, {
       primaryRole,
@@ -199,6 +217,7 @@ export async function createAccount({
   phoneNumber = "",
   password,
   role,
+  agreed,
 }) {
   if (!firebaseConfigured) throw new Error(FIREBASE_CONFIGURATION_ERROR);
   try {
@@ -221,6 +240,7 @@ export async function createAccount({
       primaryRole: role,
       roles: [role],
     };
+    const yes = agreed ? agreement(agreed) : null;
     try {
       await writeUserProfile(result.user, {
         displayName: name.trim(),
@@ -229,6 +249,7 @@ export async function createAccount({
         primaryRole: role,
         roles: [role],
         createdAt: serverTimestamp(),
+        agreed: yes,
       });
       profile = (await readUserProfile(result.user.uid)) || profile;
     } catch {
@@ -453,4 +474,12 @@ export async function deleteAccount() {
   } catch (error) {
     throw new Error(readableAuthError(error));
   }
+}
+
+// The yes to the Terms and the Privacy Policy, kept with the person's account.
+export async function saveAgreement(answer) {
+  const user = firebaseAuth?.currentUser;
+  if (!user || user.isAnonymous) throw new Error("Sign in first.");
+  await inTime(setDoc(doc(firestore, "users", user.uid), { agreed: agreement(answer), updatedAt: serverTimestamp() }, { merge: true }), 15000);
+  return { agreed: TERMS_VERSION, ageBand: answer.age };
 }
