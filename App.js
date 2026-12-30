@@ -16075,11 +16075,23 @@ function App() {
         setAuthSession((current) =>
           current === undefined ? null : current,
         );
-    }, 4000);
+    }, 9000);
     initializeDatabase()
       .then(getCurrentSession)
-      .then((session) => active && setAuthSession(session))
-      .catch(() => active && setAuthSession(null))
+      .then(async (session) => {
+        if (!active) return;
+        setAuthSession(session);
+        // signed in, but the profile was slow: fetch the name and roles quietly
+        for (let wait = 3000; session?.partial && active && wait < 60000; wait *= 2) {
+          await new Promise((resolve) => setTimeout(resolve, wait));
+          const again = await getCurrentSession().catch(() => null);
+          if (again?.type === "account" && !again.partial) {
+            if (active) setAuthSession((current) => (current?.type === "account" ? again : current));
+            break;
+          }
+        }
+      })
+      .catch(() => active && setAuthSession((current) => (current?.type === "account" ? current : null)))
       .finally(() => clearTimeout(authFallback));
     return () => {
       active = false;
@@ -16089,7 +16101,7 @@ function App() {
   useEffect(() => {
     if (!roleHydrated || authSession !== null || !userRole) return;
     createGuestSession(userRole)
-      .then(setAuthSession)
+      .then((session) => setAuthSession((current) => (current?.type === "account" ? current : session)))
       .catch(() => {});
   }, [authSession, roleHydrated, userRole]);
   useEffect(() => {

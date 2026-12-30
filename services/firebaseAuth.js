@@ -164,6 +164,11 @@ function accountSession(user, profile) {
   };
 }
 
+// On a slow connection, give up waiting but never give up the person: someone
+// who is signed in stays signed in, even if their profile has not loaded yet.
+const inTime = (promise, ms) =>
+  Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error("slow")), ms))]);
+
 export async function initializeDatabase() {
   if (firebaseConfigured) await firebaseAuth.authStateReady();
 }
@@ -173,6 +178,8 @@ export async function createGuestSession(role) {
   if (!firebaseConfigured) return guestSession(null, primaryRole);
   try {
     let user = firebaseAuth.currentUser;
+    if (user && !user.isAnonymous)
+      return accountSession(user, await inTime(readUserProfile(user.uid), 3000).catch(() => null));
     if (!user) user = (await signInAnonymously(firebaseAuth)).user;
     await writeUserProfile(user, {
       primaryRole,
@@ -272,7 +279,7 @@ export async function getCurrentSession() {
   const user = firebaseAuth.currentUser;
   if (!user) return null;
   try {
-    await reload(user);
+    await inTime(reload(user), 2500);
   } catch (error) {
     if (
       ["auth/user-not-found", "auth/user-token-expired", "auth/user-disabled"].includes(
@@ -284,19 +291,25 @@ export async function getCurrentSession() {
     }
     // Keep the current session during a temporary network outage.
   }
-  let profile = await readUserProfile(user.uid);
+  let profile = null;
+  let known = true;
+  try {
+    profile = await inTime(readUserProfile(user.uid), 3500);
+  } catch {
+    known = false; // not the same as "has no profile": leave the saved one alone
+  }
   if (user.isAnonymous)
     return guestSession(user, profile?.primaryRole || "Player");
-  if (!profile) {
+  if (!profile && known) {
     await writeUserProfile(user, {
       displayName: user.displayName || "",
       primaryRole: "Player",
       roles: ["Player"],
       createdAt: serverTimestamp(),
-    });
-    profile = await readUserProfile(user.uid);
+    }).catch(() => {});
+    profile = await readUserProfile(user.uid).catch(() => null);
   }
-  return accountSession(user, profile);
+  return { ...accountSession(user, profile), partial: !known };
 }
 
 export async function addAccountRole(role) {
@@ -415,6 +428,7 @@ export async function deleteAccount() {
     );
     await Promise.all(owned.docs.map((item) => deleteDoc(item.ref)));
     await deleteDoc(doc(firestore, "publicProfiles", user.uid)).catch(() => {});
+    await deleteDoc(doc(firestore, "users", user.uid, "private", "appState")).catch(() => {});
     await deleteDoc(doc(firestore, "users", user.uid));
     await deleteUser(user);
     await signOutSocial();
