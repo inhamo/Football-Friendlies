@@ -33,5 +33,32 @@
     <noscript> You need to enable JavaScript to run this app. </noscript>
     <!-- The root element for your Expo app. -->
     <div id="root"></div>
+    <!-- Right after an update, a page can ask for a program file that was just
+         replaced and stay blank. Fetch the new page instead, at most 4 times. -->
+    <div id="late" hidden style="position:fixed;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:24px;background:#0B1F4B;color:#fff;font:600 19px/1.5 system-ui,sans-serif"></div>
+    <script>
+      (function () {
+        var done = false;
+        function late(event) {
+          var from = (event.target && event.target.src) || event.filename || "";
+          if (done || from.indexOf("/_expo/") < 0 || document.getElementById("root").childNodes.length) return;
+          done = true;
+          var tries = 0;
+          try {
+            var last = JSON.parse(sessionStorage.getItem("late") || "[0,0]");
+            tries = Date.now() - last[1] < 60000 ? last[0] : 0;
+            sessionStorage.setItem("late", JSON.stringify([tries + 1, Date.now()]));
+          } catch (e) {
+            tries = 4;
+          }
+          var box = document.getElementById("late");
+          box.style.display = "flex";
+          box.textContent = tries < 4 ? "Getting the newest Grassroots..." : "Grassroots did not open. Check your internet, then press here.";
+          if (tries < 4) setTimeout(function () { location.reload(); }, 700 + tries * 2500);
+          else box.onclick = function () { location.reload(); };
+        }
+        window.addEventListener("error", late, true);
+      })();
+    </script>
   </body>
 </html>
