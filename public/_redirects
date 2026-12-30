@@ -1,6 +1,5 @@
-/delete-account /index.html 200
-/terms /index.html 200
-/terms-and-conditions /index.html 200
-/privacy /index.html 200
-/privacy-policy /index.html 200
-/* /index.html 200
+/delete-account / 200
+/terms / 200
+/terms-and-conditions / 200
+/privacy / 200
+/privacy-policy / 200
