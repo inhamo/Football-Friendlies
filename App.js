@@ -13095,8 +13095,8 @@ function AgreeBox({ answer, change }) {
   );
 }
 
-// For anyone signed in who has not said yes yet: new Google and Apple members,
-// older accounts, and everyone when the Terms change.
+// For anyone signed in who has never said yes: new Google and Apple members and
+// older accounts. Asked once.
 function AgreeScreen({ name, onAgreed, onLeave }) {
   const [answer, setAnswer] = useState(NO_ANSWER);
   const [problem, setProblem] = useState("");
@@ -15904,6 +15904,11 @@ function App() {
   const [pictures, setPictures] = useState({ sport: "", items: [] });
   const [online, setOnline] = useState([]);
   const [hideOnline, setHideOnline] = useState(null);
+  // The phone remembers the yes too, so a slow connection never asks again.
+  const [saidYes, setSaidYes] = useState(null);
+  useEffect(() => {
+    AsyncStorage.getItem("grassroots.saidYes").then((uid) => setSaidYes(uid || "")).catch(() => setSaidYes(""));
+  }, []);
   // A game you made or said yes to goes on your own Home.
   const planGame = (game) =>
     setRoleData((current) => {
@@ -16577,6 +16582,16 @@ function App() {
       openTab(pages.includes(page) ? page : "Home");
     });
   }, [alertUid, alertKind, openTab]);
+  // New Terms: one short note, once, with a way to read them.
+  const agreedTo = authSession?.type === "account" ? authSession.user.agreed : "";
+  useEffect(() => {
+    if (!agreedTo || agreedTo === TERMS_VERSION) return;
+    AsyncStorage.getItem("grassroots.termsSeen").then((seen) => {
+      if (seen === TERMS_VERSION) return;
+      AsyncStorage.setItem("grassroots.termsSeen", TERMS_VERSION).catch(() => {});
+      toast("We updated our Terms.", { label: "Read", run: () => setPublicRoute("terms") });
+    }).catch(() => {});
+  }, [agreedTo]);
   // Who is online: say "here" while the app is open, and hear who else is.
   useEffect(() => {
     AsyncStorage.getItem("grassroots.hideOnline").then((value) => setHideOnline(value === "1")).catch(() => setHideOnline(false));
@@ -16747,11 +16762,16 @@ function App() {
     setSportPickerOpen(false);
     setTab("Home");
   };
-  if (authSession.type === "account" && !authSession.partial && authSession.user.agreed !== TERMS_VERSION)
+  if (authSession.type === "account" && !authSession.partial && !authSession.user.agreed && saidYes !== null && saidYes !== authSession.user.id)
     return (
       <AgreeScreen
         name={authSession.user.name}
-        onAgreed={(said) => setAuthSession((current) => (current?.type === "account" ? { ...current, user: { ...current.user, ...said } } : current))}
+        onAgreed={(said) => {
+          setSaidYes(authSession.user.id);
+          AsyncStorage.setItem("grassroots.saidYes", authSession.user.id).catch(() => {});
+          AsyncStorage.setItem("grassroots.termsSeen", TERMS_VERSION).catch(() => {});
+          setAuthSession((current) => (current?.type === "account" ? { ...current, user: { ...current.user, ...said } } : current));
+        }}
         onLeave={() =>
           restPush()
             .then(clearSession)

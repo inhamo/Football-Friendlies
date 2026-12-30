@@ -147,13 +147,13 @@ function guestSession(user, role) {
   };
 }
 
-// The day of the Terms and Privacy Policy that people say yes to. Change it when
-// they change in a way that matters, and everyone is asked again.
+// The Terms and Privacy Policy a person said yes to, kept as a record. People are
+// asked once. When the Terms change they get a short note, never the questions.
 export const TERMS_VERSION = "2026-12-30b";
 // Under-18s are asked again after a year, because their age and their parent's
 // answer can change.
 function stillAgreed(agreed) {
-  if (agreed?.version !== TERMS_VERSION) return false;
+  if (!agreed?.version || !agreed.age) return false;
   const at = agreed.at?.toMillis?.();
   return agreed.age === "18+" || !at || Date.now() - at < 366 * 86400000;
 }
