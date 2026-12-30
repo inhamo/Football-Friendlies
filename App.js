@@ -6,7 +6,7 @@ import {
   ScrollView,
   Image,
   Modal,
-  TextInput,
+  TextInput as PlainTextInput,
   StatusBar,
   Animated,
   AccessibilityInfo,
@@ -275,6 +275,56 @@ function AppText({ style, children, maxSize, ...props }) {
     <Text {...props} style={[{ fontFamily: F.regular }, style, fix]}>
       {shown}
     </Text>
+  );
+}
+
+// iPhones zoom the whole page when a box with small writing is pressed, so no
+// box in the app is ever smaller than 16.
+const TextInput = React.forwardRef(function TextInput({ style, ...props }, ref) {
+  const size = StyleSheet.flatten(style)?.fontSize || 0;
+  return <PlainTextInput ref={ref} {...props} style={[style, size < 16 && { fontSize: 16 }]} />;
+});
+
+// The messages of a chat: always resting on the newest one, also when the
+// keyboard opens.
+function ChatScroll({ children, contentContainerStyle }) {
+  const list = useRef(null);
+  const end = () => list.current?.scrollToEnd?.({ animated: false });
+  return (
+    <ScrollView ref={list} style={{ flex: 1 }} contentContainerStyle={contentContainerStyle} onContentSizeChange={end} onLayout={end} keyboardShouldPersistTaps="handled">
+      {children}
+    </ScrollView>
+  );
+}
+
+// Where you write in a chat. Sending keeps the keyboard open and the page still.
+function ChatBox({ placeholder, onSend, value, onChange }) {
+  const [sending, setSending] = useState(false);
+  const text = value.trim();
+  const send = async () => {
+    if (!text || sending) return;
+    setSending(true);
+    onChange("");
+    try {
+      await onSend(text);
+    } catch (error) {
+      onChange((now) => now || text);
+      showActionError(
+        "The message was not sent.",
+        plainError(error) || "The chat connection did not complete the send.",
+        "Check your connection and press Send again.",
+      );
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <View style={[s.chatComposer, { paddingHorizontal: 12, paddingVertical: 8, gap: 8 }]}>
+      <TextInput value={value} onChangeText={onChange} onSubmitEditing={send} blurOnSubmit={false} returnKeyType="send" placeholder={placeholder} placeholderTextColor={C.muted} accessibilityLabel={placeholder} style={[s.chatInput, { minWidth: 0, minHeight: 48, borderRadius: 24, paddingHorizontal: 18 }]} />
+      <Pressable dataSet={{ keep: "1" }} onPress={send} style={[s.chatSend, (!text || sending) && s.buttonDisabled]} accessibilityRole="button" accessibilityLabel="Send message" accessibilityState={{ disabled: !text || sending }}>
+        {sending ? <ActivityIndicator color={C.white} /> : <Ionicons name="send" color={C.white} size={18} />}
+      </Pressable>
+    </View>
   );
 }
 
@@ -1988,7 +2038,6 @@ function TeamHub({
   const [selectedTeamChat, setSelectedTeamChat] = useState(null);
   const [teamMessages, setTeamMessages] = useState([]);
   const [teamDraft, setTeamDraft] = useState("");
-  const [sendingTeamMessage, setSendingTeamMessage] = useState(false);
   useEffect(() => {
     if (!selectedTeamChat?.id) return undefined;
     return subscribeConversationMessages(
@@ -2107,8 +2156,7 @@ function TeamHub({
           </View>
           <Ionicons name="lock-closed" size={17} color={C.green} />
         </View>
-        <ScrollView
-          style={{ flex: 1 }}
+        <ChatScroll
           contentContainerStyle={s.conversationMessages}
         >
           {!teamMessages.length ? (
@@ -2140,51 +2188,8 @@ function TeamHub({
               </AppText>
             </View>
           ))}
-        </ScrollView>
-        <View style={s.chatComposer}>
-          <TextInput
-            value={teamDraft}
-            onChangeText={setTeamDraft}
-            placeholder="Message the team"
-            placeholderTextColor={C.muted}
-            style={s.chatInput}
-            editable={!sendingTeamMessage}
-          />
-          <Pressable
-            disabled={!teamDraft.trim() || sendingTeamMessage}
-            style={[
-              s.chatSend,
-              (!teamDraft.trim() || sendingTeamMessage) && s.buttonDisabled,
-            ]}
-            onPress={async () => {
-              const text = teamDraft.trim();
-              if (!text || sendingTeamMessage) return;
-              setSendingTeamMessage(true);
-              try {
-                await sendConversationMessage(
-                  selectedTeamChat.id,
-                  currentUid,
-                  text,
-                );
-                setTeamDraft("");
-              } catch (error) {
-                showActionError(
-                  "The message was not sent.",
-                  plainError(error) || "The chat connection did not complete the send.",
-                  "Check your connection and press Send again.",
-                );
-              } finally {
-                setSendingTeamMessage(false);
-              }
-            }}
-          >
-            {sendingTeamMessage ? (
-              <ActivityIndicator color={C.white} />
-            ) : (
-              <Ionicons name="send" color={C.white} size={17} />
-            )}
-          </Pressable>
-        </View>
+        </ChatScroll>
+        <ChatBox value={teamDraft} onChange={setTeamDraft} placeholder="Message the team" onSend={(text) => sendConversationMessage(selectedTeamChat.id, currentUid, text)} />
       </KeyboardAvoidingView>
     );
   return (
@@ -4298,8 +4303,7 @@ function CommunityMatches({
           </View>
           <Ionicons name="lock-closed" size={17} color={C.green} />
         </View>
-        <ScrollView
-          style={{ flex: 1 }}
+        <ChatScroll
           contentContainerStyle={{ padding: 16, gap: 8 }}
         >
           {!captainMessages.length ? (
@@ -4330,36 +4334,8 @@ function CommunityMatches({
               </AppText>
             </View>
           ))}
-        </ScrollView>
-        <View style={s.chatComposer}>
-          <TextInput
-            value={captainDraft}
-            onChangeText={setCaptainDraft}
-            placeholder="Message the other team staff"
-            placeholderTextColor={C.muted}
-            style={s.chatInput}
-          />
-          <Pressable
-            disabled={!captainDraft.trim()}
-            style={[s.chatSend, !captainDraft.trim() && s.buttonDisabled]}
-            onPress={async () => {
-              const text = captainDraft.trim();
-              if (!text) return;
-              setCaptainDraft("");
-              try {
-                await sendConversationMessage(captainChat.id, currentUid, text);
-              } catch {
-              showActionError(
-                "The message was not sent.",
-                "The chat connection did not complete the send.",
-                "Check your connection and press Send again.",
-              );
-              }
-            }}
-          >
-            <Ionicons name="send" color="white" size={17} />
-          </Pressable>
-        </View>
+        </ChatScroll>
+        <ChatBox value={captainDraft} onChange={setCaptainDraft} placeholder="Message the other team staff" onSend={(text) => sendConversationMessage(captainChat.id, currentUid, text)} />
       </KeyboardAvoidingView>
     );
   if (refereeMatch)
@@ -10130,7 +10106,6 @@ function MoreDetail({
   const [selectedConversation, setSelectedConversation] = useState(null);
   const [messages, setMessages] = useState([]);
   const [messageText, setMessageText] = useState("");
-  const [chatSending, setChatSending] = useState(false);
   const [chatLoadError, setChatLoadError] = useState("");
   const [teamStatsPeriod, setTeamStatsPeriod] = useState("All time");
   useEffect(() => {
@@ -10295,8 +10270,7 @@ function MoreDetail({
             <Ionicons name="lock-closed" size={18} color={C.green} />
           )}
         </View>
-        <ScrollView
-          style={{ flex: 1 }}
+        <ChatScroll
           contentContainerStyle={s.conversationMessages}
         >
           {chatLoadError ? (
@@ -10344,52 +10318,8 @@ function MoreDetail({
               </AppText>
             </View>
           ))}
-        </ScrollView>
-        <View style={s.chatComposer}>
-          <TextInput
-            value={messageText}
-            onChangeText={setMessageText}
-            placeholder="Write a message"
-            placeholderTextColor={C.muted}
-            style={s.chatInput}
-          />
-          <Pressable
-            disabled={!messageText.trim() || chatSending}
-            accessibilityRole="button"
-            accessibilityLabel="Send message"
-            style={[
-              s.chatSend,
-              (!messageText.trim() || chatSending) && s.buttonDisabled,
-            ]}
-            onPress={async () => {
-              const text = messageText.trim();
-              if (!text || chatSending) return;
-              setChatSending(true);
-              try {
-                await sendConversationMessage(
-                  selectedConversation.id,
-                  currentUid,
-                  text,
-                );
-                setMessageText("");
-              } catch (error) {
-                showActionError(
-                  "The message was not sent.",
-                  plainError(error) || "The chat connection did not complete the send.",
-                  "Check your connection and press Send again.",
-                );
-              } finally {
-                setChatSending(false);
-              }
-            }}
-          >
-            {chatSending ? (
-              <ActivityIndicator color={C.white} />
-            ) : (
-              <Ionicons name="send" color="white" size={18} />
-            )}
-          </Pressable>
-        </View>
+        </ChatScroll>
+        <ChatBox value={messageText} onChange={setMessageText} placeholder="Write a message" onSend={(text) => sendConversationMessage(selectedConversation.id, currentUid, text)} />
       </KeyboardAvoidingView>
     );
   if (section === "Leagues" && selectedLeague) {
@@ -15288,7 +15218,6 @@ function RoleWorkspace({
   const [saved, setSaved] = useState(false);
   const [selectedPrivateChat, setSelectedPrivateChat] = useState(null);
   const [privateMessages, setPrivateMessages] = useState([]);
-  const [privateChatSending, setPrivateChatSending] = useState(false);
   const [privateChatError, setPrivateChatError] = useState("");
   const [showNotificationInbox, setShowNotificationInbox] = useState(false);
   useEffect(() => {
@@ -15510,8 +15439,7 @@ function RoleWorkspace({
               </Pressable>
             </View>
           ) : null}
-          <ScrollView
-            style={{ flex: 1 }}
+          <ChatScroll
             contentContainerStyle={s.conversationMessages}
           >
             {privateChatError ? (
@@ -15558,53 +15486,8 @@ function RoleWorkspace({
                 </AppText>
               </View>
             ))}
-          </ScrollView>
-          <View style={s.chatComposer}>
-            <TextInput
-              value={draft}
-              onChangeText={setDraft}
-              placeholder="Write a message"
-              placeholderTextColor={C.muted}
-              style={s.chatInput}
-              editable={!privateChatSending}
-            />
-            <Pressable
-              disabled={!draft.trim() || privateChatSending}
-              accessibilityRole="button"
-              accessibilityLabel="Send message"
-              style={[
-                s.chatSend,
-                (!draft.trim() || privateChatSending) && s.buttonDisabled,
-              ]}
-              onPress={async () => {
-                const text = draft.trim();
-                if (!text || privateChatSending) return;
-                setPrivateChatSending(true);
-                try {
-                  await sendConversationMessage(
-                    selectedPrivateChat.id,
-                    currentUid,
-                    text,
-                  );
-                  setDraft("");
-                } catch (error) {
-                  showActionError(
-                    "The message was not sent.",
-                    plainError(error) || "The chat connection did not complete the send.",
-                    "Check your connection and press Send again.",
-                  );
-                } finally {
-                  setPrivateChatSending(false);
-                }
-              }}
-            >
-              {privateChatSending ? (
-                <ActivityIndicator color={C.white} />
-              ) : (
-                <Ionicons name="send" color="white" size={17} />
-              )}
-            </Pressable>
-          </View>
+          </ChatScroll>
+          <ChatBox value={draft} onChange={setDraft} placeholder="Write a message" onSend={(text) => sendConversationMessage(selectedPrivateChat.id, currentUid, text)} />
         </KeyboardAvoidingView>
       );
     return (
@@ -19424,7 +19307,7 @@ function Dock({ items, tab, onOpen }) {
   }, [at, index, other, reducedMotion, width]);
   if (typing) return null;
   return (
-    <View style={dk.zone}>
+    <View nativeID="dock" style={dk.zone}>
       <View style={dk.bar} accessibilityRole="tablist" onLayout={(event) => setWidth(event.nativeEvent.layout.width - 14)}>
         {width && index >= 0 ? <Animated.View style={[dk.pill, { width: open, backgroundColor: sportColor(sport), transform: [{ translateX: at }] }]} /> : null}
         {items.map((item) => {

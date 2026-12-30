@@ -62,7 +62,7 @@ const styles = StyleSheet.create({
   },
   copy: { color: "#5B5363", fontSize: 13, padding: 12, paddingBottom: 6 },
   coordinateRow: { flexDirection: "row", gap: 8, padding: 12, paddingTop: 4 },
-  coordinateInput: {
+  coordinateInput: { fontSize: 16,
     flex: 1,
     minHeight: 44,
     borderWidth: 1,

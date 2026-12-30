@@ -25,6 +25,13 @@
         height: 100%;
         flex: 1;
       }
+      html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+      input, textarea { scroll-margin: 90px 0 24px; }
+      /* While the keyboard is open: everything stays its normal size and sits
+         above the keyboard. The menu steps aside until you finish writing. */
+      html.typing #root { position: fixed; left: 0; right: 0; top: var(--from); height: var(--room); }
+      html.typing [aria-modal="true"] { top: var(--from) !important; bottom: auto !important; height: var(--room) !important; }
+      html.typing #dock { display: none !important; }
     </style>
   </head>
 
@@ -58,6 +65,53 @@
           else box.onclick = function () { location.reload(); };
         }
         window.addEventListener("error", late, true);
+      })();
+    </script>
+    <script>
+      (function () {
+        var view = window.visualViewport, page = document.documentElement;
+        var box = function () {
+          var e = document.activeElement;
+          return e && (e.tagName === "TEXTAREA" || (e.tagName === "INPUT" && !/^(checkbox|radio|range|file|button|date|time)$/.test(e.type))) ? e : null;
+        };
+        // Never move the page under a finger, or the press is lost.
+        var finger = false, later = 0;
+        function up() { finger = false; setTimeout(fit, 200); }
+        document.addEventListener("pointerdown", function () { finger = true; }, true);
+        document.addEventListener("pointerup", up, true);
+        document.addEventListener("pointercancel", up, true);
+        function fit() {
+          var open = view && view.scale < 1.05 && box() && page.clientHeight - view.height > 120;
+          var was = page.classList.contains("typing");
+          if (open) {
+            page.style.setProperty("--room", view.height + "px");
+            page.style.setProperty("--from", view.offsetTop + "px");
+          }
+          clearTimeout(later);
+          if (open && !was) {
+            page.classList.add("typing");
+            requestAnimationFrame(show);
+          } else if (!open && was && !finger) {
+            later = setTimeout(function () { if (!finger) page.classList.remove("typing"); }, 220);
+          }
+        }
+        // bring the box you are writing in into view, never under the keyboard
+        function show() {
+          var e = box();
+          if (!e || !page.classList.contains("typing")) return;
+          var at = e.getBoundingClientRect(), top = view.offsetTop;
+          if (at.top < top + 60 || at.bottom > top + view.height - 16) e.scrollIntoView({ block: "center" });
+        }
+        if (view) {
+          view.addEventListener("resize", fit);
+          view.addEventListener("scroll", fit);
+          document.addEventListener("focusin", function () { fit(); setTimeout(show, 60); });
+          document.addEventListener("focusout", function () { setTimeout(fit, 60); });
+        }
+        // pressing Send must not take the keyboard away
+        document.addEventListener("mousedown", function (e) {
+          if (e.target.closest && e.target.closest("[data-keep]")) e.preventDefault();
+        }, true);
       })();
     </script>
   </body>
