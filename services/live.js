@@ -31,3 +31,7 @@ export const addPicture = (blob, words) => call("/api/pictures", { headers: { "c
 export const removePicture = (id) => call("/api/pictures", { body: JSON.stringify({ do: "remove", id }) });
 export const reportPicture = (id) => call("/api/pictures", { body: JSON.stringify({ do: "report", id }) });
 export const forgetPictures = () => call("/api/pictures", { body: JSON.stringify({ do: "forget" }) });
+
+// Matching players one to one (functions/api/match.js).
+export const askMatch = (sport, ask) => call("/api/match", { body: JSON.stringify({ sport, ...ask }) });
+export const forgetMatches = () => call("/api/match", { body: JSON.stringify({ do: "forget" }) });

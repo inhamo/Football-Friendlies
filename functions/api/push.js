@@ -3,10 +3,9 @@
 // Nobody can make a phone ring with words of their own: the caller only names a
 // challenge or a chat. This function reads the real record from Firestore with
 // the caller's own sign-in, checks they are part of it, and writes the words.
-import { buildPushPayload } from "@block65/webcrypto-web-push";
 import { Refuse, clean, json, record, staff, whoIs } from "../_lib";
+import { keys, ring } from "../_ring";
 
-const SITE = "https://alone-grassroots.pages.dev";
 const PUSH_HOSTS = /(^|\.)(fcm\.googleapis\.com|push\.services\.mozilla\.com|push\.apple\.com|notify\.windows\.com)$/;
 const HOUR = 36e5;
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -59,44 +58,6 @@ export async function compose(kind, id, uid, read, now = Date.now()) {
     return { to: chat.participantIds.slice(0, 60), quiet: `message:${id}:${uid}:${Math.floor(now / 12e4)}`, title: `${clean(me.displayName, 40) || "Someone"} sent you a message`, body: "Open Grassroots to read it.", open: "Chat" };
   }
   throw new Refuse("Unknown.", 400);
-}
-
-// ---- our own sending key: made once, kept only in this database
-async function keys(db) {
-  const read = () => db.prepare("SELECT v FROM settings WHERE k = 'vapid'").first("v");
-  let saved = await read();
-  if (!saved) {
-    const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
-    const raw = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
-    const open = btoa(String.fromCharCode(...raw)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-    await db.prepare("INSERT OR IGNORE INTO settings (k, v) VALUES ('vapid', ?)").bind(JSON.stringify({ open, secret: (await crypto.subtle.exportKey("jwk", pair.privateKey)).d })).run();
-    saved = await read();
-  }
-  return JSON.parse(saved);
-}
-
-async function ring(db, uids, note) {
-  if (!uids.length) return 0;
-  const { open, secret } = await keys(db);
-  const vapid = { subject: SITE, publicKey: open, privateKey: secret };
-  const phones = (await db.prepare(`SELECT endpoint, p256dh, auth FROM phones WHERE uid IN (${uids.map(() => "?").join(",")}) LIMIT 100`).bind(...uids).all()).results;
-  const sent = await Promise.all(phones.map(async (phone) => {
-    try {
-      const sealed = await buildPushPayload(
-        { data: note, options: { ttl: 86400, urgency: "high" } },
-        { endpoint: phone.endpoint, expirationTime: null, keys: { p256dh: phone.p256dh, auth: phone.auth } },
-        vapid,
-      );
-      const answer = await fetch(phone.endpoint, { ...sealed, method: "POST" });
-      if (answer.status === 404 || answer.status === 410) await db.prepare("DELETE FROM phones WHERE endpoint = ?").bind(phone.endpoint).run();
-      else if (!answer.ok) console.error("push refused", answer.status, new URL(phone.endpoint).hostname);
-      return answer.ok ? 1 : 0;
-    } catch (problem) {
-      console.error("push not sent", problem?.message);
-      return 0;
-    }
-  }));
-  return sent.reduce((a, b) => a + b, 0);
 }
 
 export async function onRequest({ request, env }) {

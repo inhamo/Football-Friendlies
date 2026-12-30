@@ -28,7 +28,7 @@ import { Asset } from "expo-asset";
 import { useFonts } from "expo-font";
 import AsyncStorage from "./services/storage";
 import { forgetPush, keepPush, onPushOpen, pushState, restPush, turnOffPush, turnOnPush } from "./services/push";
-import { addPicture, forgetPictures, loadPictures, pictureUri, removePicture, reportPicture, sayHere } from "./services/live";
+import { addPicture, askMatch, forgetMatches, forgetPictures, loadPictures, pictureUri, removePicture, reportPicture, sayHere } from "./services/live";
 import { canAddPictures, shrink } from "./services/shrink";
 import BrandOpening from "./components/BrandOpening";
 import * as ImagePicker from "expo-image-picker";
@@ -418,6 +418,13 @@ const TERMS_SECTIONS = [
     ],
   },
   {
+    title: "Player matching",
+    body: [
+      "Cards are ordered by level, area, free days, past games and what other players say about behaviour, paying their share and turning up. A match is only a suggestion, so decide for yourself whether to meet someone.",
+      "Rate people honestly. Do not trade, fake or threaten with ratings or results. A rating counts only when both players agree on the result.",
+    ],
+  },
+  {
     title: "Coaches, classes and money",
     body: [
       "Coaches and organisers are independent people. Grassroots does not employ them or check their qualifications, so ask for proof before you pay or send a child.",
@@ -499,6 +506,7 @@ const PRIVACY_SECTIONS = [
     body: [
       "Account information may include your name, phone number or email address, authentication details and selected roles. We also keep your age group, whether a parent or guardian said yes if you are under 18, and when you agreed to the Terms and this policy.",
       "Sports information may include the games and sessions you write down for yourself, which only you can see, and a team, position, age group, availability, area, venue, fixtures, results, statistics, photographs, video, referee information and profile details you choose to provide.",
+      "If you use player matching, we keep who you said yes or no to, results, ratings, and what players say about each other's behaviour, paying and turning up. Your yes or no is private until both say yes. Your place is kept only to about five kilometres.",
       "Service information may include messages, reports, confirmations, device or browser information, approximate usage events and information stored on your device. Precise device location is requested only when a feature needs it and your device grants permission.",
       "If you turn on phone alerts, we keep the alert address your browser gives us, so we can reach that phone. It is removed when you turn alerts off, sign out or delete your account.",
       "While Grassroots is open, other members can see that you are online. You can switch this off on your Me page. Pictures you add to the board are seen by members, or only by the two teams when a youth team played. We remove hidden details such as where a picture was taken. You can remove your pictures at any time, and they are deleted with your account.",
@@ -16565,7 +16573,7 @@ function App() {
   useEffect(() => {
     if (!alertUid || !alertKind) return;
     return onPushOpen((page) => {
-      const pages = alertKind === "team" ? ["Matches", "Teams"] : ["Chat"];
+      const pages = alertKind === "team" ? ["Matches", "Teams"] : ["Chat", "Partners"];
       openTab(pages.includes(page) ? page : "Home");
     });
   }, [alertUid, alertKind, openTab]);
@@ -16851,6 +16859,7 @@ function App() {
   const runDeleteAccount = async () => {
     try {
       await forgetPictures();
+      await forgetMatches();
       await forgetPush();
       await deleteAccount();
       await signOut();
@@ -17105,6 +17114,7 @@ function App() {
   };
   const removePartner = async (sport) => {
     await deletePartnerPost(currentUid, sport);
+    askMatch(sport, { do: "off" }).catch(() => {});
     setPartnerPosts((current) => current.filter((item) => item.id !== `${currentUid}_${sport}`));
   };
   const startGroup = async (values) => {
@@ -20182,6 +20192,266 @@ function OnlineNow() {
   );
 }
 
+// ---- Matching: swipe right to play, left for not now ----
+const CARD_OUT = 460;
+function FindCard({ card, sport, onSwipe, busy }) {
+  const x = useRef(new Animated.Value(0)).current;
+  const act = useRef(null);
+  const reduced = useReducedMotionPreference();
+  const leave = (yes) => {
+    if (busy) return;
+    if (reduced) return onSwipe(yes);
+    Animated.timing(x, { toValue: yes ? CARD_OUT : -CARD_OUT, duration: 190, useNativeDriver: false }).start(() => onSwipe(yes));
+  };
+  act.current = leave;
+  const pan = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, move) => Math.abs(move.dx) > 10 && Math.abs(move.dx) > Math.abs(move.dy) * 1.4,
+      onPanResponderMove: (_, move) => x.setValue(move.dx),
+      onPanResponderRelease: (_, move) => {
+        if (Math.abs(move.dx) > 95 || Math.abs(move.vx) > 0.8) return act.current(move.dx > 0);
+        Animated.spring(x, { toValue: 0, speed: 20, bounciness: 8, useNativeDriver: false }).start();
+      },
+      onPanResponderTerminate: () => Animated.spring(x, { toValue: 0, useNativeDriver: false }).start(),
+    }),
+  ).current;
+  const color = sportColor(sport);
+  const good = [card.pays && ["cash-outline", "Pays their share"], card.comes && ["checkmark-circle-outline", "Always turns up"]].filter(Boolean);
+  return (
+    <View style={{ gap: 16 }}>
+      <Animated.View {...pan.panHandlers} style={[my.swipe, { transform: [{ translateX: x }, { rotate: x.interpolate({ inputRange: [-CARD_OUT, 0, CARD_OUT], outputRange: ["-14deg", "0deg", "14deg"] }) }] }]}>
+        <View style={[my.swipeTop, { backgroundColor: card.revenge ? "#8E1B2E" : color }]}>
+          <View><View style={my.swipeFace}><AppText style={[my.swipeInitials, { color: card.revenge ? "#8E1B2E" : color }]} maxSize={38}>{initials(card.name)}</AppText></View><OnDot uid={card.uid} /></View>
+          <View style={{ flex: 1 }}>
+            <AppText style={my.swipeName} maxSize={28} numberOfLines={2}>{card.name}</AppText>
+            <AppText style={my.swipeSub} maxSize={17} numberOfLines={1}>{card.level}</AppText>
+          </View>
+          <Animated.View style={[my.stamp, { opacity: x.interpolate({ inputRange: [0, 90], outputRange: [0, 1], extrapolate: "clamp" }) }]}><AppText style={my.stampText} maxSize={18}>PLAY</AppText></Animated.View>
+          <Animated.View style={[my.stamp, { opacity: x.interpolate({ inputRange: [-90, 0], outputRange: [1, 0], extrapolate: "clamp" }) }]}><AppText style={my.stampText} maxSize={18}>NOT NOW</AppText></Animated.View>
+        </View>
+        <View style={my.swipeBody}>
+          <View style={my.whyRow}>{card.why.map((word) => <View key={word} style={[my.why, word === "Revenge game" && { backgroundColor: "#F8E2E5" }]}><AppText style={[my.whyText, word === "Revenge game" && { color: "#8E1B2E" }]} maxSize={16}>{word}</AppText></View>)}</View>
+          <View style={{ flexDirection: "row", gap: 20 }}>
+            <View><AppText style={my.swipeNumber} maxSize={26}>{card.rating || "New"}</AppText><AppText style={my.rowSub}>rating</AppText></View>
+            <View><AppText style={my.swipeNumber} maxSize={26}>{card.stars ? card.stars.toFixed(1) : "–"}{card.stars ? " ★" : ""}</AppText><AppText style={my.rowSub}>from players</AppText></View>
+            <View><AppText style={my.swipeNumber} maxSize={26}>{card.games}</AppText><AppText style={my.rowSub}>{card.games === 1 ? "game" : "games"}</AppText></View>
+          </View>
+          {good.map(([icon, words]) => <View key={words} style={my.goodRow}><Ionicons name={icon} size={20} color={C.green} /><AppText style={my.rowTitle}>{words}</AppText></View>)}
+          <View style={my.goodRow}><Ionicons name="calendar-outline" size={20} color={C.muted} /><AppText style={my.swipeInfo}>{[card.days.join(", "), card.time].filter(Boolean).join(" · ")}</AppText></View>
+          <View style={my.goodRow}><Ionicons name="location-outline" size={20} color={C.muted} /><AppText style={my.swipeInfo} numberOfLines={2}>{card.area}</AppText></View>
+          {card.note ? <AppText style={my.swipeInfo} numberOfLines={3}>{card.note}</AppText> : null}
+        </View>
+      </Animated.View>
+      <View style={my.swipeButtons}>
+        <Pressable onPress={() => leave(false)} disabled={busy} style={my.noBtn} accessibilityRole="button" accessibilityLabel={`Not now, ${card.name}`}><Ionicons name="close" size={26} color={C.ink} /><AppText style={my.noText} maxSize={18}>Not now</AppText></Pressable>
+        <Pressable onPress={() => leave(true)} disabled={busy} style={my.yesBtn} accessibilityRole="button" accessibilityLabel={`I want to play ${card.name}`}><Ionicons name="hand-right" size={22} color={C.redDark} /><AppText style={my.goldText} maxSize={19}>Play</AppText></Pressable>
+      </View>
+    </View>
+  );
+}
+
+function Choices({ options, value, onChange }) {
+  return (
+    <View style={{ flexDirection: "row", gap: 8 }} accessibilityRole="radiogroup">
+      {options.map(([key, label]) => (
+        <Pressable key={String(key)} onPress={() => onChange(key)} style={[my.ageBtn, value === key && my.ageOn]} accessibilityRole="radio" accessibilityState={{ checked: value === key }} aria-checked={value === key}>
+          <AppText style={[my.ageText, value === key && { color: C.white }]} maxSize={16}>{label}</AppText>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+// After a game: who won, did they pay, how were they. The other player gets the
+// same questions, and has to agree with the result before it counts.
+function ResultSheet({ match, sport, close, done }) {
+  const { me } = useContext(SportContext);
+  const asks = match.asks;
+  const [right, setRight] = useState(null);
+  const [won, setWon] = useState("");
+  const [score, setScore] = useState("");
+  const [paid, setPaid] = useState("");
+  const [stars, setStars] = useState(0);
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  const name = callName(match.name);
+  const result = asks ? asks.won : won;
+  const send = async () => {
+    if (busy) return;
+    if (asks && right === null) return setProblem("Say if the result is right.");
+    if (!asks && !won) return setProblem("Say who won.");
+    const missed = won === "missed";
+    const full = !missed && right !== false;
+    if (full && !stars) return setProblem(`Give ${name} stars for how they behaved.`);
+    setProblem("");
+    setBusy(true);
+    try {
+      const words = { who: match.uid, stars, paid: paid === "yes" ? true : paid === "no" ? false : null };
+      const said = asks
+        ? await askMatch(sport, { ...words, do: "agree", game: asks.game, yes: right })
+        : await askMatch(sport, missed ? { do: "played", who: match.uid, came: false } : { ...words, do: "played", won, score });
+      if (full && me?.addGame) me.addGame({ sport, result: result === "me" ? "won" : result === "them" ? "lost" : "draw", date: dayKey(new Date()), vs: match.name, score: asks ? asks.score : score });
+      done(asks ? (right ? `Your rating is ${said.rating} (${said.change >= 0 ? "+" : ""}${said.change}).` : `We told ${name} it is not right.`) : missed ? "Noted. Sorry about that." : `Sent. It counts when ${name} agrees.`);
+    } catch (error) {
+      setProblem(plainError(error) || error.message);
+      setBusy(false);
+    }
+  };
+  const more = asks ? right === true : won && won !== "missed";
+  return (
+    <BottomSheet open close={close}>
+      <AppText style={my.sheetTitle}>{asks ? `${name} sent a result` : `You and ${name}`}</AppText>
+      {asks ? (
+        <>
+          <AppText style={my.askLabel}>{asks.won === "me" ? "You won" : asks.won === "them" ? `${name} won` : "Nobody won"}{asks.score ? `, ${asks.score}` : ""}. Is that right?</AppText>
+          <Choices options={[[true, "Yes"], [false, "No"]]} value={right} onChange={(value) => { setRight(value); setProblem(""); }} />
+        </>
+      ) : (
+        <>
+          <AppText style={my.askLabel}>Who won?</AppText>
+          <Choices options={[["me", "I did"], ["them", name], ["draw", "Nobody"]]} value={won} onChange={(value) => { setWon(value); setProblem(""); }} />
+          <Pressable onPress={() => { setWon("missed"); setProblem(""); }} style={[my.readBtn, { flex: 0 }, won === "missed" && my.ageOn]} accessibilityRole="radio" aria-checked={won === "missed"}><AppText style={[my.readText, won === "missed" && { color: C.white }]} maxSize={16}>{name} did not come</AppText></Pressable>
+        </>
+      )}
+      {more ? (
+        <>
+          {!asks ? <TextInput value={score} onChangeText={setScore} maxLength={30} style={my.input} placeholder="Score (optional)" placeholderTextColor={C.muted} accessibilityLabel="Score" /> : null}
+          <AppText style={my.askLabel}>How did {name} behave?</AppText>
+          <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+            {[1, 2, 3, 4, 5].map((n) => <Pressable key={n} onPress={() => { setStars(n); setProblem(""); }} style={my.star} accessibilityRole="button" accessibilityLabel={`${n} ${n === 1 ? "star" : "stars"}`}><Ionicons name={n <= stars ? "star" : "star-outline"} size={36} color={n <= stars ? "#C98A00" : C.muted} /></Pressable>)}
+          </View>
+          <AppText style={my.askLabel}>Did {name} pay their share?</AppText>
+          <Choices options={[["yes", "Yes"], ["no", "No"], ["", "It was free"]]} value={paid} onChange={setPaid} />
+          <AppText style={my.rowSub}>{name} does not see what you answered.</AppText>
+        </>
+      ) : null}
+      {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
+      <MotionPressable style={[my.gold, busy && s.buttonDisabled]} disabled={busy} onPress={send} accessibilityRole="button"><AppText style={my.goldText}>{busy ? "Sending..." : "Send"}</AppText></MotionPressable>
+    </BottomSheet>
+  );
+}
+
+function FindPlayers({ onPost, onMessage }) {
+  const { sport, me, place } = useContext(SportContext);
+  const [data, setData] = useState(null);
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [made, setMade] = useState(null);
+  const [asking, setAsking] = useState(null);
+  const near = place && !place.guess ? place : null;
+  const town = near ? `${near.city}, ${near.iso || near.country}` : "";
+  const off = me?.guest || me?.minor;
+  const load = useCallback(async () => {
+    if (off) return;
+    setProblem("");
+    try {
+      setData(await askMatch(sport, { do: "deck", town, lat: near?.latitude, lon: near?.longitude }));
+    } catch (error) {
+      setProblem(plainError(error) || error.message);
+    }
+  }, [off, sport, town]);
+  useEffect(() => { load(); }, [load]);
+  if (off) return null;
+  const next = (uid) => setData((now) => ({ ...now, cards: now.cards.filter((item) => item.uid !== uid) }));
+  const swipe = async (card, yes) => {
+    next(card.uid);
+    setBusy(true);
+    try {
+      const said = await askMatch(sport, { do: "swipe", who: card.uid, yes });
+      if (said.match) {
+        setMade(card);
+        load();
+      }
+    } catch (error) {
+      setData((now) => ({ ...now, cards: [card, ...now.cards] }));
+      toast(plainError(error) || error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const chat = async (person) => {
+    try {
+      await onMessage({ ownerId: person.uid, name: person.name });
+      setMade(null);
+    } catch (error) {
+      toast(plainError(error) || error.message);
+    }
+  };
+  const block = (person) => Alert.alert(`Block ${callName(person.name)}?`, "You will not see each other here again.", [
+    { text: "Cancel", style: "cancel" },
+    { text: "Block", style: "destructive", onPress: () => askMatch(sport, { do: "swipe", who: person.uid, yes: "never" }).then(() => { toast("Blocked."); load(); }).catch((error) => toast(plainError(error) || error.message)) },
+  ]);
+  const top = data?.cards?.[0];
+  return (
+    <View style={{ paddingHorizontal: 16, paddingTop: 6, gap: 14 }}>
+      {problem ? (
+        <Pressable onPress={load} style={[my.list, my.person]} accessibilityRole="button"><Ionicons name="refresh" size={24} color={C.redDark} /><AppText style={[my.rowSub, { flex: 1 }]}>{problem} Press to try again.</AppText></Pressable>
+      ) : !data ? <ActivityIndicator color={C.redDark} style={{ marginVertical: 60 }} /> : data.needsPost ? (
+        <View style={[my.list, { padding: 22, gap: 12, alignItems: "center" }]}>
+          <Ionicons name="people" size={40} color={sportColor(sport)} />
+          <AppText style={my.sheetTitle}>Find your match</AppText>
+          <AppText style={[my.swipeInfo, { textAlign: "center" }]}>Say your level and free days. We find players like you.</AppText>
+          <MotionPressable style={[my.gold, { alignSelf: "stretch" }]} onPress={onPost} accessibilityRole="button"><AppText style={my.goldText}>Start</AppText></MotionPressable>
+        </View>
+      ) : top ? <FindCard key={top.uid} card={top} sport={sport} busy={busy} onSwipe={(yes) => swipe(top, yes)} /> : (
+        <View style={[my.list, { padding: 24, gap: 8, alignItems: "center" }]}>
+          <Ionicons name="checkmark-done-circle" size={42} color={C.green} />
+          <AppText style={my.rowTitle}>You have seen everyone near you</AppText>
+          <AppText style={[my.rowSub, { textAlign: "center" }]}>New players appear here. We tell you when someone wants to play.</AppText>
+          <Pressable onPress={load} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>Look again</AppText></Pressable>
+        </View>
+      )}
+      {data?.matches?.length ? (
+        <View style={{ gap: 10, marginTop: 12 }}>
+          <AppText style={my.title}>Your matches</AppText>
+          <View style={my.list}>
+            {data.matches.map((person, index) => (
+              <View key={person.uid} style={[{ padding: 14, gap: 12 }, index > 0 && my.personLine]}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+                  <View><Avatar name={person.name} size={46} color={sportColor(sport)} /><OnDot uid={person.uid} /></View>
+                  <View style={{ flex: 1 }}>
+                    <AppText style={my.rowTitle} numberOfLines={1}>{person.name}</AppText>
+                    <AppText style={my.rowSub} numberOfLines={2}>{person.waiting ? `Waiting for ${callName(person.name)} to agree` : [person.rating ? `Rating ${person.rating}` : person.level, person.played ? `played ${person.played}` : ""].filter(Boolean).join(" · ")}</AppText>
+                  </View>
+                  <Pressable onPress={() => block(person)} style={my.round} accessibilityRole="button" accessibilityLabel={`Block ${person.name}`}><Ionicons name="ban-outline" size={20} color={C.muted} /></Pressable>
+                </View>
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <Pressable onPress={() => chat(person)} style={my.readBtn} accessibilityRole="button"><AppText style={my.readText} maxSize={16}>Message</AppText></Pressable>
+                  {person.waiting ? null : <Pressable onPress={() => setAsking(person)} style={[my.readBtn, person.asks && { backgroundColor: C.gold, borderColor: C.gold }]} accessibilityRole="button"><AppText style={[my.readText, person.asks && { color: C.redDark }]} maxSize={16}>{person.asks ? "Answer result" : "We played"}</AppText></Pressable>}
+                </View>
+              </View>
+            ))}
+          </View>
+        </View>
+      ) : null}
+      {data?.table?.length ? (
+        <View style={{ gap: 10, marginTop: 12 }}>
+          <AppText style={my.title}>Top players</AppText>
+          <View style={my.list}>
+            {data.table.map((item, index) => (
+              <View key={item.uid} style={[my.person, { minHeight: 56 }, index > 0 && my.personLine, item.me && { backgroundColor: "#FFF6D9" }]}>
+                <AppText style={[my.swipeNumber, { width: 34 }]} maxSize={22}>{item.place}</AppText>
+                <AppText style={[my.rowTitle, { flex: 1 }]} numberOfLines={1}>{item.name}{item.me ? " (you)" : ""}</AppText>
+                <AppText style={my.swipeNumber} maxSize={22}>{item.rating}</AppText>
+              </View>
+            ))}
+          </View>
+        </View>
+      ) : null}
+      {asking ? <ResultSheet match={asking} sport={sport} close={() => setAsking(null)} done={(words) => { setAsking(null); toast(words); load(); }} /> : null}
+      <BottomSheet open={Boolean(made)} close={() => setMade(null)}>
+        <View style={{ alignItems: "center", gap: 12, paddingVertical: 8 }}>
+          <View style={{ flexDirection: "row" }}><Avatar name={me?.nick} size={78} color={C.redDark} /><View style={{ marginLeft: -16 }}><Avatar name={made?.name} size={78} color={sportColor(sport)} /></View></View>
+          <AppText style={[my.sheetTitle, { fontSize: 30 }]}>It is a match!</AppText>
+          <AppText style={[my.swipeInfo, { textAlign: "center" }]}>You and {callName(made?.name)} both want to play. Agree a day and a place where other people are around.</AppText>
+        </View>
+        <MotionPressable style={my.gold} onPress={() => chat(made)} accessibilityRole="button"><AppText style={my.goldText}>Message {callName(made?.name)}</AppText></MotionPressable>
+        <Pressable onPress={() => setMade(null)} style={my.doorSecond} accessibilityRole="button"><AppText style={my.doorSecondText}>Keep looking</AppText></Pressable>
+      </BottomSheet>
+    </View>
+  );
+}
+
 // ---- Pictures from matches ----
 const pictureDay = (item) => (item.day ? dateForMessage(item.day) : "");
 function PicturesStrip() {
@@ -20983,6 +21253,26 @@ const my = StyleSheet.create({
   ageNote: { fontSize: 15, lineHeight: 21, fontFamily: F.semibold, color: C.ink },
   readBtn: { flex: 1, minHeight: 48, borderRadius: 24, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.white, alignItems: "center", justifyContent: "center" },
   readText: { fontSize: 15, fontFamily: F.bold, color: C.red },
+  swipe: { borderRadius: 30, borderCurve: "continuous", backgroundColor: C.white, borderWidth: 1, borderColor: C.line, overflow: "hidden", userSelect: "none", touchAction: "pan-y", shadowColor: C.shell, shadowOpacity: 0.12, shadowRadius: 18, shadowOffset: { width: 0, height: 8 } },
+  swipeTop: { flexDirection: "row", alignItems: "center", gap: 14, padding: 18 },
+  swipeFace: { width: 72, height: 72, borderRadius: 36, backgroundColor: C.white, alignItems: "center", justifyContent: "center" },
+  swipeInitials: { fontSize: 27, fontFamily: F.black },
+  swipeName: { color: C.white, fontSize: 25, lineHeight: 30, fontFamily: F.black, letterSpacing: -0.5 },
+  swipeSub: { color: "rgba(255,255,255,0.92)", fontSize: 16, fontFamily: F.semibold },
+  swipeBody: { padding: 18, gap: 13 },
+  swipeNumber: { fontSize: 22, fontFamily: F.black, color: C.redDark, fontVariant: ["tabular-nums"] },
+  swipeInfo: { flexShrink: 1, fontSize: 16, lineHeight: 23, fontFamily: F.semibold, color: C.ink },
+  whyRow: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
+  why: { minHeight: 34, paddingHorizontal: 13, borderRadius: 17, justifyContent: "center", backgroundColor: "#E9F3EC" },
+  whyText: { fontSize: 14, fontFamily: F.bold, color: "#12512A" },
+  goodRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  stamp: { position: "absolute", right: 14, top: 12, paddingHorizontal: 12, minHeight: 36, borderRadius: 12, borderWidth: 2.5, borderColor: C.white, backgroundColor: "rgba(7,20,51,0.55)", justifyContent: "center" },
+  stampText: { color: C.white, fontSize: 16, fontFamily: F.black },
+  swipeButtons: { flexDirection: "row", gap: 10 },
+  noBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, minHeight: 60, borderRadius: 30, backgroundColor: C.white, borderWidth: 1.5, borderColor: C.line },
+  noText: { fontSize: 17, fontFamily: F.bold, color: C.ink },
+  yesBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, minHeight: 60, borderRadius: 30, backgroundColor: C.gold },
+  star: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
   doorSecond: { minHeight: 52, marginTop: 12, borderRadius: 26, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.white, alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },
   doorNote: { marginTop: 14, textAlign: "center", fontSize: 14, lineHeight: 20, color: C.muted, fontFamily: F.semibold },
   doorSecondText: { fontSize: 17, fontFamily: F.bold, color: C.redDark },
@@ -21307,7 +21597,7 @@ function SportFacet({
     return (
       <MyHome
         action={partner
-          ? { title: myPartnerPost ? "Change your post" : "I want to play", icon: myPartnerPost ? "create" : "hand-right", press: primary.action }
+          ? { title: "Find a match", icon: "people", press: () => onGoTo("Partners") }
           : { title: "Join a group", icon: "people", press: () => onGoTo("Groups") }}
         quick={[["flash-outline", partner ? "Invite a friend" : "Invite friends", () => explore.makeGame(null)]]}
         meets={mine}
@@ -21328,7 +21618,9 @@ function SportFacet({
       <>
         {noticeBox}
         {errorBox}
-        <View style={tr.list}>
+        <FindPlayers key={`${sport}-${myPartnerPost ? "in" : "out"}`} onPost={primary.action} onMessage={onMessage} />
+        <View style={[tr.list, { paddingTop: 26 }]}>
+          <AppText style={my.title}>Everyone</AppText>
           <MotionPressable style={tr.bigCta} onPress={primary.action} accessibilityRole="button">
             <View style={tr.bigCtaIcon}><Ionicons name={primary.icon} size={24} color={C.redDark} /></View>
             <View style={{ flex: 1 }}>

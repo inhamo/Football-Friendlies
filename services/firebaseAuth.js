@@ -149,7 +149,7 @@ function guestSession(user, role) {
 
 // The day of the Terms and Privacy Policy that people say yes to. Change it when
 // they change in a way that matters, and everyone is asked again.
-export const TERMS_VERSION = "2026-12-30";
+export const TERMS_VERSION = "2026-12-30b";
 // Under-18s are asked again after a year, because their age and their parent's
 // answer can change.
 function stillAgreed(agreed) {
