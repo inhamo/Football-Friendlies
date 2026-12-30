@@ -28,6 +28,8 @@ import { Asset } from "expo-asset";
 import { useFonts } from "expo-font";
 import AsyncStorage from "./services/storage";
 import { forgetPush, keepPush, onPushOpen, pushState, restPush, turnOffPush, turnOnPush } from "./services/push";
+import { addPicture, forgetPictures, loadPictures, pictureUri, removePicture, reportPicture, sayHere } from "./services/live";
+import { canAddPictures, shrink } from "./services/shrink";
 import BrandOpening from "./components/BrandOpening";
 import * as ImagePicker from "expo-image-picker";
 import * as Clipboard from "expo-clipboard";
@@ -430,6 +432,7 @@ const PRIVACY_SECTIONS = [
       "Sports information may include the games and sessions you write down for yourself, which only you can see, and a team, position, age group, availability, area, venue, fixtures, results, statistics, photographs, video, referee information and profile details you choose to provide.",
       "Service information may include messages, reports, confirmations, device or browser information, approximate usage events and information stored on your device. Precise device location is requested only when a feature needs it and your device grants permission.",
       "If you turn on phone alerts, we keep the alert address your browser gives us, so we can reach that phone. It is removed when you turn alerts off, sign out or delete your account.",
+      "While Grassroots is open, other members can see that you are online. You can switch this off on your Me page. Pictures you add to the board are seen by members, or only by the two teams when a youth team played. We remove hidden details such as where a picture was taken. You can remove your pictures at any time, and they are deleted with your account.",
     ],
   },
   {
@@ -1052,8 +1055,10 @@ const ONLINE_WINDOW_MS = 10 * 60 * 1000;
 const timeValueMs = (value) =>
   value?.toMillis?.() ??
   (value?.seconds != null ? value.seconds * 1000 : value ? Date.parse(value) : 0);
+// Filled by the app every minute and a half with the people who are here now.
+let ONLINE_NOW = new Set();
 const teamIsOnline = (team) =>
-  Date.now() - (timeValueMs(team?.lastActiveAt) || 0) < ONLINE_WINDOW_MS;
+  ONLINE_NOW.has(team?.ownerId) || Date.now() - (timeValueMs(team?.lastActiveAt) || 0) < ONLINE_WINDOW_MS;
 const footballCategory = (record) =>
   record?.teamCategory || record?.competitionCategory || "Mixed/Open";
 const sameFootballCategory = (first, second) =>
@@ -3696,6 +3701,7 @@ function CommunityMatches({
   const [captainChat, setCaptainChat] = useState(null);
   const [captainMessages, setCaptainMessages] = useState([]);
   const [captainDraft, setCaptainDraft] = useState("");
+  const { pictures: explorePictures } = useContext(SportContext);
   const [resultDetail, setResultDetail] = useState(null);
   const [resultApproval, setResultApproval] = useState(null);
   const [confirmingResult, setConfirmingResult] = useState(false);
@@ -4815,6 +4821,13 @@ function CommunityMatches({
                     style={s.resultListAction}
                   >
                     <AppText style={s.communitySeeAll}>MATCH DETAILS</AppText>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => explorePictures?.open({ match: { id: result.match.id, title: `${result.home} v ${result.away}` } })}
+                    style={s.resultListAction}
+                    accessibilityRole="button"
+                  >
+                    <AppText style={s.communitySeeAll}>PICTURES</AppText>
                   </Pressable>
                   {canManageMatch &&
                   result.match.participantTeamIds?.includes(team?.id) ? (
@@ -15499,6 +15512,7 @@ function RoleWorkspace({
                 <AppText style={s.playerAvatarText}>
                   {initials(conversation.title || "Chat")}
                 </AppText>
+                {conversation.scope === "direct" && !conversation.youthParticipantIds?.length ? <OnDot uid={(conversation.participantIds || []).find((id) => id !== currentUid)} /> : null}
               </View>
               <View style={{ flex: 1 }}>
                 <AppText style={s.team}>
@@ -15874,6 +15888,10 @@ function App() {
   }, []);
   const [gameStart, setGameStart] = useState(undefined);
   const [placesOpen, setPlacesOpen] = useState(false);
+  const [board, setBoard] = useState(null); // the picture board: {} or { match }
+  const [pictures, setPictures] = useState({ sport: "", items: [] });
+  const [online, setOnline] = useState([]);
+  const [hideOnline, setHideOnline] = useState(null);
   // A game you made or said yes to goes on your own Home.
   const planGame = (game) =>
     setRoleData((current) => {
@@ -16546,6 +16564,44 @@ function App() {
       openTab(pages.includes(page) ? page : "Home");
     });
   }, [alertUid, alertKind, openTab]);
+  // Who is online: say "here" while the app is open, and hear who else is.
+  useEffect(() => {
+    AsyncStorage.getItem("grassroots.hideOnline").then((value) => setHideOnline(value === "1")).catch(() => setHideOnline(false));
+  }, []);
+  useEffect(() => {
+    if (!alertUid || hideOnline === null) {
+      ONLINE_NOW = new Set();
+      setOnline([]);
+      return undefined;
+    }
+    let here = true;
+    const say = () => {
+      if (AppState.currentState && AppState.currentState !== "active") return;
+      sayHere(hideOnline)
+        .then((list) => {
+          if (!here) return;
+          ONLINE_NOW = new Set(list);
+          setOnline((now) => (now.join() === list.join() ? now : list));
+        })
+        .catch(() => {});
+    };
+    say();
+    const clock = setInterval(say, 90000);
+    const watch = AppState.addEventListener("change", (state) => state === "active" && say());
+    return () => {
+      here = false;
+      clearInterval(clock);
+      watch.remove();
+    };
+  }, [alertUid, hideOnline]);
+  const refreshPictures = useCallback(async () => {
+    if (!alertUid || !activeSport) return setPictures({ sport: "", items: [] });
+    const items = await loadPictures({ sport: activeSport }).catch(() => null);
+    if (items) setPictures({ sport: activeSport, items });
+  }, [alertUid, activeSport]);
+  useEffect(() => {
+    refreshPictures();
+  }, [refreshPictures]);
   const goBack = useCallback(() => {
     const previous = tabTrail.current.pop();
     setVisit((count) => count + 1);
@@ -16771,6 +16827,7 @@ function App() {
   };
   const runDeleteAccount = async () => {
     try {
+      await forgetPictures();
       await forgetPush();
       await deleteAccount();
       await signOut();
@@ -17858,8 +17915,33 @@ function App() {
     plan: planGame,
     unplan: (id) => editJournal((now) => ({ next: now.next.filter((item) => item.id !== id), gone: [...now.gone, id].slice(-300) })),
   };
+  // People the app already shows somewhere. Children are never listed.
+  const facesFound = new Map();
+  const face = (uid, name, sub) => uid && name && uid !== currentUid && !facesFound.has(uid) && facesFound.set(uid, { uid, name, sub });
+  const children = new Set(publicProfiles.filter(isChildProfile).map((item) => item.ownerId));
+  partnerPosts.forEach((item) => face(item.ownerId, item.name, `Plays ${sportInfo(item.sport).label.toLowerCase()}`));
+  trainers.forEach((item) => face(item.ownerId, item.name, "Coach"));
+  discoverableTeams.forEach((item) => face(item.ownerId, item.name, "Team"));
+  publicProfiles.forEach((item) => face(item.ownerId, item.name, item.role || "Player"));
+  const onlineFaces = online.filter((uid) => !children.has(uid)).map((uid) => facesFound.get(uid)).filter(Boolean);
   const sportSpace = {
     me,
+    online: {
+      count: online.length,
+      faces: onlineFaces,
+      has: (uid) => online.includes(uid) && !children.has(uid),
+      hidden: Boolean(hideOnline),
+      hide: (value) => {
+        setHideOnline(value);
+        AsyncStorage.setItem("grassroots.hideOnline", value ? "1" : "0").catch(() => {});
+      },
+      message: (person) => startDirectChat({ ownerId: person.uid, name: person.name }),
+    },
+    pictures: {
+      items: pictures.sport === activeSport ? pictures.items : [],
+      open: (start) => (authSession.type === "guest" ? setAuthOpen(true) : setBoard(start || {})),
+      refresh: refreshPictures,
+    },
     openPlaces: () => setPlacesOpen(true),
     sport: activeSport,
     openPicker: () => setSportPickerOpen(true),
@@ -17877,7 +17959,7 @@ function App() {
       authSession.type === "guest" ? setAuthOpen(true) : setPlaceFormOpen(true),
     makeGame: (spot) => setGameStart(spot || null),
   };
-  if (gameStart !== undefined || placeFormOpen || placesOpen)
+  if (gameStart !== undefined || placeFormOpen || placesOpen || board)
     return (
       <SportContext.Provider value={sportSpace}>
         {placeFormOpen ? (
@@ -17888,6 +17970,8 @@ function App() {
               close={() => setPlaceFormOpen(false)}
             />
           </SafeAreaView>
+        ) : board ? (
+          <PicturesScreen match={board.match} adding={board.adding} first={board.first} close={() => { setBoard(null); refreshPictures(); }} />
         ) : gameStart === undefined ? (
           <PlacesScreen close={() => setPlacesOpen(false)} />
         ) : (
@@ -18484,7 +18568,7 @@ function CoachCard({ trainer, classCount, currentUid, guest, onNeedAccount, onMe
   return (
     <View style={tr.card}>
       <View style={tr.cardTop}>
-        <View style={tr.coachAvatar}><AppText style={tr.coachAvatarText}>{initials(trainer.name || "Coach")}</AppText></View>
+        <View style={tr.coachAvatar}><AppText style={tr.coachAvatarText}>{initials(trainer.name || "Coach")}</AppText><OnDot uid={mine ? "" : trainer.ownerId} /></View>
         <View style={{ flex: 1 }}>
           <AppText style={tr.cardTitle} numberOfLines={1}>{trainer.name || "Coach"}</AppText>
           <AppText style={tr.cardSub} numberOfLines={1}>{sports.map((item) => item.label).join(" · ")}</AppText>
@@ -18648,7 +18732,7 @@ function PartnerCard({ post, mine, guest, onNeedAccount, onMessage, onEdit }) {
   return (
     <View style={[tr.card, mine && tr.cardMine]}>
       <View style={tr.cardTop}>
-        <View style={tr.coachAvatar}><AppText style={tr.coachAvatarText}>{initials(post.name || "P")}</AppText></View>
+        <View style={tr.coachAvatar}><AppText style={tr.coachAvatarText}>{initials(post.name || "P")}</AppText><OnDot uid={mine ? "" : post.ownerId} /></View>
         <View style={{ flex: 1 }}>
           <AppText style={tr.cardTitle} numberOfLines={1}>{mine ? `${post.name} (you)` : post.name}</AppText>
           <AppText style={tr.cardSub} numberOfLines={1}>{post.level} · {post.format}</AppText>
@@ -20007,6 +20091,294 @@ const callName = (name) => String(name || "").trim().split(/\s+/)[0] || "";
 const ordinal = (n) => `${n}${n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th"}`;
 const RESULT = { won: ["W", "Won", C.green], lost: ["L", "Lost", C.danger], draw: ["D", "Draw", C.muted] };
 
+const isChildProfile = (item) =>
+  item?.isYouth === true ||
+  String(item?.ageGroup || "").startsWith("U") ||
+  Boolean(item?.dateOfBirth && Date.now() - new Date(item.dateOfBirth).getTime() < 18 * 365.25 * 86400000);
+
+// A green dot on someone's round picture while they are here.
+function OnDot({ uid }) {
+  const { online } = useContext(SportContext);
+  return uid && online?.has(uid) ? <View style={my.onDot} accessible accessibilityLabel="Online now" /> : null;
+}
+
+function OnlineNow() {
+  const { online, me } = useContext(SportContext);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState("");
+  if (!online?.count || me?.guest) return null;
+  const rest = online.count - online.faces.length;
+  const people = (n) => `${n} ${n === 1 ? "person" : "people"}`;
+  return (
+    <>
+      <Pressable onPress={() => setOpen(true)} style={my.onPill} accessibilityRole="button">
+        <View style={my.onSpot} />
+        <AppText style={my.onText} maxSize={17}>{people(online.count)} online now</AppText>
+        <Ionicons name="chevron-forward" size={17} color={C.muted} />
+      </Pressable>
+      <BottomSheet open={open} close={() => setOpen(false)}>
+        <AppText style={my.sheetTitle}>Online now</AppText>
+        {online.faces.length ? (
+          <View style={my.list}>
+            {online.faces.map((person, index) => (
+              <View key={person.uid} style={[my.person, index > 0 && my.personLine]}>
+                <View><Avatar name={person.name} size={44} color={C.redDark} /><OnDot uid={person.uid} /></View>
+                <View style={{ flex: 1 }}>
+                  <AppText style={my.rowTitle} numberOfLines={1}>{person.name}</AppText>
+                  <AppText style={my.rowSub} numberOfLines={1}>{person.sub}</AppText>
+                </View>
+                <Pressable
+                  disabled={Boolean(busy)}
+                  onPress={async () => {
+                    setBusy(person.uid);
+                    try {
+                      await online.message(person);
+                      setOpen(false);
+                    } catch (problem) {
+                      toast(plainError(problem) || problem?.message || "The chat did not open. Try again.");
+                    } finally {
+                      setBusy("");
+                    }
+                  }}
+                  style={[my.pillDark, busy && { opacity: 0.6 }]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Message ${person.name}`}
+                >
+                  <AppText style={my.pillDarkText} maxSize={16}>{busy === person.uid ? "Wait" : "Message"}</AppText>
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        ) : null}
+        {rest > 0 ? <AppText style={my.rowSub}>{online.faces.length ? `And ${rest} more ${rest === 1 ? "member" : "members"}.` : "They have not posted or made a team yet, so there is no name to show."}</AppText> : null}
+      </BottomSheet>
+    </>
+  );
+}
+
+// ---- Pictures from matches ----
+const pictureDay = (item) => (item.day ? dateForMessage(item.day) : "");
+function PicturesStrip() {
+  const { pictures, me, sport } = useContext(SportContext);
+  if (!pictures || me?.guest) return null;
+  return (
+    <View style={my.section}>
+      <View style={my.nearRow}>
+        <AppText style={[my.title, { flex: 1 }]}>Pictures</AppText>
+        {pictures.items.length ? <Pressable onPress={() => pictures.open()} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>See all</AppText></Pressable> : null}
+      </View>
+      {pictures.items.length ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={my.bleed} contentContainerStyle={my.picRow}>
+          {canAddPictures ? (
+            <Pressable onPress={() => pictures.open({ adding: true })} style={[my.picTile, my.picAdd]} accessibilityRole="button" accessibilityLabel="Add a picture">
+              <Ionicons name="camera" size={28} color={C.redDark} />
+              <AppText style={my.quickText} maxSize={15}>Add</AppText>
+            </Pressable>
+          ) : null}
+          {pictures.items.slice(0, 10).map((item) => (
+            <Pressable key={item.id} onPress={() => pictures.open({ first: item })} style={my.picTile} accessibilityRole="button" accessibilityLabel={`Picture. ${item.title || item.name}`}>
+              <Image source={{ uri: pictureUri(item.id) }} style={my.picFill} resizeMode="cover" />
+            </Pressable>
+          ))}
+        </ScrollView>
+      ) : (
+        <Pressable onPress={() => pictures.open({ adding: canAddPictures })} style={[my.list, my.person]} accessibilityRole="button">
+          <View style={my.quickIconSmall}><Ionicons name="camera-outline" size={24} color={C.redDark} /></View>
+          <View style={{ flex: 1 }}>
+            <AppText style={my.rowTitle}>{canAddPictures ? "Add the first picture" : "No pictures yet"}</AppText>
+            <AppText style={my.rowSub}>From your last {sessionWord(sport || DEFAULT_SPORT, 1)}</AppText>
+          </View>
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
+function PicturesScreen({ match, adding, first, close }) {
+  const { sport } = useContext(SportContext);
+  const { width } = useWindowDimensions();
+  const [items, setItems] = useState(null);
+  const [more, setMore] = useState(false);
+  const [problem, setProblem] = useState("");
+  const [open, setOpen] = useState(first || null);
+  const [add, setAdd] = useState(Boolean(adding));
+  useBackLayer(open ? () => setOpen(null) : add ? () => setAdd(false) : close);
+  const matchId = match?.id || "";
+  const load = useCallback(async (before) => {
+    setProblem("");
+    try {
+      const found = await loadPictures({ sport: matchId ? "" : sport, match: matchId, before });
+      setItems((now) => (before ? [...(now || []), ...found.filter((item) => !now?.some((old) => old.id === item.id))] : found));
+      setMore(found.length === 30);
+    } catch (error) {
+      setItems((now) => now || []);
+      setProblem(plainError(error) || error.message);
+    }
+  }, [sport, matchId]);
+  useEffect(() => {
+    load();
+  }, [load]);
+  const gone = (id) => {
+    setItems((now) => (now || []).filter((item) => item.id !== id));
+    setOpen(null);
+  };
+  const act = (item) => {
+    const mine = item.mine;
+    Alert.alert(mine ? "Remove this picture?" : "Report this picture?", mine ? "It leaves the board for everyone." : "It is taken down until it has been checked.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: mine ? "Remove" : "Report",
+        style: "destructive",
+        onPress: () => (mine ? removePicture : reportPicture)(item.id)
+          .then(() => { gone(item.id); toast(mine ? "Picture removed." : "Thank you. It is off the board."); })
+          .catch((error) => toast(plainError(error) || error.message)),
+      },
+    ]);
+  };
+  const cell = (Math.min(width, 640) - 32 - 10) / 2;
+  return (
+    <SafeAreaView style={[s.safe, { backgroundColor: C.cream }]}>
+      <View style={ex.countryTop}>
+        <Pressable onPress={close} style={ex.linkBtn} accessibilityRole="button" accessibilityLabel="Back"><Ionicons name="arrow-back" size={25} color={C.ink} /></Pressable>
+        <View style={{ flex: 1 }}>
+          <AppText style={ex.sheetTitle}>Pictures</AppText>
+          <AppText style={my.rowSub} numberOfLines={1}>{match ? match.title : sportInfo(sport).label}</AppText>
+        </View>
+        {canAddPictures ? <Pressable onPress={() => setAdd(true)} style={my.pillDark} accessibilityRole="button"><Ionicons name="camera" size={18} color={C.white} /><AppText style={my.pillDarkText} maxSize={16}>Add</AppText></Pressable> : null}
+      </View>
+      <ScrollView contentContainerStyle={{ paddingBottom: 32 }}>
+        <View style={[my.page, { paddingTop: 8 }]}>
+          {problem ? <AppText style={[my.rowSub, { color: "#A62435", paddingVertical: 10 }]}>{problem}</AppText> : null}
+          {items === null ? <ActivityIndicator color={C.redDark} style={{ marginTop: 40 }} /> : null}
+          {items && !items.length && !problem ? (
+            <View style={{ alignItems: "center", gap: 6, paddingVertical: 48 }}>
+              <Ionicons name="images-outline" size={40} color={C.muted} />
+              <AppText style={my.rowTitle}>No pictures yet</AppText>
+              <AppText style={my.rowSub}>{canAddPictures ? "Press Add to put up the first one." : "They appear here."}</AppText>
+            </View>
+          ) : null}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+            {(items || []).map((item) => (
+              <Pressable key={item.id} onPress={() => setOpen(item)} style={{ width: cell, gap: 5, marginBottom: 8 }} accessibilityRole="button" accessibilityLabel={`Open picture. ${item.title || item.name}`}>
+                <View style={[my.picBox, { width: cell, height: cell }]}><Image source={{ uri: pictureUri(item.id) }} style={my.picFill} resizeMode="cover" /></View>
+                <AppText style={my.picName} numberOfLines={1}>{item.title || item.name}</AppText>
+                {pictureDay(item) ? <AppText style={my.rowSub} numberOfLines={1}>{pictureDay(item)}</AppText> : null}
+              </Pressable>
+            ))}
+          </View>
+          {more ? <Pressable onPress={() => load(items[items.length - 1].at)} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>Show more</AppText></Pressable> : null}
+        </View>
+      </ScrollView>
+      {open ? (
+        <Modal visible transparent animationType="fade" onRequestClose={() => setOpen(null)}>
+          <SafeAreaView style={my.viewer}>
+            <View style={my.viewerTop}>
+              <Pressable onPress={() => setOpen(null)} style={my.viewerBtn} accessibilityRole="button" accessibilityLabel="Close"><Ionicons name="close" size={26} color={C.white} /></Pressable>
+              <View style={{ flex: 1 }} />
+              <Pressable onPress={() => act(open)} style={[my.viewerBtn, { paddingHorizontal: 16 }]} accessibilityRole="button"><AppText style={my.pillDarkText} maxSize={16}>{open.mine ? "Remove" : "Report"}</AppText></Pressable>
+            </View>
+            <Image source={{ uri: pictureUri(open.id) }} style={{ flex: 1, width: "100%" }} resizeMode="contain" accessibilityLabel={open.note || open.title || "Match picture"} />
+            <View style={{ padding: 18, gap: 3 }}>
+              {open.title ? <AppText style={my.viewerTitle}>{open.title}</AppText> : null}
+              {open.note ? <AppText style={my.viewerText}>{open.note}</AppText> : null}
+              <AppText style={my.viewerSoft}>{[open.name, pictureDay(open)].filter(Boolean).join(" · ")}</AppText>
+            </View>
+          </SafeAreaView>
+        </Modal>
+      ) : null}
+      {add ? (
+        <AddPictureSheet
+          match={match}
+          close={() => setAdd(false)}
+          done={(picture, teamsOnly) => {
+            setAdd(false);
+            setItems((now) => [picture, ...(now || [])]);
+            toast(teamsOnly ? "Added. Only the two teams can see it." : "Your picture is on the board.");
+          }}
+        />
+      ) : null}
+    </SafeAreaView>
+  );
+}
+
+function AddPictureSheet({ match, close, done }) {
+  const { sport } = useContext(SportContext);
+  const [picture, setPicture] = useState(null);
+  const [title, setTitle] = useState("");
+  const [note, setNote] = useState("");
+  const [agreed, setAgreed] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [problem, setProblem] = useState("");
+  const choose = async () => {
+    setProblem("");
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1 });
+      if (result.canceled) return;
+      setBusy("open");
+      setPicture(await shrink(result.assets[0].uri));
+    } catch (error) {
+      setProblem(error.message || "That picture did not open. Choose another one.");
+    } finally {
+      setBusy("");
+    }
+  };
+  const post = async () => {
+    if (busy) return;
+    if (!picture) return setProblem("Choose a picture first.");
+    if (!agreed) return setProblem("Tick the box to say the people in it said yes.");
+    setProblem("");
+    setBusy("send");
+    try {
+      const made = await addPicture(picture.blob, { sport, match: match?.id || "", title, note, day: match ? "" : dayKey(new Date()), w: picture.w, h: picture.h, agreed });
+      done(made.picture, made.teamsOnly);
+    } catch (error) {
+      setProblem(plainError(error) || error.message);
+      setBusy("");
+    }
+  };
+  return (
+    <BottomSheet open close={close}>
+      <AppText style={my.sheetTitle}>Add a picture</AppText>
+      {match ? <AppText style={my.rowSub}>{match.title}</AppText> : null}
+      <Pressable onPress={choose} disabled={Boolean(busy)} style={[my.picPick, picture && { aspectRatio: Math.max(0.8, Math.min(1.9, picture.w / picture.h)), minHeight: 0, maxHeight: 220 }]} accessibilityRole="button" accessibilityLabel={picture ? "Choose another picture" : "Choose a picture"}>
+        {busy === "open" ? <ActivityIndicator color={C.redDark} /> : picture ? <Image source={{ uri: picture.uri }} style={my.picFill} resizeMode="contain" /> : (
+          <>
+            <Ionicons name="camera" size={34} color={C.redDark} />
+            <AppText style={my.rowTitle}>Choose a picture</AppText>
+          </>
+        )}
+      </Pressable>
+      {!match ? <TextInput value={title} onChangeText={setTitle} maxLength={60} style={my.input} placeholder="Who played? (optional)" placeholderTextColor={C.muted} accessibilityLabel="Who played" /> : null}
+      <TextInput value={note} onChangeText={setNote} maxLength={120} style={my.input} placeholder="Say something (optional)" placeholderTextColor={C.muted} accessibilityLabel="Say something" />
+      <Pressable onPress={() => { setAgreed(!agreed); setProblem(""); }} style={my.tick} accessibilityRole="checkbox" accessibilityState={{ checked: agreed }} aria-checked={agreed}>
+        <Ionicons name={agreed ? "checkbox" : "square-outline"} size={28} color={agreed ? C.green : C.muted} />
+        <AppText style={my.tickText}>The people in it said yes. For anyone under 18, a parent said yes.</AppText>
+      </Pressable>
+      {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
+      <MotionPressable style={[my.gold, busy && s.buttonDisabled]} disabled={Boolean(busy)} onPress={post} accessibilityRole="button">
+        <AppText style={my.goldText}>{busy === "send" ? "Sending..." : "Put it on the board"}</AppText>
+      </MotionPressable>
+    </BottomSheet>
+  );
+}
+
+function OnlineSwitch() {
+  const { online } = useContext(SportContext);
+  if (!online) return null;
+  return (
+    <View style={my.alert}>
+      <Ionicons name={online.hidden ? "eye-off-outline" : "eye-outline"} size={26} color={C.redDark} />
+      <View style={{ flex: 1 }}>
+        <AppText style={my.rowTitle}>Show me online</AppText>
+        <AppText style={my.rowSub}>{online.hidden ? "Nobody sees when you are here." : "Members see a green dot when you are here."}</AppText>
+      </View>
+      <Pressable onPress={() => online.hide(!online.hidden)} style={my.pillDark} accessibilityRole="button" accessibilityLabel={online.hidden ? "Show me online" : "Hide me"}>
+        <AppText style={my.pillDarkText} maxSize={16}>{online.hidden ? "Show" : "Hide"}</AppText>
+      </Pressable>
+    </View>
+  );
+}
+
 function Avatar({ name, size = 52, color, onPress }) {
   const Box = onPress ? Pressable : View;
   return (
@@ -20331,7 +20703,7 @@ function PeopleNear({ kind, items, onAll, emptyTitle, emptyBody, onEmpty }) {
       <View style={my.list}>
         {sorted.slice(0, 3).map((item, index) => (
           <Pressable key={item.id} onPress={onAll} style={[my.person, index > 0 && my.personLine]} accessibilityRole="button">
-            {kind === "Players" ? <Avatar name={item.name} size={44} color={sportColor(sport)} /> : <View style={my.quickIconSmall}><SportIcon sport={sport} size={22} color={C.redDark} /></View>}
+            {kind === "Players" ? <View><Avatar name={item.name} size={44} color={sportColor(sport)} /><OnDot uid={item.ownerId} /></View> : <View style={my.quickIconSmall}><SportIcon sport={sport} size={22} color={C.redDark} /></View>}
             <View style={{ flex: 1 }}>
               <AppText style={my.rowTitle} numberOfLines={1}>{item.name}</AppText>
               <AppText style={my.rowSub} numberOfLines={1}>{[item.level || item.activity, (item.days || []).join(", "), item.time].filter(Boolean).join(" · ")}</AppText>
@@ -20383,9 +20755,11 @@ function MyHome({ team, teamPlace, teamMatch, action, quick = [], meets, post, n
           ) : null}
         </View>
         {notice}
+        <OnlineNow />
         <RecordCard sport={info.key} team={team} teamPlace={teamPlace} action={action} />
         <QuickRow items={[...quick, ["add-circle-outline", countsWins(info.key) ? "Add a result" : `Add a ${sessionWord(info.key, 1)}`, () => add()], ["location-outline", info.kind === "partner" ? "Courts" : "Places", openPlaces]].slice(0, 4)} />
         <NextUp sport={info.key} teamMatch={teamMatch} meets={meets} post={post} onAdd={add} />
+        <PicturesStrip />
         {children}
         {me?.guest ? (
           <Pressable onPress={me.join} style={my.keep} accessibilityRole="button">
@@ -20425,7 +20799,7 @@ function MeTop() {
           <Ionicons name="person-add" size={20} color={C.redDark} />
           <AppText style={my.goldText} maxSize={18}>Join free to keep this</AppText>
         </MotionPressable>
-      ) : <AlertRow />}
+      ) : <><AlertRow /><OnlineSwitch /></>}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={my.bleed} contentContainerStyle={my.sports}>
         {played.map((item) => {
           const on = item.key === info.key;
@@ -20555,6 +20929,25 @@ const my = StyleSheet.create({
   dot: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
   dotOpen: { borderWidth: 2, borderColor: "rgba(255,255,255,0.45)", borderStyle: "dashed" },
   dotText: { fontSize: 14, fontFamily: F.black },
+  onDot: { position: "absolute", right: -1, bottom: -1, width: 15, height: 15, borderRadius: 8, backgroundColor: "#1FA35B", borderWidth: 2.5, borderColor: C.white },
+  onSpot: { width: 11, height: 11, borderRadius: 6, backgroundColor: "#1FA35B" },
+  onPill: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44, marginTop: -8, marginBottom: 10, paddingHorizontal: 14, borderRadius: 22, backgroundColor: C.white, borderWidth: 1, borderColor: C.line },
+  onText: { fontSize: 15, fontFamily: F.bold, color: C.ink },
+  picRow: { gap: 10, paddingHorizontal: 16 },
+  picTile: { width: 124, height: 124, borderRadius: 22, borderCurve: "continuous", overflow: "hidden", backgroundColor: "#E6E9F1" },
+  picAdd: { width: 92, alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: C.white, borderWidth: 1.5, borderColor: C.line },
+  picFill: { width: "100%", height: "100%" },
+  picBox: { borderRadius: 20, borderCurve: "continuous", overflow: "hidden", backgroundColor: "#E6E9F1" },
+  picName: { fontSize: 15, fontFamily: F.bold, color: C.ink },
+  picPick: { minHeight: 150, width: "100%", borderRadius: 22, borderCurve: "continuous", overflow: "hidden", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: "#EEF2FB", borderWidth: 1.5, borderStyle: "dashed", borderColor: "#AEB9D6" },
+  tick: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52 },
+  tickText: { flex: 1, fontSize: 15, lineHeight: 21, fontFamily: F.semibold, color: C.ink },
+  viewer: { flex: 1, backgroundColor: "#07101F" },
+  viewerTop: { flexDirection: "row", alignItems: "center", padding: 12 },
+  viewerBtn: { minWidth: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.16)" },
+  viewerTitle: { color: C.white, fontSize: 20, fontFamily: F.black },
+  viewerText: { color: C.white, fontSize: 16, lineHeight: 22, fontFamily: F.regular },
+  viewerSoft: { color: "rgba(255,255,255,0.8)", fontSize: 14, fontFamily: F.semibold },
   doorSecond: { minHeight: 52, marginTop: 12, borderRadius: 26, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.white, alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },
   doorNote: { marginTop: 14, textAlign: "center", fontSize: 14, lineHeight: 20, color: C.muted, fontFamily: F.semibold },
   doorSecondText: { fontSize: 17, fontFamily: F.bold, color: C.redDark },

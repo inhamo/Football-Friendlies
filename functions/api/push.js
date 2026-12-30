@@ -4,62 +4,11 @@
 // challenge or a chat. This function reads the real record from Firestore with
 // the caller's own sign-in, checks they are part of it, and writes the words.
 import { buildPushPayload } from "@block65/webcrypto-web-push";
+import { Refuse, clean, json, record, staff, whoIs } from "../_lib";
 
 const SITE = "https://alone-grassroots.pages.dev";
 const PUSH_HOSTS = /(^|\.)(fcm\.googleapis\.com|push\.services\.mozilla\.com|push\.apple\.com|notify\.windows\.com)$/;
 const HOUR = 36e5;
-const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
-const bytes = (text) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-const clean = (value, max) => String(value || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, max);
-class Refuse extends Error {
-  constructor(message, status = 403) {
-    super(message);
-    this.status = status;
-  }
-}
-
-// ---- who is calling: a Firebase sign-in, checked against Google's public keys
-let googleKeys = { at: 0, keys: [] };
-export async function whoIs(token, project, now = Date.now(), load) {
-  const [head, body, signature] = String(token || "").split(".");
-  if (!signature) throw new Refuse("Sign in first.", 401);
-  let header, claims;
-  try {
-    header = JSON.parse(new TextDecoder().decode(bytes(head)));
-    claims = JSON.parse(new TextDecoder().decode(bytes(body)));
-  } catch {
-    throw new Refuse("Sign in first.", 401);
-  }
-  if (now - googleKeys.at > HOUR || !googleKeys.keys.some((key) => key.kid === header.kid)) {
-    const keys = await (load ? load() : fetch("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com").then((r) => r.json()));
-    googleKeys = { at: now, keys: keys.keys || [] };
-  }
-  const jwk = googleKeys.keys.find((key) => key.kid === header.kid);
-  const seconds = now / 1000;
-  if (header.alg !== "RS256" || !jwk || claims.aud !== project || claims.iss !== `https://securetoken.google.com/${project}` || !claims.sub || claims.exp < seconds || claims.iat > seconds + 300)
-    throw new Refuse("Sign in again.", 401);
-  const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
-  if (!(await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, bytes(signature), new TextEncoder().encode(`${head}.${body}`)))) throw new Refuse("Sign in again.", 401);
-  return claims.sub;
-}
-
-// ---- Firestore, read with the caller's own rights
-const plain = (v) =>
-  !v ? undefined
-    : "stringValue" in v ? v.stringValue
-      : "integerValue" in v ? Number(v.integerValue)
-        : "booleanValue" in v ? v.booleanValue
-          : "arrayValue" in v ? (v.arrayValue.values || []).map(plain)
-            : "mapValue" in v ? Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, plain(x)]))
-              : undefined;
-async function record(project, token, path) {
-  const response = await fetch(`https://firestore.googleapis.com/v1/projects/${project}/databases/(default)/documents/${path}`, { headers: { authorization: `Bearer ${token}` } });
-  if (!response.ok) throw new Refuse("That is not yours to send.", 403);
-  const found = await response.json();
-  return { ...plain({ mapValue: { fields: found.fields } }), changed: Date.parse(found.updateTime) };
-}
-const staff = (team) => [...new Set([team.ownerId, ...(team.adminIds || []), ...(team.coachIds || []), ...(team.captainIds || [])].filter(Boolean))];
-
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const when = (terms = {}) => {
@@ -158,7 +107,7 @@ export async function onRequest({ request, env }) {
     if (request.method === "GET") return json({ key: (await keys(db)).open });
     if (request.method !== "POST") throw new Refuse("Not allowed.", 405);
     const token = (request.headers.get("authorization") || "").replace(/^Bearer /, "");
-    const uid = await whoIs(token, project);
+    const uid = (await whoIs(token, project)).sub;
     const text = await request.text();
     if (text.length > 4000) throw new Refuse("Too long.", 413);
     let ask;
