@@ -37,6 +37,14 @@
       "autoIncrement": true,
       "android": {
         "buildType": "app-bundle"
+      },
+      "env": {
+        "EXPO_PUBLIC_FIREBASE_API_KEY": "AIzaSyACLcwEm7ylfkbr_XMDTUm_qvHRv__4zoI",
+        "EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN": "alone-grassroots.firebaseapp.com",
+        "EXPO_PUBLIC_FIREBASE_PROJECT_ID": "alone-grassroots",
+        "EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET": "alone-grassroots.firebasestorage.app",
+        "EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID": "308723464230",
+        "EXPO_PUBLIC_FIREBASE_APP_ID": "1:308723464230:web:697c9841ab286e6c700ee7"
       }
     }
   },

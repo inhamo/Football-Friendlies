@@ -3,7 +3,8 @@
 //  - a picture of a team match needs a real match, and someone from it
 //  - pictures from youth teams are only for the two teams
 //  - one report takes a picture down until it has been checked
-import { Refuse, answer, clean, json, member, record, staff } from "../_lib";
+import { hasBadWords } from "../../services/words";
+import { Refuse, answer, clean, json, member, record, staff, slow } from "../_lib";
 
 const DAY = 864e5;
 const MOST = 260 * 1024;
@@ -42,6 +43,7 @@ export function onRequest({ request, env }) {
       return new Response(new Uint8Array(row.data), { headers: { "content-type": "image/jpeg", "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff", "x-robots-tag": "noindex" } });
     }
     const { uid, token } = await member(request, env);
+    await slow(env, uid, "pictures", 60);
 
     if (request.method === "GET") {
       const sport = url.searchParams.get("sport") || "";
@@ -65,6 +67,7 @@ export function onRequest({ request, env }) {
       }
       if (words.agreed !== true) throw new Refuse("Ask the people in the picture first.", 400);
       if (!SPORT.test(words.sport || "")) throw new Refuse("Unknown sport.", 400);
+      if (hasBadWords(`${words.title} ${words.note}`)) throw new Refuse("Please take out the rude word.", 400);
       const data = new Uint8Array(await request.arrayBuffer());
       if (data.length > MOST) throw new Refuse("That picture is too big.", 413);
       if (!plainJpeg(data)) throw new Refuse("That file is not a picture we can use.", 400);

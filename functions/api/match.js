@@ -1,6 +1,7 @@
 // Matching players one to one. Both have to say yes before either can see that
 // the other did. Results count only when the other player agrees.
-import { Refuse, answer, clean, json, member, record } from "../_lib";
+import { Refuse, answer, clean, json, member, record, slow } from "../_lib";
+import { hasBadWords } from "../../services/words";
 import { ring } from "../_ring";
 import { deck, km, newRatings, startRating } from "../_score";
 
@@ -14,6 +15,18 @@ const HISTORY = `SELECT b AS uid, SUM(CASE WHEN stars > 0 THEN stars ELSE 0 END)
   SUM(CASE WHEN paid = 1 THEN 1 ELSE 0 END) AS paid, SUM(CASE WHEN paid IS NOT NULL THEN 1 ELSE 0 END) AS payAsked,
   SUM(CASE WHEN came = 1 THEN 1 ELSE 0 END) AS came, SUM(CASE WHEN came IS NOT NULL THEN 1 ELSE 0 END) AS cameAsked, COUNT(DISTINCT a) AS people
   FROM marks WHERE sport = ?1 GROUP BY b`;
+
+// The marks table is added up once a minute per sport, not for every person.
+const kept = new Map();
+async function once(key, work, ms = 60e3) {
+  const now = Date.now();
+  const old = kept.get(key);
+  if (old && now - old.at < ms) return old.value;
+  const value = await work();
+  if (kept.size > 200) kept.clear();
+  kept.set(key, { at: now, value });
+  return value;
+}
 
 const row = (p, marks = {}, month = 0) => ({ ...p, days: p.days ? p.days.split(",") : [], stars: 0, starred: 0, paid: 0, payAsked: 0, came: 0, cameAsked: 0, people: 0, ...marks, month });
 // What other people may see. Good things are shown; a poor record only moves
@@ -44,6 +57,7 @@ export function onRequest({ request, env }) {
     const run = (sql, ...args) => db.prepare(sql).bind(...args).run();
     const now = Date.now();
 
+    await slow(env, uid, "match", 120);
     if (ask.do === "forget") {
       await db.batch([
         db.prepare("DELETE FROM players WHERE uid = ?").bind(uid),
@@ -78,6 +92,7 @@ export function onRequest({ request, env }) {
       }
       // about five kilometres, never the exact spot
       const spot = (x, most) => (Number.isFinite(x) && Math.abs(x) <= most ? Math.round(x * 20) / 20 : null);
+      if (hasBadWords(`${post.name} ${post.note} ${post.area}`)) throw new Refuse("Please take the rude word out of your post.", 400);
       const level = clean(post.level, 30);
       await run(
         `INSERT INTO players (uid, sport, name, level, format, area, town, lat, lon, days, time, note, elo, seen) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
@@ -88,11 +103,11 @@ export function onRequest({ request, env }) {
       );
       const [players, history, mySwipes, likes, games, months, pairs] = await Promise.all([
         all("SELECT * FROM players WHERE sport = ? AND (live = 1 AND seen > ? OR uid = ?) ORDER BY seen DESC LIMIT 400", sport, now - 60 * DAY, uid),
-        all(HISTORY, sport),
+        once(`marks:${sport}`, () => all(HISTORY, sport)),
         all("SELECT b, yes, at FROM swipes WHERE sport = ? AND a = ?", sport, uid),
         all("SELECT a, yes FROM swipes WHERE sport = ? AND b = ? AND yes <> 0", sport, uid),
         all("SELECT * FROM games WHERE sport = ?1 AND (a = ?2 OR b = ?2) AND state <> 'no' ORDER BY at DESC LIMIT 200", sport, uid),
-        all("SELECT uid, COUNT(*) AS n FROM (SELECT a AS uid FROM games WHERE sport = ?1 AND at > ?2 AND state = 'yes' UNION ALL SELECT b FROM games WHERE sport = ?1 AND at > ?2 AND state = 'yes') GROUP BY uid", sport, now - 30 * DAY),
+        once(`month:${sport}`, () => all("SELECT uid, COUNT(*) AS n FROM (SELECT a AS uid FROM games WHERE sport = ?1 AND at > ?2 AND state = 'yes' UNION ALL SELECT b FROM games WHERE sport = ?1 AND at > ?2 AND state = 'yes') GROUP BY uid", sport, now - 30 * DAY)),
         all("SELECT * FROM pairs WHERE sport = ?1 AND open = 1 AND (a = ?2 OR b = ?2) ORDER BY at DESC LIMIT 60", sport, uid),
       ]);
       const marks = Object.fromEntries(history.map((h) => [h.uid, h]));

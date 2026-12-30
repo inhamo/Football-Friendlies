@@ -467,6 +467,14 @@ export async function deleteAccount() {
     );
     await Promise.all(owned.docs.map((item) => deleteDoc(item.ref)));
     await deleteDoc(doc(firestore, "publicProfiles", user.uid)).catch(() => {});
+    // everything else this person put up; one stubborn record never blocks it
+    for (const name of ["partnerPosts", "groups", "classes", "availabilityPosts", "opportunities", "opportunityResponses", "communityGrounds", "matchReviews", "notifications"]) {
+      const found = await getDocs(query(collection(firestore, name), where("ownerId", "==", user.uid))).catch(() => null);
+      await Promise.all((found?.docs || []).map((item) => deleteDoc(item.ref).catch(() => {})));
+    }
+    await deleteDoc(doc(firestore, "trainers", user.uid)).catch(() => {});
+    const teams = await getDocs(query(collection(firestore, "teams"), where("ownerId", "==", user.uid))).catch(() => null);
+    await Promise.all((teams?.docs || []).filter((item) => (item.data().memberIds || []).length <= 1).map((item) => deleteDoc(item.ref).catch(() => {})));
     await deleteDoc(doc(firestore, "users", user.uid, "private", "appState")).catch(() => {});
     await deleteDoc(doc(firestore, "users", user.uid));
     await deleteUser(user);

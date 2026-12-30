@@ -152,6 +152,7 @@ import {
   requestMatchReschedule,
   reportMatchNoShow,
   reportConversation,
+  reportPerson,
   reportOpportunity,
   removePlayerFromTeam,
   respondToTeamChallenge,
@@ -298,6 +299,10 @@ function ChatScroll({ children, contentContainerStyle }) {
 }
 
 // Where you write in a chat. Sending keeps the keyboard open and the page still.
+function YoungNote() {
+  const { me } = useContext(SportContext);
+  return me?.minor ? <AppText style={{ textAlign: "center", fontSize: 14, color: C.muted, paddingVertical: 6 }}>Never share your address, school or private pictures.</AppText> : null;
+}
 function ChatBox({ placeholder, onSend, value, onChange }) {
   const [sending, setSending] = useState(false);
   const text = value.trim();
@@ -319,12 +324,15 @@ function ChatBox({ placeholder, onSend, value, onChange }) {
     }
   };
   return (
+    <>
+    <YoungNote />
     <View style={[s.chatComposer, { paddingHorizontal: 12, paddingVertical: 8, gap: 8 }]}>
       <TextInput value={value} onChangeText={onChange} onSubmitEditing={send} blurOnSubmit={false} returnKeyType="send" placeholder={placeholder} placeholderTextColor={C.muted} accessibilityLabel={placeholder} style={[s.chatInput, { minWidth: 0, minHeight: 48, borderRadius: 24, paddingHorizontal: 18 }]} />
       <Pressable dataSet={{ keep: "1" }} onPress={send} style={[s.chatSend, (!text || sending) && s.buttonDisabled]} accessibilityRole="button" accessibilityLabel="Send message" accessibilityState={{ disabled: !text || sending }}>
         {sending ? <ActivityIndicator color={C.white} /> : <Ionicons name="send" color={C.white} size={18} />}
       </Pressable>
     </View>
+    </>
   );
 }
 
@@ -463,6 +471,44 @@ const TERMS_SECTIONS = [
 ];
 
 // Public web page required by Google Play: how to delete a Grassroots account.
+const CHILD_SAFETY_SECTIONS = [
+  {
+    title: "Zero tolerance",
+    body: [
+      "Grassroots does not allow child sexual abuse or exploitation (CSAE) of any kind. This includes grooming, sexual messages to or about a child, sextortion, trafficking, and any sexual picture, video or drawing of a child (CSAM).",
+      "This applies to every member, team, coach, group, chat, picture and profile, everywhere Grassroots is used.",
+    ],
+  },
+  {
+    title: "What we do",
+    body: [
+      "When we learn of this content or behaviour we remove it, close the account, keep what the law requires as evidence, and report it to the police and to the child protection authority for the country involved.",
+      "A reported picture is taken down at once, until it has been checked.",
+    ],
+  },
+  {
+    title: "How children are protected in Grassroots",
+    body: [
+      "Members must be 13 or older. Members aged 13 to 17 need a parent or guardian to say yes.",
+      "An adult and a member under 18 cannot open a private chat on their own. Members under 18 are not shown as online, are not shown in player matching, and cannot post for strangers to contact them.",
+      "Pictures of matches played by youth teams are seen only by the two teams.",
+    ],
+  },
+  {
+    title: "How to report",
+    body: [
+      "In the app, use Report on a player, coach, chat, picture or post. You can report without the other person knowing.",
+      "If a child is in danger now, call the police first. In Zimbabwe, Childline is free on 116.",
+    ],
+  },
+  {
+    title: "Staying safe online",
+    body: [
+      "Not everyone online is who they say they are. Never share your address, school, passwords or private pictures. Never meet someone alone. Tell a parent or your coach if anything feels wrong.",
+    ],
+  },
+];
+
 const DELETE_ACCOUNT_SECTIONS = [
   {
     title: "Delete your account in the app",
@@ -481,7 +527,7 @@ const DELETE_ACCOUNT_SECTIONS = [
   {
     title: "What is deleted",
     body: [
-      "Your login, your account details and every player, coach or referee profile you created are deleted straight away and cannot be recovered.",
+      "Your login, your account details, every profile you created, your posts, groups, classes, alerts, pictures, ratings and matching record are deleted straight away and cannot be recovered. A team with only you in it is deleted too.",
     ],
   },
   {
@@ -530,7 +576,7 @@ const PRIVACY_SECTIONS = [
     title: "Children and young players",
     body: [
       "A child is a person under 18. Children under 13 may not have their own account. Members aged 13 to 17 need a parent or guardian to say yes, are not shown as online and have fewer features. Do not submit a child's personal information unless a parent or legal guardian has given written consent and remains appropriately involved.",
-      "Children's profiles should use the minimum information needed for football. Exact birth dates, home addresses, private guardian contacts and private conversations must remain restricted. Safeguarding concerns take priority over discovery or promotion.",
+      "Children's profiles should use the minimum information needed for sport. Exact birth dates, home addresses, private guardian contacts and private conversations must remain restricted. Safeguarding concerns take priority over discovery or promotion.",
     ],
   },
   {
@@ -570,6 +616,8 @@ const publicRouteFromUrl = (url) => {
       return "terms";
     if (["/privacy", "/privacy-policy", "/privacy-policy.html"].includes(normalised))
       return "privacy";
+    if (["/child-safety", "/safety"].includes(normalised))
+      return "child-safety";
     if (["/delete-account", "/account-deletion", "/delete"].includes(normalised))
       return "delete-account";
     // 404 page is parked for now: any other link (Expo Go's exp:// address,
@@ -603,6 +651,12 @@ function LegalLinks({ onOpen, light = false }) {
           Privacy Policy
         </AppText>
       </Pressable>
+      <View style={[s.legalLinkDot, light && s.legalLinkDotLight]} />
+      <Pressable onPress={() => onOpen("child-safety")} accessibilityRole="link">
+        <AppText style={[s.legalLinkText, light && s.legalLinkTextLight]}>
+          Child safety
+        </AppText>
+      </Pressable>
     </View>
   );
 }
@@ -610,12 +664,17 @@ function LegalLinks({ onOpen, light = false }) {
 function LegalPage({ kind, onClose, onSwitch }) {
   const privacy = kind === "privacy";
   const deletion = kind === "delete-account";
-  const sections = deletion
+  const safety = kind === "child-safety";
+  const sections = safety
+    ? CHILD_SAFETY_SECTIONS
+    : deletion
     ? DELETE_ACCOUNT_SECTIONS
     : privacy
       ? PRIVACY_SECTIONS
       : TERMS_SECTIONS;
-  const title = deletion
+  const title = safety
+    ? "Child safety"
+    : deletion
     ? "Delete your account"
     : privacy
       ? "Privacy Policy"
@@ -650,7 +709,9 @@ function LegalPage({ kind, onClose, onSwitch }) {
           <View style={s.legalIcon}>
             <Ionicons
               name={
-                deletion
+                safety
+                  ? "shield-checkmark-outline"
+                  : deletion
                   ? "trash-outline"
                   : privacy
                     ? "lock-closed-outline"
@@ -665,7 +726,9 @@ function LegalPage({ kind, onClose, onSwitch }) {
             <AppText style={s.legalUpdated}>Effective {LEGAL_EFFECTIVE_DATE}</AppText>
           )}
           <AppText style={s.legalSummary}>
-            {deletion
+            {safety
+              ? "Grassroots standards against child sexual abuse and exploitation."
+              : deletion
               ? "You can delete your Grassroots account and its data at any time."
               : privacy
               ? "How Grassroots handles information while helping sports communities find and organise one another."
@@ -855,13 +918,6 @@ async function choosePlayerClip(data, update) {
     return Alert.alert(
       "Clip portfolio full",
       "Keep your best eight clips so a club can review the CV quickly.",
-    );
-  const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-  if (!permission.granted)
-    return showActionError(
-      "The video picker did not open.",
-      "Grassroots does not have permission to view videos on this device.",
-      "Allow video access in device settings, then add the clip again.",
     );
   const result = await ImagePicker.launchImageLibraryAsync({
     mediaTypes: ["videos"],
@@ -13610,13 +13666,6 @@ function RefereeProfile({ data, update, onSave, saving = false, saved = false })
         (data.association?.trim() && data.fifaId?.trim() && data.category?.trim())),
   );
   const pickImage = async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted)
-      return showActionError(
-        "The photo picker did not open.",
-        "Grassroots does not have permission to view photos on this device.",
-        "Allow photo access in device settings, then choose the portrait again.",
-      );
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ["images"],
       allowsEditing: true,
@@ -14438,13 +14487,6 @@ function RoleProfile({ role, data, update, onSaveProfile }) {
   const playerLike = role === "Player";
   const imageUri = data.profileImage;
   const pickImage = async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted)
-      return showActionError(
-        "The photo picker did not open.",
-        "Grassroots does not have permission to view photos on this device.",
-        "Allow photo access in device settings, then choose the image again.",
-      );
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ["images"],
       allowsEditing: true,
@@ -16510,8 +16552,11 @@ function App() {
   }, [setRoleData, setUserRole, userRole]);
   // The brand opening plays in full once per start (tap to skip).
   const [introDone, setIntroDone] = useState(false);
-  const uiLoading =
-    !introDone ||
+  // The policy pages never wait for the opening: store reviewers and worried
+  // parents arrive there straight from a link.
+  const uiLoading = ["terms", "privacy", "child-safety", "delete-account"].includes(publicRoute)
+    ? !fontsLoaded && !fontError && !startupTimedOut
+    : !introDone ||
     (!ready && !startupTimedOut) ||
     (!fontsLoaded && !fontError && !startupTimedOut) ||
     (!roleHydrated && !startupTimedOut) ||
@@ -16689,7 +16734,9 @@ function App() {
           ? "/terms"
           : route === "privacy"
             ? "/privacy"
-            : route === "delete-account"
+            : route === "child-safety"
+              ? "/child-safety"
+              : route === "delete-account"
               ? "/delete-account"
               : "/";
       globalThis.history.pushState({}, "", path);
@@ -16704,6 +16751,7 @@ function App() {
   if (
     publicRoute === "terms" ||
     publicRoute === "privacy" ||
+    publicRoute === "child-safety" ||
     publicRoute === "delete-account"
   )
     return (
@@ -17982,6 +18030,7 @@ function App() {
   const onlineFaces = online.filter((uid) => !children.has(uid)).map((uid) => facesFound.get(uid)).filter(Boolean);
   const sportSpace = {
     me,
+    report: (person, words) => reportPerson(currentUid, person, words),
     online: {
       count: online.length,
       faces: onlineFaces,
@@ -20351,6 +20400,37 @@ function ResultSheet({ match, sport, close, done }) {
   );
 }
 
+function ReportSheet({ person, close, onBlock }) {
+  const { report } = useContext(SportContext);
+  const [words, setWords] = useState("");
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  const send = async () => {
+    if (busy) return;
+    if (words.trim().length < 5) return setProblem("Write what happened.");
+    setBusy(true);
+    try {
+      await report(person, words);
+      await onBlock(person);
+      toast("Thank you. We will look at it. You will not see them again here.");
+      close();
+    } catch (error) {
+      setProblem(plainError(error) || "The report was not sent. Try again.");
+      setBusy(false);
+    }
+  };
+  return (
+    <BottomSheet open close={close}>
+      <AppText style={my.sheetTitle}>Report or block {callName(person.name)}</AppText>
+      <AppText style={my.rowSub}>They are not told.</AppText>
+      <TextInput value={words} onChangeText={(value) => { setWords(value); setProblem(""); }} maxLength={1000} multiline style={[my.input, { minHeight: 96, textAlignVertical: "top" }]} placeholder="What happened?" placeholderTextColor={C.muted} accessibilityLabel="What happened" />
+      {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
+      <MotionPressable style={[my.gold, busy && s.buttonDisabled]} disabled={busy} onPress={send} accessibilityRole="button"><AppText style={my.goldText}>{busy ? "Sending..." : "Report and block"}</AppText></MotionPressable>
+      <Pressable onPress={() => { onBlock(person).then(() => toast("Blocked.")).catch((error) => toast(plainError(error) || error.message)); close(); }} style={my.doorSecond} accessibilityRole="button"><AppText style={my.doorSecondText}>Only block</AppText></Pressable>
+    </BottomSheet>
+  );
+}
+
 function FindPlayers({ onPost, onMessage }) {
   const { sport, me, place } = useContext(SportContext);
   const [data, setData] = useState(null);
@@ -20358,6 +20438,7 @@ function FindPlayers({ onPost, onMessage }) {
   const [busy, setBusy] = useState(false);
   const [made, setMade] = useState(null);
   const [asking, setAsking] = useState(null);
+  const [bad, setBad] = useState(null);
   const near = place && !place.guess ? place : null;
   const town = near ? `${near.city}, ${near.iso || near.country}` : "";
   const off = me?.guest || me?.minor;
@@ -20397,10 +20478,10 @@ function FindPlayers({ onPost, onMessage }) {
       toast(plainError(error) || error.message);
     }
   };
-  const block = (person) => Alert.alert(`Block ${callName(person.name)}?`, "You will not see each other here again.", [
-    { text: "Cancel", style: "cancel" },
-    { text: "Block", style: "destructive", onPress: () => askMatch(sport, { do: "swipe", who: person.uid, yes: "never" }).then(() => { toast("Blocked."); load(); }).catch((error) => toast(plainError(error) || error.message)) },
-  ]);
+  const block = async (person) => {
+    await askMatch(sport, { do: "swipe", who: person.uid, yes: "never" });
+    load();
+  };
   const top = data?.cards?.[0];
   return (
     <View style={{ paddingHorizontal: 16, paddingTop: 6, gap: 14 }}>
@@ -20413,7 +20494,12 @@ function FindPlayers({ onPost, onMessage }) {
           <AppText style={[my.swipeInfo, { textAlign: "center" }]}>Say your level and free days. We find players like you.</AppText>
           <MotionPressable style={[my.gold, { alignSelf: "stretch" }]} onPress={onPost} accessibilityRole="button"><AppText style={my.goldText}>Start</AppText></MotionPressable>
         </View>
-      ) : top ? <FindCard key={top.uid} card={top} sport={sport} busy={busy} onSwipe={(yes) => swipe(top, yes)} /> : (
+      ) : top ? (
+        <View>
+          <FindCard key={top.uid} card={top} sport={sport} busy={busy} onSwipe={(yes) => swipe(top, yes)} />
+          <Pressable onPress={() => setBad(top)} style={ex.linkBtn} accessibilityRole="button"><AppText style={my.rowSub}>Report or block</AppText></Pressable>
+        </View>
+      ) : (
         <View style={[my.list, { padding: 24, gap: 8, alignItems: "center" }]}>
           <Ionicons name="checkmark-done-circle" size={42} color={C.green} />
           <AppText style={my.rowTitle}>You have seen everyone near you</AppText>
@@ -20433,7 +20519,7 @@ function FindPlayers({ onPost, onMessage }) {
                     <AppText style={my.rowTitle} numberOfLines={1}>{person.name}</AppText>
                     <AppText style={my.rowSub} numberOfLines={2}>{person.waiting ? `Waiting for ${callName(person.name)} to agree` : [person.rating ? `Rating ${person.rating}` : person.level, person.played ? `played ${person.played}` : ""].filter(Boolean).join(" · ")}</AppText>
                   </View>
-                  <Pressable onPress={() => block(person)} style={my.round} accessibilityRole="button" accessibilityLabel={`Block ${person.name}`}><Ionicons name="ban-outline" size={20} color={C.muted} /></Pressable>
+                  <Pressable onPress={() => setBad(person)} style={my.round} accessibilityRole="button" accessibilityLabel={`Report or block ${person.name}`}><Ionicons name="flag-outline" size={20} color={C.muted} /></Pressable>
                 </View>
                 <View style={{ flexDirection: "row", gap: 8 }}>
                   <Pressable onPress={() => chat(person)} style={my.readBtn} accessibilityRole="button"><AppText style={my.readText} maxSize={16}>Message</AppText></Pressable>
@@ -20458,6 +20544,7 @@ function FindPlayers({ onPost, onMessage }) {
           </View>
         </View>
       ) : null}
+      {bad ? <ReportSheet person={bad} close={() => setBad(null)} onBlock={block} /> : null}
       {asking ? <ResultSheet match={asking} sport={sport} close={() => setAsking(null)} done={(words) => { setAsking(null); toast(words); load(); }} /> : null}
       <BottomSheet open={Boolean(made)} close={() => setMade(null)}>
         <View style={{ alignItems: "center", gap: 12, paddingVertical: 8 }}>

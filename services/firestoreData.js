@@ -1,4 +1,5 @@
 import { tellPhones } from "./push";
+import { keepClean } from "./words";
 import { once } from "./once";
 import {
   addDoc,
@@ -149,6 +150,7 @@ export async function saveUserWorkspace(uid, workspace) {
 
 export const createTeamRecord = once(async function createTeamRecord(ownerId, values) {
   requireFirebase();
+  keepClean([values]);
   const normalizedName = values.name?.trim().toLowerCase();
   if (!ownerId || !normalizedName)
     throw new Error("A team owner and team name are required.");
@@ -232,7 +234,13 @@ export const LIST_LIMITS = {
   classes: 150,
   partnerPosts: 200,
   groups: 150,
+  matches: 300,
+  matchReviews: 300,
+  leagues: 100,
+  playerAssignments: 500,
 };
+const newest = (name) =>
+  query(collection(firestore, COLLECTIONS[name]), orderBy("updatedAt", "desc"), limit(LIST_LIMITS[name]));
 const recentRecords = async (name) =>
   records(
     await getDocs(
@@ -323,6 +331,7 @@ const safePublicProfile = (data) => {
 
 export const savePublicProfile = once(async function savePublicProfile(ownerId, role, data) {
   requireFirebase();
+  keepClean(data);
   const id = `${ownerId}_${role.toLowerCase()}`;
   const safe = safePublicProfile(data);
   await setDoc(
@@ -346,6 +355,7 @@ export async function loadPublicProfiles() {
 
 export const saveAvailabilityPost = once(async function saveAvailabilityPost(ownerId, team, values) {
   requireFirebase();
+  keepClean([team, values]);
   const record = {
     ...values,
     ownerId,
@@ -383,6 +393,7 @@ export const requestToJoinTeam = once(async function requestToJoinTeam(ownerId, 
 
 export const createCommunityGround = once(async function createCommunityGround(ownerId, team, values) {
   requireFirebase();
+  keepClean(values);
   const reference = await addDoc(
     collection(firestore, COLLECTIONS.communityGrounds),
     {
@@ -463,6 +474,7 @@ const expiryFor = (date) => {
 
 export const createOpportunityRecord = once(async function createOpportunityRecord(ownerId, team, values) {
   requireFirebase();
+  keepClean([team, values]);
   const all = await loadOpportunities();
   const duplicate = all.find(
     (item) =>
@@ -618,6 +630,7 @@ export const createSafeguardingReport = once(async function createSafeguardingRe
 
 export const createLeagueRecord = once(async function createLeagueRecord(ownerId, team, values) {
   requireFirebase();
+  keepClean(values);
   const reference = await addDoc(collection(firestore, COLLECTIONS.leagues), {
     ...values,
     ownerId,
@@ -633,13 +646,13 @@ export const createLeagueRecord = once(async function createLeagueRecord(ownerId
 
 export async function loadLeagueRecords() {
   if (!firebaseConfigured) return [];
-  return records(await getDocs(collection(firestore, COLLECTIONS.leagues)));
+  return records(await getDocs(newest("leagues")));
 }
 
 export function subscribeLeagueRecords(onChange, onError = () => {}) {
   if (!firebaseConfigured) return () => {};
   return onSnapshot(
-    collection(firestore, COLLECTIONS.leagues),
+    newest("leagues"),
     (snapshot) => onChange(records(snapshot)),
     onError,
   );
@@ -1288,14 +1301,14 @@ export async function syncLeagueSchedule(leagueOrId, actorId) {
 export async function loadMatchReviews() {
   if (!firebaseConfigured) return [];
   return records(
-    await getDocs(collection(firestore, COLLECTIONS.matchReviews)),
+    await getDocs(newest("matchReviews")),
   );
 }
 
 export function subscribeMatchReviews(onChange, onError = () => {}) {
   if (!firebaseConfigured) return () => {};
   return onSnapshot(
-    collection(firestore, COLLECTIONS.matchReviews),
+    newest("matchReviews"),
     (snapshot) => onChange(records(snapshot)),
     onError,
   );
@@ -1628,7 +1641,7 @@ export async function loadConversationMessages(id) {
   if (!firebaseConfigured || !id) return [];
   return records(
     await getDocs(
-      collection(firestore, COLLECTIONS.conversations, id, "messages"),
+      query(collection(firestore, COLLECTIONS.conversations, id, "messages"), orderBy("createdAt", "desc"), limit(150)),
     ),
   );
 }
@@ -1640,11 +1653,12 @@ export function subscribeConversationMessages(
 ) {
   if (!firebaseConfigured || !id) return () => {};
   return onSnapshot(
-    collection(firestore, COLLECTIONS.conversations, id, "messages"),
+    query(collection(firestore, COLLECTIONS.conversations, id, "messages"), orderBy("createdAt", "desc"), limit(150)),
     (snapshot) =>
       onChange(
+        // a message still on its way has no time yet: it is the newest
         records(snapshot).sort(
-          (a, b) => (a.createdAt?.seconds || 0) - (b.createdAt?.seconds || 0),
+          (a, b) => (a.createdAt?.seconds || 9e15) - (b.createdAt?.seconds || 9e15),
         ),
       ),
     onError,
@@ -1655,6 +1669,7 @@ export const sendConversationMessage = once(async function sendConversationMessa
   requireFirebase();
   const clean = text.trim();
   if (!clean) throw new Error("Write a message first.");
+  keepClean(clean);
   const conversationRef = doc(firestore, COLLECTIONS.conversations, id);
   const snapshot = await getDoc(conversationRef);
   const conversation = snapshot.data() || {};
@@ -1812,7 +1827,7 @@ export async function removePlayerFromTeam(teamId, profile) {
 export async function loadPlayerAssignments() {
   if (!firebaseConfigured) return [];
   return records(
-    await getDocs(collection(firestore, COLLECTIONS.playerAssignments)),
+    await getDocs(newest("playerAssignments")),
   );
 }
 
@@ -1882,7 +1897,7 @@ export const createTeamChallenge = once(async function createTeamChallenge(
 export function subscribeMatches(onChange, onError = () => {}) {
   if (!firebaseConfigured) return () => {};
   return onSnapshot(
-    collection(firestore, COLLECTIONS.matches),
+    newest("matches"),
     (snapshot) => onChange(records(snapshot)),
     onError,
   );
@@ -1891,7 +1906,7 @@ export function subscribeMatches(onChange, onError = () => {}) {
 export function subscribeConfirmedMatches(onChange, onError = () => {}) {
   if (!firebaseConfigured) return () => {};
   return onSnapshot(
-    collection(firestore, COLLECTIONS.matches),
+    newest("matches"),
     (snapshot) =>
       onChange(
         records(snapshot).filter((item) =>
@@ -2058,6 +2073,8 @@ export const confirmMatchResultRecord = once(async function confirmMatchResultRe
         match.participantTeamIds?.includes(actorTeamId));
     if (!allowed)
       throw new Error("The opposing team must confirm this result.");
+    if (match.resultSubmittedBy === actorId)
+      throw new Error("You sent this score, so someone else from the other team must confirm it.");
     if (match.statsApplied === true) return;
     const homeRef = doc(firestore, COLLECTIONS.teams, match.homeTeamId);
     const awayRef = doc(firestore, COLLECTIONS.teams, match.awayTeamId);
@@ -2594,6 +2611,7 @@ const cleanText = (value, max) => String(value || "").trim().slice(0, max);
 
 export const saveTrainerProfile = once(async function saveTrainerProfile(ownerId, values) {
   requireFirebase();
+  keepClean(values);
   if (!ownerId) throw new Error("Sign in to register as a coach.");
   if (values.safeguardingPledge !== true)
     throw new Error("Agree to the coach promise to register.");
@@ -2631,6 +2649,7 @@ export async function deleteTrainerProfile(ownerId) {
 
 export const createClassRecord = once(async function createClassRecord(ownerId, trainer, values) {
   requireFirebase();
+  keepClean([trainer, values]);
   if (!ownerId || !trainer) throw new Error("Register as a coach first.");
   const capacity = Math.round(Number(values.capacity));
   if (!(capacity >= 1 && capacity <= 60))
@@ -2713,6 +2732,7 @@ export async function deleteClassRecord(classId) {
 // ---- Partner sports (tennis): one "I want to play" post per person per sport.
 export const savePartnerPost = once(async function savePartnerPost(ownerId, values) {
   requireFirebase();
+  keepClean(values);
   if (!ownerId) throw new Error("Sign in first.");
   const sport = values.sport;
   const reference = doc(firestore, COLLECTIONS.partnerPosts, `${ownerId}_${sport}`);
@@ -2748,6 +2768,7 @@ export async function deletePartnerPost(ownerId, sport) {
 // ---- Group sports (running, fitness, swimming, boxing): clubs that meet up.
 export const createGroupRecord = once(async function createGroupRecord(ownerId, values) {
   requireFirebase();
+  keepClean([values]);
   if (!ownerId) throw new Error("Sign in first.");
   const capacity = Math.round(Number(values.capacity || 100));
   if (!(capacity >= 2 && capacity <= 500)) throw new Error("Members must be between 2 and 500.");
@@ -2790,4 +2811,21 @@ export async function setGroupMembership(groupId, uid, join) {
 export async function deleteGroupRecord(groupId) {
   requireFirebase();
   await deleteDoc(doc(firestore, COLLECTIONS.groups, groupId));
+}
+
+
+// Reporting a person from a card, a chat list or a match.
+export async function reportPerson(actorId, person, details) {
+  requireFirebase();
+  return addDoc(collection(firestore, COLLECTIONS.safeguardingReports), {
+    ownerId: actorId,
+    category: `Player: ${cleanText(person.name, 80)} (${cleanText(person.uid || person.ownerId, 128)})`,
+    urgency: "Soon",
+    reportKind: "conduct",
+    details: cleanText(details, 1000) || "Reported from a player card.",
+    status: "received",
+    private: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
 }

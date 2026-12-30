@@ -66,3 +66,16 @@ export async function record(project, token, path) {
   return { ...plain({ mapValue: { fields: found.fields } }), changed: Date.parse(found.updateTime) };
 }
 export const staff = (team) => [...new Set([team.ownerId, ...(team.adminIds || []), ...(team.coachIds || []), ...(team.captainIds || [])].filter(Boolean))];
+
+// A bot with an account can still knock ten thousand times. Each server keeps a
+// light count per person and answers "slow down" before touching any database.
+const knocks = new Map();
+export async function slow(env, uid, door, most) {
+  const slot = Math.floor(Date.now() / 60e3);
+  const key = `${door}:${uid}`;
+  const seen = knocks.get(key);
+  const n = seen?.slot === slot ? seen.n + 1 : 1;
+  if (knocks.size > 5000) knocks.clear();
+  knocks.set(key, { slot, n });
+  if (n > most) throw new Refuse("Slow down. Try again in a minute.", 429);
+}
