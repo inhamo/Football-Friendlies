@@ -1,6 +1,6 @@
 // People never see "FirebaseError: permission-denied" or "undefined".
 const WORDS = {
-  "permission-denied": "This is not allowed for your account yet.",
+  "permission-denied": "This did not save. The problem is on our side, not yours.",
   unauthenticated: "You are signed out. Sign in and try again.",
   unavailable: "There is no connection. Check your internet and try again.",
   "network-request-failed": "There is no connection. Check your internet and try again.",
