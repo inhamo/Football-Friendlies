@@ -56,6 +56,9 @@ import {
 import DateField from "./components/DateField";
 import { Alert, DialogHost, toast } from "./components/Dialog";
 import { clearDraft, useDraftState, useKeptDraft } from "./services/drafts";
+import CourtArt from "./components/CourtArt";
+import { EMPTY_JOURNAL, canDraw, countsGoals, countsWins, mergeJournal, plansFor, recordFor, sessionWord } from "./services/journal";
+import { sportColor } from "./services/sportLooks";
 import { useBackLayer } from "./services/backLayer";
 import { Pressable } from "./components/Press";
 import { plainError } from "./services/plainError";
@@ -421,8 +424,8 @@ const PRIVACY_SECTIONS = [
   {
     title: "Information we collect",
     body: [
-      "Account information may include your name, phone number or email address, authentication details and selected football roles.",
-      "Football information may include a team, position, age group, availability, area, venue, fixtures, results, statistics, photographs, video, referee information and profile details you choose to provide.",
+      "Account information may include your name, phone number or email address, authentication details and selected roles.",
+      "Sports information may include the games and sessions you write down for yourself, which only you can see, and a team, position, age group, availability, area, venue, fixtures, results, statistics, photographs, video, referee information and profile details you choose to provide.",
       "Service information may include messages, reports, confirmations, device or browser information, approximate usage events and information stored on your device. Precise device location is requested only when a feature needs it and your device grants permission.",
     ],
   },
@@ -1376,16 +1379,11 @@ function BrandHeader({
   onNotifications,
 }) {
   const facet = useContext(SportContext);
-  const helpKey = String(title).toLowerCase();
+  const helpKey = String(title).toLowerCase().replace("players", "partners");
   return (
     <View style={s.header}>
-      <Image
-        source={require("./assets/grassroots-mark.png")}
-        style={s.brandMark}
-        accessibilityLabel="Grassroots"
-      />
       <View style={{ flex: 1 }}>
-        <AppText style={s.brandHeaderTitle} numberOfLines={1} maxSize={21}>{title}</AppText>
+        <AppText style={s.brandHeaderTitle} numberOfLines={1} maxSize={30}>{title}</AppText>
         {facet.sport && facet.openPicker ? (
           <Pressable
             onPress={facet.openPicker}
@@ -1394,18 +1392,18 @@ function BrandHeader({
             accessibilityLabel={`Sport: ${sportInfo(facet.sport).label}. Change sport`}
             hitSlop={8}
           >
-            <SportIcon sport={facet.sport} size={15} color={C.gold} />
+            <SportIcon sport={facet.sport} size={15} color={sportColor(facet.sport)} />
             <AppText style={s.sportSwitchText} numberOfLines={1} maxSize={16}>
               {sportInfo(facet.sport).label}
             </AppText>
-            <Ionicons name="chevron-down" size={14} color={C.gold} />
+            <Ionicons name="chevron-down" size={14} color={sportColor(facet.sport)} />
           </Pressable>
         ) : (
           <AppText style={s.brandHeaderSub} numberOfLines={1} maxSize={15}>Your sport. Near you.</AppText>
         )}
       </View>
-      <ListenButton text={title} helpKey={helpKey} />
-      <MotionPressable
+      <ListenButton text={title} helpKey={helpKey} dark={false} />
+      {onNotifications || notificationCount ? <MotionPressable
         onPress={onNotifications}
         disabled={!onNotifications}
         style={s.headerBell}
@@ -1416,7 +1414,7 @@ function BrandHeader({
             : "Notifications"
         }
       >
-        <Ionicons name="notifications-outline" size={24} color={C.white} />
+        <Ionicons name="notifications-outline" size={24} color={C.redDark} />
         {notificationCount ? (
           <View style={s.headerBellBadge}>
             <AppText style={s.headerBellBadgeText}>
@@ -1424,7 +1422,7 @@ function BrandHeader({
             </AppText>
           </View>
         ) : null}
-      </MotionPressable>
+      </MotionPressable> : null}
     </View>
   );
 }
@@ -1439,13 +1437,13 @@ function NotificationInbox({ notifications = [], onClear, close }) {
         </Pressable>
         <View style={{ flex: 1, marginLeft: 14 }}>
           <AppText style={s.headerTitle}>NOTIFICATIONS</AppText>
-          <AppText style={s.headerSub}>YOUR FOOTBALL UPDATES</AppText>
+          <AppText style={s.headerSub}>NEW FOR YOU</AppText>
         </View>
       </View>
       <View style={s.screenIntro}>
         <AppText style={s.screenTitle}>Updates</AppText>
         <AppText style={s.body}>
-          Match, team and football requests that need your attention.
+          Matches, teams and requests that need your answer.
         </AppText>
       </View>
       <View style={s.communityListSection}>
@@ -1908,12 +1906,8 @@ function CommunityHome({
   classes = [],
   leagues = [],
 }) {
-  const [match, setMatch] = useState(null);
   const [posting, setPosting] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
-  const { width } = useWindowDimensions();
-  const narrowMatches = width < 360;
-  const hasTeam = Boolean(team);
   if (posting)
     return (
       <PostAvailabilityFlow
@@ -1931,109 +1925,17 @@ function CommunityHome({
         close={() => setShowNotifications(false)}
       />
     );
-  if (!hasTeam)
-    return (
-      <ExploreHome
-        mode="Coach"
-        leagues={leagues}
-        teams={teams}
-        classes={classes}
-        notifications={notifications}
-        onNotifications={() => setShowNotifications(true)}
-      />
-    );
   return (
-    <>
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: 24 }}
-      >
-        <BrandHeader
-          title="HOME"
-          notificationCount={notifications.filter((item) => !item.read).length}
-          onNotifications={() => setShowNotifications(true)}
-        />
-        <ModeSwitch />
-        <View style={s.communityWelcome}>
-          <Image
-            source={require("./assets/marketing/grassroots-match.jpg")}
-            style={s.communityWelcomeImage}
-            resizeMode="cover"
-            accessible={false}
-          />
-          <View style={s.communityWelcomeShade} />
-          {hasTeam ? (
-            <View style={s.communityWelcomeTop}>
-              <View style={s.homeTeamBadge}>
-                <AppText style={s.homeTeamBadgeText}>
-                  {initials(team.name)}
-                </AppText>
-              </View>
-              <View style={{ flex: 1 }}>
-                <AppText style={s.homeGreeting} numberOfLines={1}>
-                  {team.name}
-                </AppText>
-                {team.area ? (
-                  <AppText style={s.homeTeamMeta} numberOfLines={1}>
-                    {team.area}
-                  </AppText>
-                ) : null}
-              </View>
-            </View>
-          ) : null}
-          <AppText style={s.communityWelcomeTitle}>
-            {hasTeam ? "Find your next match." : "Start with your team."}
-          </AppText>
-          {hasTeam ? null : (
-            <AppText style={s.communityWelcomeBody}>
-              Create your team first. Then find a team to play.
-            </AppText>
-          )}
-          <View style={s.communityHomeActions}>
-            {hasTeam ? (
-              <>
-                <MotionPressable
-                  style={s.communityPrimaryAction}
-                  onPress={onFindFriendly}
-                  accessibilityRole="button"
-                >
-                  <Ionicons name="search" color={C.redDark} size={20} />
-                  <AppText style={s.communityPrimaryActionText}>
-                    Find a team
-                  </AppText>
-                </MotionPressable>
-                <MotionPressable
-                  style={s.communitySecondaryAction}
-                  onPress={() => setPosting(true)}
-                  accessibilityRole="button"
-                >
-                  <Ionicons name="add" color="white" size={20} />
-                  <AppText style={s.communitySecondaryActionText}>
-                    Post availability
-                  </AppText>
-                </MotionPressable>
-              </>
-            ) : (
-              <MotionPressable
-                style={s.communityPrimaryAction}
-                onPress={onOpenTeam}
-                accessibilityRole="button"
-                accessibilityLabel="Create your team"
-              >
-                <Ionicons name="add" color={C.redDark} size={22} />
-                <AppText style={s.communityPrimaryActionText}>
-                  Create your team
-                </AppText>
-              </MotionPressable>
-            )}
-          </View>
-        </View>
-        <RankingsPreview teams={teams} team={team} leagues={leagues} />
-        <ExploreMore />
-        {onOpenTrain ? <SportsEntryCard onPress={onOpenTrain} /> : null}
-      </ScrollView>
-      <CommunityMatchSheet match={match} close={() => setMatch(null)} />
-    </>
+    <ExploreHome
+      team={team}
+      teams={teams}
+      leagues={leagues}
+      matches={matches}
+      notifications={notifications}
+      onNotifications={() => setShowNotifications(true)}
+      onFindTeam={onFindFriendly}
+      onPostDate={() => setPosting(true)}
+    />
   );
 }
 
@@ -2260,11 +2162,9 @@ function TeamHub({
     );
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: 28 }}>
-      <BrandHeader title="TEAM" />
+      <BrandHeader title={team ? "TEAM" : "TEAMS"} />
       <View style={s.screenIntro}>
-        <AppText style={s.screenTitle}>
-          {team ? team.name : "Find your team"}
-        </AppText>
+        {team ? <AppText style={s.screenTitle}>{team.name}</AppText> : null}
         <AppText style={s.body}>
           {team
             ? "Members, chat, payments and squad."
@@ -4539,12 +4439,6 @@ function CommunityMatches({
         contentContainerStyle={{ paddingBottom: 24 }}
       >
         <BrandHeader title="MATCHES" />
-        <View style={s.screenIntro}>
-          <AppText style={s.screenTitle}>Match centre</AppText>
-          <AppText style={s.body}>
-            Arrange, confirm and record every community game.
-          </AppText>
-        </View>
         <View style={s.communitySegments}>
           {["Upcoming", "Requests", "Results"].map((item) => (
             <Pressable
@@ -13111,7 +13005,7 @@ function More({
       showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingBottom: 24 }}
     >
-      <BrandHeader title="MORE" />
+      <MeTop />
       <ModeSwitch />
       <SwitchRows />
       <RoleBarSection />
@@ -15846,7 +15740,7 @@ function RoleWorkspace({
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingBottom: 12 }}
         >
-          {explore.mode ? <RoleHeader role={role} title="Account & tools" /> : <BrandHeader title="MORE" />}
+          <MeTop />
           <ModeSwitch />
           <SwitchRows />
           <View style={s.communityListSection}>
@@ -15913,8 +15807,8 @@ function RoleWorkspace({
       classes={classes}
       data={data}
       notifications={notifications}
+      matches={matches}
       onNotifications={() => setShowNotificationInbox(true)}
-      onAddAppearance={() => setDetail("appearance")}
       onToggleAvailability={() => update({ availability: !data.availability })}
     />
   );
@@ -16010,6 +15904,14 @@ function App() {
     };
   }, []);
   const [gameStart, setGameStart] = useState(undefined);
+  const [placesOpen, setPlacesOpen] = useState(false);
+  // A game you made or said yes to goes on your own Home.
+  const planGame = (game) =>
+    setRoleData((current) => {
+      const now = { ...EMPTY_JOURNAL, ...(current.Journal || {}) };
+      const id = `${game.sport}-${game.date}-${game.time}`;
+      return { ...current, Journal: { ...now, next: [...now.next.filter((item) => item.id !== id), { ...game, id }].slice(-40), gone: now.gone.filter((item) => item !== id) } };
+    });
   const [invite, setInvite] = useState(() =>
     Platform.OS === "web" ? gameFromUrl(globalThis.location?.href) : null,
   );
@@ -16216,6 +16118,7 @@ function App() {
           setRoleData((current) => ({
             ...current,
             ...workspace.personalProfiles,
+            Journal: mergeJournal(current.Journal, workspace.personalProfiles.Journal),
           }));
         if (workspace?.activeRole) setUserRole(workspace.activeRole);
         if (workspace?.activeTeamId) setActiveTeamId(workspace.activeTeamId);
@@ -16503,7 +16406,7 @@ function App() {
   useEffect(() => {
     if (!cloudHydratedUid) return;
     const legacyProfiles = Object.entries(roleData).filter(
-      ([, profile]) => profile?.name?.trim() && !profile.profileSaved,
+      ([role, profile]) => role !== "Journal" && profile?.name?.trim() && !profile.profileSaved,
     );
     if (!legacyProfiles.length) return;
     let active = true;
@@ -16688,6 +16591,7 @@ function App() {
     return (
       <GameInvite
         game={invite}
+        onYes={planGame}
         onExplore={() => {
           if (!sportReady || !activeSport) {
             setActiveSport(invite.sport);
@@ -16838,7 +16742,8 @@ function App() {
     setCloudHydratedUid(null);
     setAuthSession(null);
     setUserRole(null);
-    setRoleData(initialRoleData);
+    // someone without an account keeps the games they wrote down
+    setRoleData((current) => (authSession?.type === "guest" && current.Journal ? { ...initialRoleData, Journal: current.Journal } : initialRoleData));
     setActiveTeamId(null);
     setActiveTeam(null);
     setTab("Home");
@@ -16939,7 +16844,7 @@ function App() {
     ["Rankings", "podium-outline"],
     ["Teams", "shield-outline"],
     ["Matches", "calendar-outline"],
-    ["More", "ellipsis-horizontal"],
+    ["More", "person-outline", "Me"],
   ];
   const refereeNav = teamNav.map((item) =>
     item[0] === "Teams" ? ["Appointments", "flag-outline", "Requests"] : item,
@@ -16947,11 +16852,11 @@ function App() {
   const facetNav = [
     ["Home", "home-outline"],
     sportKind === "partner"
-      ? ["Partners", "people-outline"]
+      ? ["Partners", "people-outline", "Players"]
       : ["Groups", "people-circle-outline"],
     ["Coaches", "ribbon-outline"],
     ["Chat", "chatbubbles-outline"],
-    ["More", "ellipsis-horizontal"],
+    ["More", "person-outline", "Me"],
   ];
   const navItems =
     sportKind !== "team"
@@ -17931,7 +17836,34 @@ function App() {
               />
             ),
         };
+  const journal = roleData.Journal || EMPTY_JOURNAL;
+  const editJournal = (change) =>
+    setRoleData((current) => {
+      const now = { ...EMPTY_JOURNAL, ...(current.Journal || {}) };
+      return { ...current, Journal: { ...now, ...change(now) } };
+    });
+  const me = {
+    nick: journal.nick || (authSession.type === "account" ? authSession.user?.name : "") || "",
+    guest: authSession.type === "guest",
+    join: () => setAuthOpen(true),
+    journal,
+    setNick: (nick) => editJournal(() => ({ nick: String(nick).trim().slice(0, 24) })),
+    addGame: (game, planId) => {
+      const id = game.id || `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+      editJournal((now) => ({
+        games: [{ ...game, id }, ...now.games.filter((item) => item.id !== id)].slice(0, 600),
+        next: now.next.filter((item) => item.id !== planId),
+        gone: [...now.gone.filter((item) => item !== id), ...(planId ? [planId] : [])].slice(-300),
+      }));
+      return id;
+    },
+    removeGame: (id) => editJournal((now) => ({ games: now.games.filter((item) => item.id !== id), gone: [...now.gone, id].slice(-300) })),
+    plan: planGame,
+    unplan: (id) => editJournal((now) => ({ next: now.next.filter((item) => item.id !== id), gone: [...now.gone, id].slice(-300) })),
+  };
   const sportSpace = {
+    me,
+    openPlaces: () => setPlacesOpen(true),
     sport: activeSport,
     openPicker: () => setSportPickerOpen(true),
     pickSport: chooseSport,
@@ -17948,7 +17880,7 @@ function App() {
       authSession.type === "guest" ? setAuthOpen(true) : setPlaceFormOpen(true),
     makeGame: (spot) => setGameStart(spot || null),
   };
-  if (gameStart !== undefined || placeFormOpen)
+  if (gameStart !== undefined || placeFormOpen || placesOpen)
     return (
       <SportContext.Provider value={sportSpace}>
         {placeFormOpen ? (
@@ -17959,6 +17891,8 @@ function App() {
               close={() => setPlaceFormOpen(false)}
             />
           </SafeAreaView>
+        ) : gameStart === undefined ? (
+          <PlacesScreen close={() => setPlacesOpen(false)} />
         ) : (
           <GameMaker sport={activeSport} start={gameStart} close={() => setGameStart(undefined)} />
         )}
@@ -17970,21 +17904,6 @@ function App() {
     >
     <SafeAreaView style={s.safe}>
       <StatusBar barStyle="dark-content" />
-      {authSession.type === "guest" ? (
-        <View style={s.guestBar}>
-          <View style={s.guestBarIdentity}>
-            <Ionicons name="sparkles-outline" size={16} color={C.gold} />
-            <AppText style={s.guestBarText} numberOfLines={1}>{sportKind === "team" ? "Join free and get on the table" : "Join free and play near you"}</AppText>
-          </View>
-          <Pressable
-            onPress={() => setAuthOpen(true)}
-            style={s.guestBarButton}
-            accessibilityLabel="Create an account to save your progress"
-          >
-            <AppText style={s.guestBarButtonText}>Join</AppText>
-          </Pressable>
-        </View>
-      ) : null}
       <DeleteAccountContext.Provider
         value={authSession.type === "account" ? confirmDeleteAccount : null}
       >
@@ -19257,14 +19176,19 @@ function WelcomeScreen({ wide, onLookAround, onJoin, onSignIn, onOpenPublicRoute
 }
 
 // ---- Explore: the first page for anyone without a team ----
-// The tab bar: floats off the edge, every tab keeps its word, and a gold pill
-// slides to where you are.
+// The tab bar: a white pill that floats. Where you are, the pill takes the
+// colour of your sport and opens up; every other tab keeps its word.
 function Dock({ items, tab, onOpen }) {
+  const { sport } = useContext(SportContext);
   const reducedMotion = useReducedMotionPreference();
   const [width, setWidth] = useState(0);
   const index = items.findIndex((item) => item[0] === tab);
-  const at = useRef(new Animated.Value(Math.max(0, index))).current;
-  const each = width / items.length;
+  const wide = width >= 316; // room for the icon beside the word
+  const label = index >= 0 ? items[index][2] || items[index][0] : "";
+  const open = wide && index >= 0 ? Math.min(width * 0.36, 58 + label.length * 8.6) : width / items.length;
+  const other = index >= 0 ? (width - open) / (items.length - 1) : width / items.length;
+  const at = useRef(new Animated.Value(0)).current;
+  const started = useRef(false);
   const [typing, setTyping] = useState(false);
   useEffect(() => {
     if (Platform.OS === "web") return undefined;
@@ -19272,23 +19196,23 @@ function Dock({ items, tab, onOpen }) {
     return () => subs.forEach((sub) => sub.remove());
   }, []);
   useEffect(() => {
-    if (index < 0) return;
-    if (reducedMotion) at.setValue(index);
-    else Animated.spring(at, { toValue: index, speed: 17, bounciness: 6, useNativeDriver: Platform.OS !== "web" }).start();
-  }, [at, index, reducedMotion]);
+    if (index < 0 || !width) return;
+    if (reducedMotion || !started.current) at.setValue(index * other);
+    else Animated.spring(at, { toValue: index * other, speed: 18, bounciness: 5, useNativeDriver: Platform.OS !== "web" }).start();
+    started.current = true;
+  }, [at, index, other, reducedMotion, width]);
   if (typing) return null;
   return (
     <View style={dk.zone}>
-      <View style={dk.bar} accessibilityRole="tablist" onLayout={(event) => setWidth(event.nativeEvent.layout.width - 12)}>
-        {width && index >= 0 ? (
-          <Animated.View style={[dk.pill, { width: each, transform: [{ translateX: Animated.multiply(at, each) }] }]} />
-        ) : null}
+      <View style={dk.bar} accessibilityRole="tablist" onLayout={(event) => setWidth(event.nativeEvent.layout.width - 14)}>
+        {width && index >= 0 ? <Animated.View style={[dk.pill, { width: open, backgroundColor: sportColor(sport), transform: [{ translateX: at }] }]} /> : null}
         {items.map((item) => {
           const active = item[0] === tab;
+          const name = item[2] || item[0];
           return (
-            <Pressable key={item[0]} onPress={() => onOpen(item[0])} style={dk.item} accessibilityRole="tab" accessibilityLabel={item[0]} accessibilityState={{ selected: active }} aria-selected={active}>
-              <Ionicons name={active ? item[1].replace("-outline", "") : item[1]} size={23} color={active ? C.redDark : C.shellMuted} />
-              <AppText maxSize={each < 62 ? 12.5 : 14} numberOfLines={1} adjustsFontSizeToFit style={[dk.text, active && dk.textOn]}>{item[2] || item[0]}</AppText>
+            <Pressable key={item[0]} onPress={() => onOpen(item[0])} style={[dk.item, { width: active ? open : other }, active && wide && dk.itemOpen]} accessibilityRole="tab" accessibilityLabel={name} accessibilityState={{ selected: active }} aria-selected={active}>
+              <Ionicons name={active ? item[1].replace("-outline", "") : item[1]} size={23} color={active ? C.white : C.redDark} />
+              <AppText maxSize={active && wide ? 16 : 12} numberOfLines={1} style={[dk.text, active && dk.textOn]}>{name}</AppText>
             </Pressable>
           );
         })}
@@ -19297,12 +19221,13 @@ function Dock({ items, tab, onOpen }) {
   );
 }
 const dk = StyleSheet.create({
-  zone: { backgroundColor: C.cream, paddingHorizontal: 8, paddingTop: 6, paddingBottom: 10 },
-  bar: { flexDirection: "row", width: "100%", maxWidth: 620, alignSelf: "center", height: 68, padding: 6, borderRadius: 26, borderCurve: "continuous", backgroundColor: C.shell, shadowColor: C.shell, shadowOpacity: 0.28, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 8 },
-  pill: { position: "absolute", left: 6, top: 6, bottom: 6, borderRadius: 20, borderCurve: "continuous", backgroundColor: C.gold },
-  item: { flex: 1, minHeight: 56, alignItems: "center", justifyContent: "center", gap: 2 },
-  text: { fontSize: 13, color: C.white, fontFamily: F.semibold, letterSpacing: -0.3, maxWidth: "100%" },
-  textOn: { color: C.redDark, fontFamily: F.bold },
+  zone: { backgroundColor: C.cream, paddingHorizontal: 12, paddingTop: 6, paddingBottom: 12 },
+  bar: { flexDirection: "row", width: "100%", maxWidth: 560, alignSelf: "center", height: 70, padding: 7, borderRadius: 35, backgroundColor: C.white, shadowColor: C.shell, shadowOpacity: 0.16, shadowRadius: 18, shadowOffset: { width: 0, height: 6 }, elevation: 10 },
+  pill: { position: "absolute", left: 7, top: 7, bottom: 7, borderRadius: 28 },
+  item: { height: 56, alignItems: "center", justifyContent: "center", gap: 3 },
+  itemOpen: { flexDirection: "row", gap: 7 },
+  text: { fontSize: 14, color: C.redDark, fontFamily: F.semibold, letterSpacing: -0.2 },
+  textOn: { color: C.white, fontFamily: F.black },
 });
 
 // Grey rows while a list is on its way: never "empty" when we do not know yet.
@@ -19484,33 +19409,22 @@ function RankingsPreview({ teams = [], team, leagues = [] }) {
   const local = known ? teams.filter((item) => inTown(item.area, place)) : [];
   const pool = local.length ? local : teams;
   const table = rankTeams(pool, (item) => item.stats);
-  const shown = table.slice(0, 5);
+  const shown = table.slice(0, 3);
   const mine = team ? table.findIndex((entry) => entry.team.id === team.id) : -1;
   const label = sportInfo(sport || DEFAULT_SPORT).label;
   return (
-    <View style={ex.section}>
-      <View style={rk.titleRow}>
-        <AppText style={[ex.sectionTitle, { flex: 1 }]}>{known && (local.length || !teams.length) ? `${label} rankings in ${place.city}` : `${label} rankings`}</AppText>
-        <Pressable onPress={() => go?.("Rankings")} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>See all</AppText></Pressable>
-      </View>
+    <View style={my.section}>
+      <NearTitle what="Best teams" onAll={() => go?.("Rankings")} />
       <View style={rk.card}>
         <RankHead />
         {shown.map((entry, index) => (
           <RankRow key={entry.team.id} position={index + 1} team={entry.team} stats={entry.stats} mine={entry.team.id === team?.id} onPress={() => go?.("Rankings")} />
         ))}
-        {mine > 4 ? <RankRow position={mine + 1} team={table[mine].team} stats={table[mine].stats} mine onPress={() => go?.("Rankings")} /> : null}
+        {mine > 2 ? <RankRow position={mine + 1} team={table[mine].team} stats={table[mine].stats} mine onPress={() => go?.("Rankings")} /> : null}
         {waiting ? <SkeletonRows count={3} /> : Array.from({ length: Math.max(0, 3 - shown.length) }, (_, i) => (
           <OpenRow key={`open-${i}`} position={shown.length + i + 1} onPress={startTeam} />
         ))}
       </View>
-      <Pressable onPress={() => go?.("Rankings", "Leagues")} style={ex.placeRow} accessibilityRole="button">
-        <View style={ex.pin}><Ionicons name="trophy-outline" size={20} color={C.redDark} /></View>
-        <View style={{ flex: 1 }}>
-          <AppText style={ex.placeName}>{leagues.length ? `${leagues.length} ${leagues.length === 1 ? "league" : "leagues"} to follow` : "Leagues and tournaments"}</AppText>
-          <AppText style={ex.placeSub}>{leagues.length ? "See the tables, or join one" : "Start the first one"}</AppText>
-        </View>
-        <Ionicons name="chevron-forward" size={20} color={C.muted} />
-      </Pressable>
     </View>
   );
 }
@@ -19705,6 +19619,7 @@ function ModeSwitch() {
   if (!changeMode || sportInfo(sport).kind !== "team") return null;
   return (
     <View>
+      <AppText style={[my.title, { marginHorizontal: 16, marginTop: 24, marginBottom: 10 }]}>I am here to</AppText>
       <View style={ex.modes} accessibilityRole="tablist">
         {MODES.map(([role, label]) => {
           const on = role === mode;
@@ -19828,21 +19743,6 @@ function PlaceSheet({ item, close }) {
   );
 }
 
-function MakeGameCard() {
-  const { makeGame } = useContext(SportContext);
-  if (!makeGame) return null;
-  return (
-    <MotionPressable style={ex.gameCard} onPress={() => makeGame(null)} accessibilityRole="button">
-      <View style={ex.firstIcon}><Ionicons name="flash" size={24} color={C.redDark} /></View>
-      <View style={{ flex: 1 }}>
-        <AppText style={ex.gameTitle}>Make a game</AppText>
-        <AppText style={ex.placeSub}>Pick the place and time. Send it to your WhatsApp group.</AppText>
-      </View>
-      <Ionicons name="arrow-forward" size={22} color={C.redDark} />
-    </MotionPressable>
-  );
-}
-
 // Every place for this sport: added by people here first, then places that
 // take bookings, then the map.
 function usePlacesToPlay() {
@@ -19948,33 +19848,6 @@ function PlacesToPlay() {
   );
 }
 
-function OtherSports() {
-  const { sport, pickSport } = useContext(SportContext);
-  return (
-    <View style={ex.section}>
-      <AppText style={ex.sectionTitle}>Try another sport</AppText>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={ex.bleed} contentContainerStyle={ex.sportsRow}>
-        {SPORTS.filter((item) => item.key !== sport).map((item) => (
-          <MotionPressable key={item.key} onPress={() => pickSport?.(item.key)} style={ex.sportChip} accessibilityRole="button" accessibilityLabel={item.label}>
-            <SportIcon sport={item.key} size={28} color={C.redDark} />
-            <AppText style={ex.sportChipText} maxSize={16}>{item.label}</AppText>
-          </MotionPressable>
-        ))}
-      </ScrollView>
-    </View>
-  );
-}
-
-function ExploreMore({ game = true }) {
-  return (
-    <>
-      {game ? <MakeGameCard /> : null}
-      <PlacesToPlay />
-      <OtherSports />
-    </>
-  );
-}
-
 // ---- Make a game: three taps, then WhatsApp ----
 const GAME_TIMES = Array.from({ length: 33 }, (_, i) => `${String(5 + Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`);
 const GAME_PLAYERS = {
@@ -19992,6 +19865,7 @@ const gameMessage = (game, link) => {
 
 function GameMaker({ sport, start, close }) {
   useBackLayer(close);
+  const { me } = useContext(SportContext);
   const { known, items } = usePlacesToPlay();
   const info = sportInfo(sport);
   const days = nextDays(10);
@@ -20045,7 +19919,12 @@ function GameMaker({ sport, start, close }) {
         <MotionPressable
           disabled={!ready}
           style={[ex.waBtn, !ready && s.buttonDisabled]}
-          onPress={() => Linking.openURL(`https://wa.me/?text=${encodeURIComponent(gameMessage(game, link))}`).catch(() => {})}
+          onPress={() => {
+            me?.plan(game);
+            Linking.openURL(`https://wa.me/?text=${encodeURIComponent(gameMessage(game, link))}`).catch(() => {});
+            close();
+            toast("Sent. It is on your Home too.");
+          }}
           accessibilityRole="button"
         >
           <Ionicons name="logo-whatsapp" size={22} color={C.white} />
@@ -20055,6 +19934,7 @@ function GameMaker({ sport, start, close }) {
           disabled={!ready}
           style={[ex.copyBtn, !ready && s.buttonDisabled]}
           onPress={async () => {
+            me?.plan(game);
             await Clipboard.setStringAsync(gameMessage(game, link));
             setCopied(true);
           }}
@@ -20068,7 +19948,7 @@ function GameMaker({ sport, start, close }) {
 }
 
 // What a friend sees when they open the link. No account, no waiting.
-function GameInvite({ game, onExplore }) {
+function GameInvite({ game, onExplore, onYes }) {
   const info = sportInfo(game.sport);
   const over = isPast(game);
   const reply = `✅ I'm in! ${info.label}, ${dateForMessage(game.date)} ${game.time} at ${game.place}.`;
@@ -20095,7 +19975,10 @@ function GameInvite({ game, onExplore }) {
           {game.players ? row("people-outline", `${game.players} players needed`) : null}
           {Number.isFinite(game.latitude) ? <PlaceMap latitude={game.latitude} longitude={game.longitude} /> : null}
           {!over ? (
-            <MotionPressable style={ex.waBtn} onPress={() => Linking.openURL(`https://wa.me/?text=${encodeURIComponent(reply)}`).catch(() => {})} accessibilityRole="button">
+            <MotionPressable style={ex.waBtn} onPress={() => {
+              onYes?.(game);
+              Linking.openURL(`https://wa.me/?text=${encodeURIComponent(reply)}`).catch(() => {});
+            }} accessibilityRole="button">
               <Ionicons name="logo-whatsapp" size={22} color={C.white} />
               <AppText style={ex.waText}>I'm in</AppText>
             </MotionPressable>
@@ -20121,142 +20004,597 @@ function GameInvite({ game, onExplore }) {
   );
 }
 
-function ExploreHome({
-  mode,
-  team,
-  teams = [],
-  classes = [],
-  data,
-  notifications = [],
-  onNotifications,
-  onAddAppearance,
-  onToggleAvailability,
-  leagues = [],
-}) {
-  const { sport, place, openPlace, go, startTeam, mode: roleNow } = useContext(SportContext);
-  const { width } = useWindowDimensions();
-  const info = sportInfo(sport || DEFAULT_SPORT);
-  const known = place && !place.guess;
-  const area = known ? placeLabel(place) : "";
-  const near = area ? prioritizeByLocation(teams, area) : teams;
-  const sportClasses = classes.filter((item) => item.sport === info.key);
-  const played = Number(data?.appearances || 0);
-  const hero = {
-    None: {
-      photo: require("./assets/marketing/grassroots-match.jpg"),
-      title: "Who is the best team around you?",
-      primary: ["See rankings", () => go("Rankings")],
-      secondary: ["Start a team", startTeam],
-    },
-    Player: {
-      photo: require("./assets/marketing/grassroots-match.jpg"),
-      title: team ? `Ready for ${team.name}?` : "Find a team to play for",
-      primary: [team ? "Open my team" : "See teams", () => go("Teams")],
-      secondary: team ? ["Matches", () => go("Matches")] : ["Start a team", startTeam],
-    },
-    Coach: {
-      photo: require("./assets/marketing/grassroots-opportunity.jpg"),
-      title: "Start your team, then find a match",
-      primary: ["Create a team", () => go("Teams")],
-      secondary: null,
-    },
-    Referee: {
-      photo: require("./assets/marketing/grassroots-organisers.jpg"),
-      title: "Referee games near you",
-      primary: ["See requests", () => go("Appointments")],
-      secondary: onToggleAvailability
-        ? [data?.availability ? "Pause requests" : "Accept requests", onToggleAvailability]
-        : null,
-    },
-  }[roleNow || "None"] || {};
+// ---- Your own page in every sport: who you are, how you are doing, what is next ----
+const greeting = () => {
+  const hour = new Date().getHours();
+  return hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+};
+const callName = (name) => String(name || "").trim().split(/\s+/)[0] || "";
+const ordinal = (n) => `${n}${n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th"}`;
+const RESULT = { won: ["W", "Won", C.green], lost: ["L", "Lost", C.danger], draw: ["D", "Draw", C.muted] };
+
+function Avatar({ name, size = 52, color, onPress }) {
+  const Box = onPress ? Pressable : View;
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 32 }}>
-      <BrandHeader
-        title="HOME"
-        notificationCount={notifications.filter((item) => !item.read).length}
-        onNotifications={onNotifications}
-      />
-      <View style={ex.page}>
-      {roleNow ? <ModeSwitch /> : null}
-      <View style={ex.hero}>
-        <Image source={hero.photo} style={[ex.heroPhoto, !roleNow && { height: 116 }, width > 640 && { height: 260 }]} resizeMode="cover" accessible={false} />
-        <View style={ex.heroBody}>
-          <Pressable onPress={openPlace} style={ex.where} accessibilityRole="button" accessibilityLabel={known ? `Near ${place.city}. Change town` : "Set your town"} hitSlop={8}>
-            <Ionicons name="location" size={16} color={C.gold} />
-            <AppText style={ex.whereText} numberOfLines={1}>{known ? place.suburb ? `${place.suburb}, ${place.city}` : `${place.city}, ${place.country}` : "Set your town"}</AppText>
-            <Ionicons name="chevron-down" size={14} color={C.gold} />
-          </Pressable>
-          <AppText style={ex.heroTitle}>{hero.title}</AppText>
-          <View style={ex.heroActions}>
-            <MotionPressable style={ex.heroPrimary} onPress={hero.primary[1]} accessibilityRole="button">
-              <AppText style={ex.heroPrimaryText}>{hero.primary[0]}</AppText>
-            </MotionPressable>
-            {hero.secondary ? (
-              <Pressable style={ex.heroSecondary} onPress={hero.secondary[1]} accessibilityRole="button">
-                <AppText style={ex.heroSecondaryText}>{hero.secondary[0]}</AppText>
-              </Pressable>
-            ) : null}
+    <Box
+      {...(onPress ? { onPress, accessibilityRole: "button", accessibilityLabel: "Your page", hitSlop: 6 } : {})}
+      style={{ width: size, height: size, borderRadius: size / 2, alignItems: "center", justifyContent: "center", backgroundColor: color }}
+    >
+      {name ? (
+        <AppText style={{ color: C.white, fontFamily: F.black, fontSize: size * 0.4 }} maxSize={size * 0.4}>{initials(name)}</AppText>
+      ) : (
+        <Ionicons name="person" size={size * 0.46} color={C.white} />
+      )}
+    </Box>
+  );
+}
+
+function BottomSheet({ open, close, children }) {
+  if (!open) return null;
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={close}>
+      <KeyboardAvoidingView style={{ flex: 1, justifyContent: "flex-end" }} behavior={KEYBOARD_MOVES}>
+        <Pressable style={ex.sheetShade} onPress={close} accessibilityLabel="Close" />
+        <PullSheet close={close}>
+          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 14, paddingBottom: 6 }}>
+            {children}
+          </ScrollView>
+        </PullSheet>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+function NameSheet({ open, close }) {
+  const { me } = useContext(SportContext);
+  const [text, setText] = useState(me?.nick || "");
+  const save = () => {
+    if (!text.trim()) return;
+    me.setNick(text);
+    close();
+  };
+  return (
+    <BottomSheet open={open} close={close}>
+      <AppText style={my.sheetTitle}>What do people call you?</AppText>
+      <TextInput value={text} onChangeText={setText} onSubmitEditing={save} returnKeyType="done" autoFocus maxLength={24} style={my.input} placeholder="Your name" placeholderTextColor={C.muted} accessibilityLabel="Your name" />
+      <MotionPressable style={[my.gold, !text.trim() && s.buttonDisabled]} disabled={!text.trim()} onPress={save} accessibilityRole="button">
+        <AppText style={my.goldText}>Save</AppText>
+      </MotionPressable>
+    </BottomSheet>
+  );
+}
+
+// Three taps: how it went, against who, save.
+function AddGameSheet({ open, close, start }) {
+  const { me, sport } = useContext(SportContext);
+  return open ? <AddGameForm me={me} sport={sport} close={close} start={start} /> : null;
+}
+function AddGameForm({ me, sport, close, start }) {
+  const wins = countsWins(sport);
+  const [result, setResult] = useState("");
+  const [vs, setVs] = useState("");
+  const [score, setScore] = useState("");
+  const [goals, setGoals] = useState(0);
+  const [km, setKm] = useState("");
+  const days = Array.from({ length: 14 }, (_, i) => {
+    const date = new Date();
+    date.setDate(date.getDate() - i);
+    return dayKey(date);
+  });
+  const [date, setDate] = useState(start?.date && days.includes(start.date) ? start.date : days[0]);
+  const ready = !wins || Boolean(result);
+  const save = () => {
+    const game = {
+      sport, date, result: wins ? result : "",
+      vs: vs.trim().slice(0, 40), score: score.trim().slice(0, 24),
+      ...(goals ? { goals } : {}),
+      ...(Number(String(km).replace(",", ".")) > 0 ? { km: Math.min(200, Number(String(km).replace(",", "."))) } : {}),
+      ...(start?.place ? { place: start.place } : {}),
+    };
+    const saved = me.addGame(game, start?.id);
+    close();
+    toast(result === "won" ? "Well played. Added to your record." : "Added to your record.", { label: "Undo", run: () => me.removeGame(saved) });
+  };
+  const chip = (key, label, on, press) => (
+    <Pressable key={key} onPress={press} style={[ex.chip, on && ex.chipOn]} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on}>
+      <AppText style={[ex.chipText, on && ex.chipTextOn]} maxSize={17}>{label}</AppText>
+    </Pressable>
+  );
+  const strip = (children) => <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>{children}</ScrollView>;
+  const results = ["won", ...(canDraw(sport) ? ["draw"] : []), "lost"];
+  return (
+    <BottomSheet open close={close}>
+      <AppText style={my.sheetTitle}>{wins ? "How did it go?" : `Add a ${sessionWord(sport, 1)}`}</AppText>
+      {wins ? (
+        <View style={my.results}>
+          {results.map((key) => {
+            const on = result === key;
+            const [, label, color] = RESULT[key];
+            return (
+              <MotionPressable key={key} onPress={() => setResult(key)} style={[my.result, on && { backgroundColor: color, borderColor: color }]} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on} accessibilityLabel={label}>
+                <Ionicons name={key === "won" ? "trophy" : key === "lost" ? "trending-down" : "remove"} size={26} color={on ? C.white : color} />
+                <AppText style={[my.resultText, on && { color: C.white }]} maxSize={18}>{label}</AppText>
+              </MotionPressable>
+            );
+          })}
+        </View>
+      ) : null}
+      {wins ? (
+        <View style={{ flexDirection: "row", gap: 10 }}>
+          <TextInput value={vs} onChangeText={setVs} style={[my.input, { flex: 1.5 }]} placeholder="Against who?" placeholderTextColor={C.muted} maxLength={40} accessibilityLabel="Against who" />
+          <TextInput value={score} onChangeText={setScore} style={[my.input, { flex: 1 }]} placeholder={sport === "tennis" ? "6-4 6-3" : "Score"} placeholderTextColor={C.muted} maxLength={24} accessibilityLabel="Score" />
+        </View>
+      ) : null}
+      {sport === "athletics" ? (
+        <View style={{ gap: 8 }}>
+          <AppText style={my.ask}>How far?</AppText>
+          {strip(["3", "5", "8", "10", "21.1"].map((item) => chip(item, `${item} km`, km === item, () => setKm(km === item ? "" : item))))}
+          <TextInput value={km} onChangeText={setKm} style={my.input} keyboardType="decimal-pad" placeholder="Or type the km" placeholderTextColor={C.muted} maxLength={6} accessibilityLabel="Kilometres" />
+        </View>
+      ) : null}
+      {countsGoals(sport) ? (
+        <View style={my.stepRow}>
+          <AppText style={[my.ask, { flex: 1 }]}>Your goals</AppText>
+          <Pressable onPress={() => setGoals(Math.max(0, goals - 1))} style={my.step} accessibilityRole="button" accessibilityLabel="One less goal"><Ionicons name="remove" size={22} color={C.redDark} /></Pressable>
+          <AppText style={my.stepNumber}>{goals}</AppText>
+          <Pressable onPress={() => setGoals(Math.min(20, goals + 1))} style={my.step} accessibilityRole="button" accessibilityLabel="One more goal"><Ionicons name="add" size={22} color={C.redDark} /></Pressable>
+        </View>
+      ) : null}
+      {strip(days.map((day, i) => chip(day, i === 0 ? "Today" : i === 1 ? "Yesterday" : dayLabel(day, true), date === day, () => setDate(day))))}
+      <MotionPressable style={[my.gold, !ready && s.buttonDisabled]} disabled={!ready} onPress={save} accessibilityRole="button">
+        <AppText style={my.goldText}>{ready ? "Save" : "Choose how it went"}</AppText>
+      </MotionPressable>
+    </BottomSheet>
+  );
+}
+
+function FormDots({ last }) {
+  return (
+    <View style={my.dots} accessible accessibilityLabel={last.length ? `Last ${last.length}: ${last.map((game) => RESULT[game.result][1]).join(", ")}` : "No results yet"}>
+      {Array.from({ length: 5 }, (_, i) => {
+        const game = last[i];
+        return (
+          <View key={i} style={[my.dot, !game ? my.dotOpen : { backgroundColor: game.result === "won" ? C.gold : "rgba(255,255,255,0.22)" }]}>
+            {game ? <AppText style={[my.dotText, { color: game.result === "won" ? C.redDark : C.white }]} maxSize={14}>{RESULT[game.result][0]}</AppText> : null}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+// The big card. Your numbers, on the lines of your own sport.
+function RecordCard({ sport, team, teamPlace, action }) {
+  const { me } = useContext(SportContext);
+  const reducedMotion = useReducedMotionPreference();
+  const mine = recordFor(me?.journal, sport);
+  const stats = team?.stats || {};
+  const main = team ? Number(stats.matches || 0) : mine.played;
+  const small = team
+    ? [[stats.wins || 0, "won"], [stats.points || 0, "points"]]
+    : countsWins(sport)
+      ? [[mine.won, "won"], countsGoals(sport) ? [mine.goals, mine.goals === 1 ? "goal" : "goals"] : [mine.streak, "in a row"]]
+      : sport === "athletics" ? [[mine.km, "km"], [mine.weekRun, mine.weekRun === 1 ? "week" : "weeks"]] : [[mine.thisWeek, "this week"], [mine.weekRun, mine.weekRun === 1 ? "week" : "weeks"]];
+  const pop = useRef(new Animated.Value(1)).current;
+  const before = useRef(main);
+  useEffect(() => {
+    if (before.current !== main && !reducedMotion) {
+      pop.setValue(1.35);
+      Animated.spring(pop, { toValue: 1, speed: 10, bounciness: 14, useNativeDriver: Platform.OS !== "web" }).start();
+    }
+    before.current = main;
+  }, [main, pop, reducedMotion]);
+  return (
+    <View style={[my.card, { backgroundColor: sportColor(sport) }]}>
+      <CourtArt sport={sport} />
+      {team ? (
+        <View style={my.teamRow}>
+          <CrestPreview shape={team.crest?.shape || 0} color={team.crest?.color || C.red} label={team.crest?.label || initials(team.name)} small />
+          <View style={{ flex: 1 }}>
+            <AppText style={my.teamName} numberOfLines={1}>{team.name}</AppText>
+            {teamPlace ? <AppText style={my.cardSoft} numberOfLines={1}>{teamPlace}</AppText> : null}
           </View>
         </View>
+      ) : null}
+      <View style={my.numbers}>
+        <View style={{ flex: 1.25 }}>
+          <Animated.Text style={[my.big, { transform: [{ scale: pop }] }]} maxFontSizeMultiplier={1.1}>{main}</Animated.Text>
+          <AppText style={my.bigLabel} maxSize={17}>{team ? (main === 1 ? "match" : "matches") : sessionWord(sport, main)}</AppText>
+        </View>
+        {small.map(([value, label]) => (
+          <View key={label} style={{ flex: 1 }}>
+            <AppText style={my.mid} maxSize={38}>{value}</AppText>
+            <AppText style={my.cardSoft} maxSize={16}>{label}</AppText>
+          </View>
+        ))}
       </View>
+      {!team && countsWins(sport) ? <FormDots last={mine.last} /> : null}
+      {!main && !team ? <AppText style={my.start}>{countsWins(sport) ? "Your first game starts it all." : `Your first ${sessionWord(sport, 1)} starts it all.`}</AppText> : null}
+      {action ? (
+        <MotionPressable style={my.gold} onPress={action.press} accessibilityRole="button">
+          <Ionicons name={action.icon} size={21} color={C.redDark} />
+          <AppText style={my.goldText} maxSize={18}>{action.title}</AppText>
+        </MotionPressable>
+      ) : null}
+    </View>
+  );
+}
 
-      <RankingsPreview teams={teams} team={team} leagues={leagues} />
-      <MakeGameCard />
-      <View style={ex.section}>
-        <AppText style={ex.sectionTitle}>{known ? `${info.label} teams near ${place.city}` : `${info.label} teams`}</AppText>
-        {near.length ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={ex.bleed} contentContainerStyle={ex.sportsRow}>
-            {near.slice(0, 10).map((item) => (
-              <Pressable key={item.id} style={ex.teamCard} onPress={() => go("Teams")} accessibilityRole="button" accessibilityLabel={`${item.name}, ${item.area || ""}`}>
-                <CrestPreview shape={item.crest?.shape || 0} color={item.crest?.color || C.red} label={item.crest?.label || initials(item.name)} small />
-                <AppText style={ex.teamName} numberOfLines={1}>{item.name}</AppText>
-                <AppText style={ex.placeSub} numberOfLines={1}>{String(item.area || "").split(",")[0] || item.ageGroup || ""}</AppText>
-              </Pressable>
-            ))}
-          </ScrollView>
-        ) : (
-          <Pressable style={ex.firstCard} onPress={startTeam} accessibilityRole="button">
-            <View style={ex.firstIcon}><Ionicons name="flag" size={22} color={C.redDark} /></View>
-            <View style={{ flex: 1 }}>
-              <AppText style={ex.placeName}>Be the first team{known ? ` in ${place.city}` : ""}</AppText>
-              <AppText style={ex.placeSub}>Start it now and invite your friends.</AppText>
-            </View>
-            <Ionicons name="chevron-forward" size={20} color={C.muted} />
-          </Pressable>
-        )}
+function QuickRow({ items }) {
+  return (
+    <View style={my.quick}>
+      {items.filter(Boolean).map(([icon, label, press]) => (
+        <MotionPressable key={label} onPress={press} style={my.quickItem} accessibilityRole="button" accessibilityLabel={label}>
+          <View style={my.quickIcon}><Ionicons name={icon} size={25} color={C.redDark} /></View>
+          <AppText style={my.quickText} maxSize={15} numberOfLines={2}>{label}</AppText>
+        </MotionPressable>
+      ))}
+    </View>
+  );
+}
+
+// The next thing on your calendar, or the last one waiting for a result.
+function NextUp({ sport, teamMatch, meets = [], post, onAdd }) {
+  const { me, go } = useContext(SportContext);
+  const { next, ask } = plansFor(me?.journal, sport);
+  const block = (date, children, key) => {
+    const day = new Date(`${date}T12:00:00`);
+    return (
+      <View key={key} style={my.nextCard}>
+        <View style={[my.dateBox, { backgroundColor: sportColor(sport) }]}>
+          <AppText style={my.dateDay} maxSize={14}>{WEEK_DAYS[(day.getDay() + 6) % 7]}</AppText>
+          <AppText style={my.dateNumber} maxSize={26}>{day.getDate()}</AppText>
+        </View>
+        {children}
       </View>
-
-      <PlacesToPlay />
-      <View style={ex.section}>
-        <AppText style={ex.sectionTitle}>Learn with a coach</AppText>
-        <Pressable style={ex.placeRow} onPress={() => go("Coaches")} accessibilityRole="button">
-          <View style={ex.pin}><Ionicons name="ribbon-outline" size={20} color={C.redDark} /></View>
+    );
+  };
+  const rows = [];
+  if (ask)
+    rows.push(block(ask.date, (
+      <View style={{ flex: 1, gap: 8 }}>
+        <AppText style={my.rowTitle}>How did it go?</AppText>
+        <AppText style={my.rowSub} numberOfLines={1}>{ask.place}</AppText>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <Pressable style={my.pillDark} onPress={() => onAdd(ask)} accessibilityRole="button"><AppText style={my.pillDarkText} maxSize={16}>Add result</AppText></Pressable>
+          <Pressable style={my.pillSoft} onPress={() => me.unplan(ask.id)} accessibilityRole="button"><AppText style={my.pillSoftText} maxSize={16}>Not played</AppText></Pressable>
+        </View>
+      </View>
+    ), "ask"));
+  if (teamMatch)
+    rows.push(
+      <Pressable key="team" onPress={() => go("Matches")} accessibilityRole="button">
+        {block(teamMatch.matchDate, (
           <View style={{ flex: 1 }}>
-            <AppText style={ex.placeName}>{sportClasses.length ? `${sportClasses.length} ${info.label.toLowerCase()} ${sportClasses.length === 1 ? "class" : "classes"} open` : `${info.label} classes`}</AppText>
-            <AppText style={ex.placeSub}>{sportClasses.length ? "Join one, or teach your own" : "Do you coach? Post the first class"}</AppText>
+            <AppText style={my.rowTitle} numberOfLines={1}>{[teamMatch.homeTeamName, teamMatch.awayTeamName].filter(Boolean).join(" v ") || "Your next match"}</AppText>
+            <AppText style={my.rowSub} numberOfLines={1}>{[teamMatch.kickoff, teamMatch.venue].filter(Boolean).join(" · ")}</AppText>
+          </View>
+        ))}
+      </Pressable>,
+    );
+  if (next)
+    rows.push(block(next.date, (
+      <>
+        <View style={{ flex: 1 }}>
+          <AppText style={my.rowTitle} numberOfLines={2}>{next.place}</AppText>
+          <AppText style={my.rowSub} numberOfLines={1}>{[dayLabel(next.date).match(/^To/)?.input, next.time].filter(Boolean).join(", ")}</AppText>
+        </View>
+        <Pressable style={my.round} onPress={() => Linking.openURL(`https://wa.me/?text=${encodeURIComponent(gameMessage(next, gameLink(next)))}`).catch(() => {})} accessibilityRole="button" accessibilityLabel="Send to WhatsApp">
+          <Ionicons name="logo-whatsapp" size={22} color={C.green} />
+        </Pressable>
+        <Pressable style={my.round} accessibilityRole="button" accessibilityLabel="Remove this game" onPress={() => {
+          me.unplan(next.id);
+          toast("Game removed.", { label: "Undo", run: () => me.plan(next) });
+        }}>
+          <Ionicons name="close" size={21} color={C.muted} />
+        </Pressable>
+      </>
+    ), "next"));
+  const lines = [
+    ...(post ? [{ id: "post", icon: "megaphone-outline", title: "Your post is live", sub: [(post.days || []).join(", "), post.time].filter(Boolean).join(" · ") || "Players can ask you to play", go: "Partners" }] : []),
+    ...meets.map((item) => ({ id: item.id, icon: "repeat", title: item.title, sub: `${(item.when.days || []).join(", ")}${item.when.time ? ` · ${item.when.time}` : ""}`, go: item.go })),
+  ].slice(0, 3);
+  if (!rows.length && !lines.length) return null;
+  return (
+    <View style={my.section}>
+      <AppText style={my.title}>Next</AppText>
+      {rows}
+      {lines.map((item) => (
+        <Pressable key={item.id} style={my.nextCard} onPress={() => go(item.go)} accessibilityRole="button">
+          <View style={my.quickIconSmall}><Ionicons name={item.icon} size={22} color={C.redDark} /></View>
+          <View style={{ flex: 1 }}>
+            <AppText style={my.rowTitle} numberOfLines={1}>{item.title}</AppText>
+            <AppText style={my.rowSub} numberOfLines={1}>{item.sub}</AppText>
           </View>
           <Ionicons name="chevron-forward" size={20} color={C.muted} />
         </Pressable>
-        {roleNow === "Player" && onAddAppearance ? (
-          <Pressable style={ex.placeRow} onPress={onAddAppearance} accessibilityRole="button">
-            <View style={ex.pin}><Ionicons name="stats-chart-outline" size={20} color={C.redDark} /></View>
+      ))}
+    </View>
+  );
+}
+
+function NearTitle({ what, onAll }) {
+  const { place, openPlace } = useContext(SportContext);
+  const known = place && !place.guess;
+  return (
+    <View style={my.nearRow}>
+      <Pressable onPress={openPlace} style={my.nearPress} accessibilityRole="button" accessibilityLabel={known ? `${what} near ${place.city}. Change town` : "Set your town"}>
+        <AppText style={my.title}>{known ? `${what} near ${place.city}` : `${what} near you`}</AppText>
+        <Ionicons name="chevron-down" size={18} color={C.redDark} />
+      </Pressable>
+      {onAll ? <Pressable onPress={onAll} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>See all</AppText></Pressable> : null}
+    </View>
+  );
+}
+
+function PeopleNear({ kind, items, onAll, emptyTitle, emptyBody, onEmpty }) {
+  const { place, sport } = useContext(SportContext);
+  const town = place && !place.guess ? place.city.toLowerCase() : "";
+  const sorted = [...items].sort((a, b) => String(b.area || "").toLowerCase().includes(town) - String(a.area || "").toLowerCase().includes(town));
+  return (
+    <View style={my.section}>
+      <NearTitle what={kind} onAll={items.length > 3 ? onAll : null} />
+      <View style={my.list}>
+        {sorted.slice(0, 3).map((item, index) => (
+          <Pressable key={item.id} onPress={onAll} style={[my.person, index > 0 && my.personLine]} accessibilityRole="button">
+            {kind === "Players" ? <Avatar name={item.name} size={44} color={sportColor(sport)} /> : <View style={my.quickIconSmall}><SportIcon sport={sport} size={22} color={C.redDark} /></View>}
             <View style={{ flex: 1 }}>
-              <AppText style={ex.placeName}>Your playing record</AppText>
-              <AppText style={ex.placeSub}>{played ? `${played} matches · ${data.goals || 0} goals · ${data.assists || 0} assists` : "Add a match you played"}</AppText>
+              <AppText style={my.rowTitle} numberOfLines={1}>{item.name}</AppText>
+              <AppText style={my.rowSub} numberOfLines={1}>{[item.level || item.activity, (item.days || []).join(", "), item.time].filter(Boolean).join(" · ")}</AppText>
             </View>
-            <Ionicons name="add" size={22} color={C.red} />
+            <Ionicons name="chevron-forward" size={20} color={C.muted} />
+          </Pressable>
+        ))}
+        {!items.length ? (
+          <Pressable onPress={onEmpty} style={my.person} accessibilityRole="button">
+            <View style={my.quickIconSmall}><Ionicons name="add" size={24} color={C.redDark} /></View>
+            <View style={{ flex: 1 }}>
+              <AppText style={my.rowTitle}>{emptyTitle}</AppText>
+              <AppText style={my.rowSub}>{emptyBody}</AppText>
+            </View>
           </Pressable>
         ) : null}
       </View>
-      {!roleNow ? (
-        <View>
-          <View style={ex.section}><AppText style={ex.sectionTitle}>Take part</AppText></View>
-          <ModeSwitch />
+    </View>
+  );
+}
+
+function MyHome({ team, teamPlace, teamMatch, action, quick = [], meets, post, notice, notifications = [], onNotifications, children }) {
+  const { sport, openPicker, go, me, openPlaces, mode } = useContext(SportContext);
+  const [naming, setNaming] = useState(false);
+  const [adding, setAdding] = useState(null);
+  const unread = notifications.filter((item) => !item.read).length;
+  const info = sportInfo(sport || DEFAULT_SPORT);
+  const add = (start) => setAdding(start || {});
+  const role = mode === "Coach" ? "Coach" : mode === "Referee" ? "Referee" : "";
+  return (
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 28 }} style={{ backgroundColor: C.cream }}>
+      <View style={my.page}>
+        <View style={my.top}>
+          <Avatar name={me?.nick} color={sportColor(info.key)} onPress={() => (me?.nick ? go("More") : setNaming(true))} />
+          <Pressable style={{ flex: 1 }} onPress={() => setNaming(true)} accessibilityRole="button" accessibilityLabel={me?.nick ? `${me.nick}. Change your name` : "Add your name"}>
+            <AppText style={my.hello} maxSize={16} numberOfLines={1}>{role || greeting()}</AppText>
+            <AppText style={[my.name, !me?.nick && { color: C.red }]} maxSize={27} numberOfLines={1}>{callName(me?.nick) || "Your name?"}</AppText>
+          </Pressable>
+          <Pressable onPress={openPicker} style={my.sport} accessibilityRole="button" accessibilityLabel={`Sport: ${info.label}. Change sport`}>
+            <SportIcon sport={info.key} size={20} color={sportColor(info.key)} />
+            <AppText style={my.sportText} maxSize={15} numberOfLines={1}>{info.label}</AppText>
+            <Ionicons name="chevron-down" size={14} color={C.muted} />
+          </Pressable>
+          {unread && onNotifications ? (
+            <Pressable onPress={onNotifications} style={my.bell} accessibilityRole="button" accessibilityLabel={`${unread} unread notifications`}>
+              <Ionicons name="notifications" size={22} color={C.redDark} />
+              <View style={my.bellDot}><AppText style={my.bellText} maxSize={11}>{unread > 9 ? "9+" : unread}</AppText></View>
+            </Pressable>
+          ) : null}
         </View>
-      ) : null}
-      <OtherSports />
+        {notice}
+        <RecordCard sport={info.key} team={team} teamPlace={teamPlace} action={action} />
+        <QuickRow items={[...quick, ["add-circle-outline", countsWins(info.key) ? "Add a result" : `Add a ${sessionWord(info.key, 1)}`, () => add()], ["location-outline", info.kind === "partner" ? "Courts" : "Places", openPlaces]].slice(0, 4)} />
+        <NextUp sport={info.key} teamMatch={teamMatch} meets={meets} post={post} onAdd={add} />
+        {children}
+        {me?.guest ? (
+          <Pressable onPress={me.join} style={my.keep} accessibilityRole="button">
+            <Ionicons name="shield-checkmark-outline" size={20} color={C.muted} />
+            <AppText style={my.keepText}>Never lose your record.</AppText>
+            <AppText style={ex.linkText}>Join free</AppText>
+          </Pressable>
+        ) : null}
       </View>
+      <NameSheet key={`name-${naming}`} open={naming} close={() => setNaming(false)} />
+      <AddGameSheet open={Boolean(adding)} start={adding} close={() => setAdding(null)} />
     </ScrollView>
+  );
+}
+
+// The top of the Me tab: you, your sports, your games.
+function MeTop() {
+  const { sport, me, pickSport } = useContext(SportContext);
+  const [naming, setNaming] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [all, setAll] = useState(false);
+  const info = sportInfo(sport || DEFAULT_SPORT);
+  const record = recordFor(me?.journal, info.key);
+  const played = SPORTS.map((item) => ({ ...item, played: recordFor(me?.journal, item.key).played })).filter((item) => item.played || item.key === info.key);
+  const shown = record.list.slice(0, all ? 100 : 4);
+  return (
+    <View style={my.page}>
+      <View style={my.meTop}>
+        <Avatar name={me?.nick} size={76} color={sportColor(info.key)} onPress={() => setNaming(true)} />
+        <View style={{ flex: 1 }}>
+          <AppText style={my.meName} numberOfLines={2} maxSize={32}>{me?.nick || "Your name"}</AppText>
+          <Pressable onPress={() => setNaming(true)} style={my.edit} accessibilityRole="button"><AppText style={ex.linkText}>{me?.nick ? "Change name" : "Add your name"}</AppText></Pressable>
+        </View>
+      </View>
+      {me?.guest ? (
+        <MotionPressable style={my.gold} onPress={me.join} accessibilityRole="button">
+          <Ionicons name="person-add" size={20} color={C.redDark} />
+          <AppText style={my.goldText} maxSize={18}>Join free to keep this</AppText>
+        </MotionPressable>
+      ) : null}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={my.bleed} contentContainerStyle={my.sports}>
+        {played.map((item) => {
+          const on = item.key === info.key;
+          return (
+            <MotionPressable key={item.key} onPress={() => (on ? null : pickSport?.(item.key))} style={[my.sportCard, on && { backgroundColor: sportColor(item.key), borderColor: sportColor(item.key) }]} accessibilityRole="button" accessibilityLabel={`${item.label}, ${item.played} ${sessionWord(item.key, item.played)}`}>
+              <SportIcon sport={item.key} size={24} color={on ? C.white : sportColor(item.key)} />
+              <AppText style={[my.sportNumber, on && { color: C.white }]} maxSize={30}>{item.played}</AppText>
+              <AppText style={[my.rowSub, on && { color: C.white }]} maxSize={15}>{item.label}</AppText>
+            </MotionPressable>
+          );
+        })}
+      </ScrollView>
+      <View style={my.nearRow}>
+        <AppText style={[my.title, { flex: 1 }]}>My {info.label.toLowerCase()}</AppText>
+        <Pressable onPress={() => setAdding(true)} style={my.pillDark} accessibilityRole="button"><Ionicons name="add" size={18} color={C.white} /><AppText style={my.pillDarkText} maxSize={16}>Add</AppText></Pressable>
+      </View>
+      <View style={my.list}>
+        {shown.map((game, index) => (
+          <View key={game.id} style={[my.person, index > 0 && my.personLine]}>
+            <View style={[my.badge, { backgroundColor: game.result ? RESULT[game.result][2] : sportColor(info.key) }]}>
+              {game.result ? <AppText style={my.badgeText} maxSize={16}>{RESULT[game.result][0]}</AppText> : <Ionicons name="checkmark" size={19} color={C.white} />}
+            </View>
+            <View style={{ flex: 1 }}>
+              <AppText style={my.rowTitle} numberOfLines={1}>{[game.vs ? `v ${game.vs}` : game.result ? RESULT[game.result][1] : game.km ? `${game.km} km` : "Done", game.score].filter(Boolean).join("  ")}</AppText>
+              <AppText style={my.rowSub} numberOfLines={1}>{[dateForMessage(game.date), game.goals ? `${game.goals} ${game.goals === 1 ? "goal" : "goals"}` : "", game.place].filter(Boolean).join(" · ")}</AppText>
+            </View>
+            <Pressable style={my.round} accessibilityRole="button" accessibilityLabel="Remove this game" onPress={() => {
+              me.removeGame(game.id);
+              toast("Removed from your record.", { label: "Undo", run: () => me.addGame(game) });
+            }}><Ionicons name="close" size={20} color={C.muted} /></Pressable>
+          </View>
+        ))}
+        {!shown.length ? <AppText style={[my.rowSub, { padding: 18 }]}>Nothing here yet. Add the last {sessionWord(info.key, 1)} you {countsWins(info.key) ? "played" : "did"}.</AppText> : null}
+      </View>
+      {record.list.length > 4 ? <Pressable onPress={() => setAll(!all)} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>{all ? "Show fewer" : `See all ${record.list.length}`}</AppText></Pressable> : null}
+      <NameSheet key={`name-${naming}`} open={naming} close={() => setNaming(false)} />
+      <AddGameSheet open={adding} close={() => setAdding(false)} />
+    </View>
+  );
+}
+
+function PlacesScreen({ close }) {
+  useBackLayer(close);
+  const { sport } = useContext(SportContext);
+  return (
+    <SafeAreaView style={[s.safe, { backgroundColor: C.cream }]}>
+      <View style={ex.countryTop}>
+        <Pressable onPress={close} style={ex.linkBtn} accessibilityRole="button" accessibilityLabel="Back"><Ionicons name="arrow-back" size={25} color={C.ink} /></Pressable>
+        <SportIcon sport={sport} size={24} color={C.redDark} />
+        <AppText style={ex.sheetTitle}>Where to play</AppText>
+      </View>
+      <ScrollView contentContainerStyle={{ paddingBottom: 32 }}><View style={ex.page}><PlacesToPlay /></View></ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const my = StyleSheet.create({
+  page: { width: "100%", maxWidth: 640, alignSelf: "center", paddingHorizontal: 16 },
+  top: { flexDirection: "row", alignItems: "center", gap: 11, paddingTop: 16, paddingBottom: 18 },
+  hello: { fontSize: 14, fontFamily: F.medium, color: C.muted },
+  name: { fontSize: 25, lineHeight: 31, fontFamily: F.black, color: C.redDark, letterSpacing: -0.6 },
+  sport: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: 12, borderRadius: 22, backgroundColor: C.white, borderWidth: 1, borderColor: C.line },
+  sportText: { fontSize: 14, fontFamily: F.bold, color: C.ink },
+  bell: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
+  bellDot: { position: "absolute", top: 3, right: 2, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, alignItems: "center", justifyContent: "center", backgroundColor: C.you },
+  bellText: { color: C.white, fontSize: 11, fontFamily: F.black },
+  card: { borderRadius: 30, borderCurve: "continuous", padding: 20, gap: 16, overflow: "hidden" },
+  teamRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  teamName: { color: C.white, fontSize: 20, fontFamily: F.black, letterSpacing: -0.4 },
+  numbers: { flexDirection: "row", alignItems: "flex-end", gap: 10 },
+  big: { color: C.white, fontFamily: F.score, fontSize: 92, lineHeight: 92, letterSpacing: -2, transformOrigin: "left bottom" },
+  bigLabel: { color: C.white, fontSize: 16, fontFamily: F.bold },
+  mid: { color: C.white, fontSize: 36, lineHeight: 42, fontFamily: F.score },
+  cardSoft: { color: "rgba(255,255,255,0.88)", fontSize: 14, fontFamily: F.semibold },
+  start: { color: C.white, fontSize: 16, fontFamily: F.semibold },
+  dots: { flexDirection: "row", gap: 8 },
+  dot: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+  dotOpen: { borderWidth: 2, borderColor: "rgba(255,255,255,0.45)", borderStyle: "dashed" },
+  dotText: { fontSize: 14, fontFamily: F.black },
+  gold: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 9, minHeight: 56, paddingHorizontal: 18, borderRadius: 28, backgroundColor: C.gold },
+  goldText: { color: C.redDark, fontSize: 17, fontFamily: F.black },
+  quick: { flexDirection: "row", justifyContent: "space-around", marginTop: 20 },
+  quickItem: { flex: 1, alignItems: "center", gap: 8, paddingHorizontal: 2 },
+  quickIcon: { width: 60, height: 60, borderRadius: 30, alignItems: "center", justifyContent: "center", backgroundColor: C.white, borderWidth: 1, borderColor: C.line },
+  quickIconSmall: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: "#EEF2FB" },
+  quickText: { fontSize: 14, fontFamily: F.semibold, color: C.ink, textAlign: "center" },
+  section: { marginTop: 26, gap: 10 },
+  title: { fontSize: 20, fontFamily: F.black, color: C.redDark, letterSpacing: -0.4, flexShrink: 1 },
+  nearRow: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 },
+  nearPress: { flex: 1, flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44 },
+  list: { borderRadius: 24, borderCurve: "continuous", backgroundColor: C.white, borderWidth: 1, borderColor: C.line, overflow: "hidden" },
+  person: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 72, paddingHorizontal: 14, paddingVertical: 10 },
+  personLine: { borderTopWidth: 1, borderTopColor: "#ECE8DD" },
+  rowTitle: { fontSize: 16, fontFamily: F.bold, color: C.ink },
+  rowSub: { fontSize: 14, fontFamily: F.medium, color: C.muted, marginTop: 1 },
+  nextCard: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 76, padding: 12, borderRadius: 24, borderCurve: "continuous", backgroundColor: C.white, borderWidth: 1, borderColor: C.line },
+  dateBox: { width: 54, height: 58, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+  dateDay: { color: C.white, fontSize: 14, fontFamily: F.semibold },
+  dateNumber: { color: C.white, fontSize: 26, lineHeight: 28, fontFamily: F.score },
+  round: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
+  pillDark: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: C.redDark, justifyContent: "center" },
+  pillDarkText: { color: C.white, fontSize: 15, fontFamily: F.bold },
+  pillSoft: { minHeight: 44, paddingHorizontal: 14, borderRadius: 22, justifyContent: "center", backgroundColor: "#EEF2FB" },
+  pillSoftText: { color: C.redDark, fontSize: 15, fontFamily: F.bold },
+  keep: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, minHeight: 48, marginTop: 24, justifyContent: "center" },
+  keepText: { fontSize: 14, fontFamily: F.medium, color: C.muted },
+  sheetTitle: { fontSize: 24, fontFamily: F.black, color: C.redDark, letterSpacing: -0.5 },
+  ask: { fontSize: 16, fontFamily: F.bold, color: C.ink },
+  input: { minHeight: 54, minWidth: 0, paddingHorizontal: 16, borderRadius: 18, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.white, fontSize: 17, fontFamily: F.semibold, color: C.ink },
+  results: { flexDirection: "row", gap: 10 },
+  result: { flex: 1, minHeight: 88, borderRadius: 22, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.white, alignItems: "center", justifyContent: "center", gap: 6 },
+  resultText: { fontSize: 17, fontFamily: F.black, color: C.ink },
+  stepRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  step: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center", backgroundColor: "#EEF2FB" },
+  stepNumber: { minWidth: 34, textAlign: "center", fontSize: 28, fontFamily: F.score, color: C.ink },
+  meTop: { flexDirection: "row", alignItems: "center", gap: 16, paddingTop: 22, paddingBottom: 18 },
+  meName: { fontSize: 29, lineHeight: 34, fontFamily: F.black, color: C.redDark, letterSpacing: -0.8 },
+  edit: { minHeight: 36, justifyContent: "center", alignSelf: "flex-start" },
+  bleed: { marginHorizontal: -16, marginTop: 16, marginBottom: 12 },
+  sports: { gap: 10, paddingHorizontal: 16 },
+  sportCard: { minWidth: 104, padding: 14, borderRadius: 22, borderCurve: "continuous", backgroundColor: C.white, borderWidth: 1, borderColor: C.line },
+  sportNumber: { fontSize: 30, lineHeight: 36, fontFamily: F.score, color: C.ink, marginTop: 6 },
+  badge: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center" },
+  badgeText: { color: C.white, fontSize: 16, fontFamily: F.black },
+});
+
+// Team sports: a player, a coach, a referee, or someone still looking.
+function ExploreHome({ team, teams = [], leagues = [], data, notifications = [], onNotifications, onToggleAvailability, onFindTeam, onPostDate, matches = [] }) {
+  const { sport, go, startTeam, makeGame, mode, place } = useContext(SportContext);
+  const coaching = mode === "Coach" && team;
+  const today = dayKey(new Date());
+  const teamMatch = team
+    ? matches.filter((item) => item.participantTeamIds?.includes(team.id) && item.status === "confirmed" && item.matchDate >= today).sort((x, y) => `${x.matchDate}${x.kickoff}`.localeCompare(`${y.matchDate}${y.kickoff}`))[0]
+    : null;
+  const local = place && !place.guess ? teams.filter((item) => inTown(item.area, place)) : teams;
+  const table = rankTeams(local.length ? local : teams, (item) => item.stats);
+  const spot = team ? table.findIndex((entry) => entry.team.id === team.id) : -1;
+  const action =
+    mode === "Referee"
+      ? { title: "See requests", icon: "flag", press: () => go("Appointments") }
+      : coaching
+        ? { title: "Find a team to play", icon: "search", press: onFindTeam || (() => go("Teams")) }
+        : mode === "Coach"
+          ? { title: "Create your team", icon: "add", press: () => go("Teams") }
+          : { title: "Make a game", icon: "flash", press: () => makeGame(null) };
+  const quick =
+    mode === "Referee"
+      ? [onToggleAvailability && [data?.availability ? "pause-outline" : "play-outline", data?.availability ? "Pause requests" : "Accept requests", onToggleAvailability]]
+      : coaching
+        ? [onPostDate && ["calendar-outline", "Post a free date", onPostDate], ["flash-outline", "Make a game", () => makeGame(null)]]
+        : [team || mode === "Coach" ? ["flash-outline", mode === "Coach" ? "Make a game" : "My team", () => (mode === "Coach" ? makeGame(null) : go("Teams"))] : ["shield-outline", "Start a team", startTeam], ["ribbon-outline", "Coaches", () => go("Coaches")]];
+  return (
+    <MyHome
+      team={coaching ? team : null}
+      teamPlace={spot >= 0 && Number(team.stats?.matches) ? `${ordinal(spot + 1)} of ${table.length} in the table` : String(team?.area || "").split(",")[0]}
+      teamMatch={teamMatch}
+      action={action}
+      quick={quick.filter(Boolean)}
+      notifications={notifications}
+      onNotifications={onNotifications}
+    >
+      <RankingsPreview teams={teams} team={team} leagues={leagues} />
+    </MyHome>
   );
 }
 
@@ -20394,21 +20732,6 @@ const wl = StyleSheet.create({
   foot: { ...row, flexWrap: "wrap", justifyContent: "center", gap: 18, padding: 22 },
 });
 
-function SportsEntryCard({ sport, onPress }) {
-  const facet = useContext(SportContext);
-  const info = sportInfo(sport || facet.sport || DEFAULT_SPORT);
-  return (
-    <MotionPressable style={tr.homeTrainCard} onPress={onPress} accessibilityRole="button" accessibilityLabel={`${info.label} coaches and classes`}>
-      <View style={tr.homeTrainIcon}><Ionicons name="ribbon-outline" size={24} color={C.redDark} /></View>
-      <View style={{ flex: 1 }}>
-        <AppText style={tr.homeTrainTitle}>{info.label} coaches and classes</AppText>
-        <AppText style={tr.homeTrainBody}>Join a group class near you, or register free if you coach.</AppText>
-      </View>
-      <Ionicons name="chevron-forward" size={22} color={C.red} />
-    </MotionPressable>
-  );
-}
-
 // One sport's own pages: Home, Partners (tennis), Groups (running etc.), Coaches.
 function SportFacet({
   section,
@@ -20443,6 +20766,7 @@ function SportFacet({
   publicProfiles = [],
   notifications = [],
 }) {
+  const explore = useContext(SportContext);
   const [form, setForm] = useState(null);
   const [coachView, setCoachView] = useState("classes");
   const [notice, setNotice] = useState("");
@@ -20477,7 +20801,7 @@ function SportFacet({
   ];
   const header = (
     <BrandHeader
-      title={section.toUpperCase()}
+      title={section === "Partners" ? "PLAYERS" : section.toUpperCase()}
       notificationCount={notifications.filter((item) => !item.read).length}
     />
   );
@@ -20504,58 +20828,25 @@ function SportFacet({
 
   let body = null;
   if (section === "Home") {
-    const count = info.kind === "partner" ? sportPartners.length : sportGroups.length;
-    body = (
-      <>
-        <View style={tr.facetHero}>
-          <View style={tr.facetHeroIcon}><SportIcon sport={sport} size={34} color={C.redDark} /></View>
-          <AppText style={tr.heroTitle}>
-            {info.kind === "partner"
-              ? count ? `${count} ${count === 1 ? "player wants" : "players want"} a game` : "Be the first to find a partner"
-              : count ? `${count} ${info.label.toLowerCase()} ${count === 1 ? "group" : "groups"} near you` : `Start the first ${info.label.toLowerCase()} group`}
-          </AppText>
-          <AppText style={tr.heroBody}>{KIND_INFO[info.kind].sub}.</AppText>
-          <View style={tr.heroActions}>
-            <MotionPressable style={tr.heroPrimary} onPress={primary.action} accessibilityRole="button">
-              <Ionicons name={primary.icon} size={20} color={C.redDark} />
-              <AppText style={tr.heroPrimaryText}>{primary.title}</AppText>
-            </MotionPressable>
-            <MotionPressable style={tr.heroSecondary} onPress={() => onGoTo(info.kind === "partner" ? "Partners" : "Groups")} accessibilityRole="button">
-              <AppText style={tr.heroSecondaryText}>{info.kind === "partner" ? "See players" : "See groups"}</AppText>
-              <Ionicons name="arrow-forward" size={18} color="white" />
-            </MotionPressable>
-          </View>
-        </View>
-        {noticeBox}
-        {errorBox}
-        {mine.length ? (
-          <View style={tr.section}>
-            <AppText style={tr.sectionTitle}>You are in</AppText>
-            {mine.map((item) => (
-              <Pressable key={item.id} style={tr.rowLink} onPress={() => onGoTo(item.go)} accessibilityRole="button">
-                <SportIcon sport={sport} size={20} color={C.red} />
-                <View style={{ flex: 1 }}>
-                  <AppText style={tr.rowLinkTitle} numberOfLines={1}>{item.title}</AppText>
-                  <AppText style={tr.rowLinkSub} numberOfLines={1}>{(item.when.days || []).join(", ")}{item.when.time ? ` · ${item.when.time}` : ""}</AppText>
-                </View>
-                <Ionicons name="chevron-forward" size={20} color={C.muted} />
-              </Pressable>
-            ))}
-          </View>
-        ) : null}
-        <View style={tr.section}>
-          <AppText style={tr.sectionTitle}>Learn with a coach</AppText>
-          <Pressable style={tr.rowLink} onPress={() => onGoTo("Coaches")} accessibilityRole="button">
-            <Ionicons name="ribbon-outline" size={20} color={C.red} />
-            <View style={{ flex: 1 }}>
-              <AppText style={tr.rowLinkTitle}>{sportClasses.length ? `${sportClasses.length} ${sportClasses.length === 1 ? "class" : "classes"} · ${sportCoaches.length} ${sportCoaches.length === 1 ? "coach" : "coaches"}` : "No classes yet"}</AppText>
-              <AppText style={tr.rowLinkSub}>{coachesThis ? "Post a class for your students" : "Group classes near you"}</AppText>
-            </View>
-            <Ionicons name="chevron-forward" size={20} color={C.muted} />
-          </Pressable>
-        </View>
-        <ExploreMore />
-      </>
+    const partner = info.kind === "partner";
+    return (
+      <MyHome
+        action={partner
+          ? { title: myPartnerPost ? "Change your post" : "I want to play", icon: myPartnerPost ? "create" : "hand-right", press: primary.action }
+          : { title: "Join a group", icon: "people", press: () => onGoTo("Groups") }}
+        quick={[["flash-outline", partner ? "Invite a friend" : "Invite friends", () => explore.makeGame(null)]]}
+        meets={mine}
+        post={myPartnerPost}
+        notifications={notifications}
+        notice={<>{noticeBox}{errorBox}</>}
+      >
+        {spinner}
+        {partner ? (
+          <PeopleNear kind="Players" items={sportPartners.filter((item) => item.ownerId !== currentUid)} onAll={() => onGoTo("Partners")} emptyTitle="Be the first" emptyBody="Post that you want to play" onEmpty={primary.action} />
+        ) : (
+          <PeopleNear kind="Groups" items={sportGroups} onAll={() => onGoTo("Groups")} emptyTitle={`Start the first ${info.label.toLowerCase()} group`} emptyBody="Pick a place, days and time" onEmpty={primary.action} />
+        )}
+      </MyHome>
     );
   } else if (section === "Partners") {
     body = (
@@ -21115,16 +21406,7 @@ const s = StyleSheet.create({
   whatsAppButtonText: { color: C.white, fontSize: 15, fontFamily: F.bold },
   safe: { flex: 1, backgroundColor: C.cream },
   screenStage: { flex: 1 },
-  header: {
-    minHeight: 76,
-    paddingHorizontal: 16,
-    backgroundColor: C.shell,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: C.shellLine,
-  },
+  header: { minHeight: 80, paddingHorizontal: 16, paddingTop: 6, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: C.cream },
   brandMark: { width: 42, height: 42, borderRadius: 10 },
   cinematicMarkImage: { width: 46, height: 46, borderRadius: 11 },
   friendliesMark: {
@@ -21138,12 +21420,7 @@ const s = StyleSheet.create({
     justifyContent: "center",
   },
   friendliesMarkText: { color: C.white, fontSize: 22, fontFamily: F.black },
-  brandHeaderTitle: {
-    color: C.white,
-    fontSize: 18,
-    fontFamily: F.black,
-    letterSpacing: -0.35,
-  },
+  brandHeaderTitle: { color: C.redDark, fontSize: 28, lineHeight: 34, fontFamily: F.black, letterSpacing: -0.8 },
   sportSwitch: {
     flexDirection: "row",
     alignItems: "center",
@@ -21152,7 +21429,7 @@ const s = StyleSheet.create({
     marginTop: 2,
     paddingVertical: 2,
   },
-  sportSwitchText: { color: C.gold, fontSize: 14, fontFamily: F.bold },
+  sportSwitchText: { color: C.ink, fontSize: 14, fontFamily: F.bold },
   brandHeaderSub: {
     color: "#B1B8C8",
     fontSize: 12,
@@ -21340,22 +21617,6 @@ const s = StyleSheet.create({
   navText: { fontSize: 12, color: C.shellMuted, fontFamily: F.semibold },
   navTextActive: { color: C.gold },
   homeNavText: { color: C.gold, fontSize: 11, fontFamily: F.bold },
-  guestBar: {
-    minHeight: 42,
-    paddingHorizontal: 16,
-    backgroundColor: C.redDark,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  guestBarIdentity: { flexDirection: "row", alignItems: "center", gap: 7 },
-  guestBarText: { color: C.white, fontSize: 12, fontFamily: F.semibold },
-  guestBarButton: {
-    minHeight: 34,
-    justifyContent: "center",
-    paddingHorizontal: 11,
-  },
-  guestBarButtonText: { color: C.gold, fontSize: 12, fontFamily: F.bold },
   accountRoleBar: {
     minHeight: 56,
     backgroundColor: C.white,
