@@ -27,6 +27,7 @@ import createIconSet from "@expo/vector-icons/createIconSet";
 import { Asset } from "expo-asset";
 import { useFonts } from "expo-font";
 import AsyncStorage from "./services/storage";
+import { forgetPush, keepPush, onPushOpen, pushState, restPush, turnOffPush, turnOnPush } from "./services/push";
 import BrandOpening from "./components/BrandOpening";
 import * as ImagePicker from "expo-image-picker";
 import * as Clipboard from "expo-clipboard";
@@ -77,6 +78,7 @@ import {
   addAccountRole,
   createAccount,
   deleteAccount,
+  sendPasswordLink,
   signInWithProvider,
   createGuestSession,
   getCurrentSession,
@@ -427,6 +429,7 @@ const PRIVACY_SECTIONS = [
       "Account information may include your name, phone number or email address, authentication details and selected roles.",
       "Sports information may include the games and sessions you write down for yourself, which only you can see, and a team, position, age group, availability, area, venue, fixtures, results, statistics, photographs, video, referee information and profile details you choose to provide.",
       "Service information may include messages, reports, confirmations, device or browser information, approximate usage events and information stored on your device. Precise device location is requested only when a feature needs it and your device grants permission.",
+      "If you turn on phone alerts, we keep the alert address your browser gives us, so we can reach that phone. It is removed when you turn alerts off, sign out or delete your account.",
     ],
   },
   {
@@ -13061,14 +13064,6 @@ const ENTRY_ROLES = [
   ["Player", "football-outline"],
   ["Referee", "flag-outline"],
 ];
-// At sign-up people can also say they train others. A trainer account is a
-// Player account that opens straight on the Train tab to register as a coach.
-const SIGNUP_ROLES = [
-  ...ENTRY_ROLES,
-  ["Trainer", "barbell-outline"],
-  ["Tennis, running & more", "tennisball-outline"],
-];
-const OTHER_SPORTS_ROLE = "Tennis, running & more";
 // Sponsor and Scout roles were retired (Nov 2026). Old saved sessions fall back to Player.
 const RETIRED_ROLES = ["Sponsor", "Scout"];
 
@@ -13081,8 +13076,15 @@ function AuthGateway({
 }) {
   const { width } = useWindowDimensions();
   const cinematicWide = width >= 900;
-  const [mode, setMode] = useState(canClose ? "signup" : "welcome");
-  const [role, setRole] = useState("Player");
+  // One door for everyone: number, password, one button. Only when nothing
+  // matches do we ask the one question that matters: are you new?
+  const first = canClose ? "enter" : "welcome";
+  const [mode, setMode] = useState(first); // welcome > enter > unsure > name
+  const back = () => {
+    setError("");
+    if (mode === "enter") return canClose ? onClose() : setMode("welcome");
+    setMode("enter");
+  };
   const [contactMethod, setContactMethod] = useState("phone");
   const [name, setName] = useDraftState("signup", "name", "");
   const [email, setEmail] = useDraftState("signup", "email", "");
@@ -13091,7 +13093,7 @@ function AuthGateway({
   const [choosingCountry, setChoosingCountry] = useState(false);
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  useBackLayer(canClose ? onClose : mode !== "welcome" ? () => setMode("welcome") : null);
+  useBackLayer(mode !== "welcome" ? back : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const setAuthError = (message) => setError(message);
@@ -13099,95 +13101,76 @@ function AuthGateway({
   useEffect(() => {
     appleSignInAvailable().then(setAppleReady).catch(() => {});
   }, []);
-  const accountRole =
-    role === "Trainer" || role === OTHER_SPORTS_ROLE ? "Player" : role;
-  const intent =
-    role === "Trainer"
-      ? { intent: "trainer" }
-      : role === OTHER_SPORTS_ROLE
-        ? { intent: "sports" }
-        : undefined;
   const socialSignIn = async (kind) => {
     setError("");
-    if (mode === "signup" && !role)
-      return setAuthError("Choose how you are joining first.");
     setBusy(true);
     try {
-      const session = await signInWithProvider(kind, accountRole || "Player");
-      if (session) onAuthenticated(session, intent);
+      const session = await signInWithProvider(kind, "Player");
+      if (session) onAuthenticated(session);
     } catch (problem) {
-      setAuthError(plainError(problem) || "Sign-in did not finish. Try again.");
+      setAuthError(plainError(problem) || "That did not finish. Try again.");
     } finally {
       setBusy(false);
     }
   };
+  const byPhone = contactMethod === "phone";
+  const fullPhone = byPhone ? normalizePhone(phoneNumber, phoneCountry) : "";
+  const known = byPhone ? `${phoneCountry} ${phoneNumber.trim()}` : email.trim();
 
-  const submit = async () => {
+  const enter = async () => {
     setError("");
-    if (contactMethod === "email" && (!email.trim() || !email.includes("@")))
+    if (!byPhone && !/^\S+@\S+\.\S+$/.test(email.trim()))
       return setAuthError("Enter a valid email address.");
-    const fullPhone =
-      contactMethod === "phone" ? normalizePhone(phoneNumber, phoneCountry) : "";
-    if (contactMethod === "phone" && !fullPhone)
+    if (byPhone && !fullPhone)
       return setAuthError(
         `That number does not look right for ${countryName(phoneCountry)}. Check the number and the country.`,
       );
-    if (mode === "signup" && name.trim().length < 2)
-      return setAuthError("Enter your name.");
-    if (mode === "signup" && !role)
-      return setAuthError("Choose how you are joining.");
     if (password.length < 8)
       return setAuthError("Your password must be at least 8 characters.");
     setBusy(true);
     try {
-      const session =
-        mode === "signup"
-          ? await createAccount({
-              name,
-              email: contactMethod === "email" ? email : "",
-              phoneNumber: fullPhone,
-              password,
-              role: accountRole,
-            })
-          : await signIn({
-              identifier: contactMethod === "phone" ? fullPhone : email,
-              password,
-            });
-      onAuthenticated(session, mode === "signup" ? intent : undefined);
-    } catch (submitError) {
-      setAuthError(submitError.message || "We couldn't complete that. Try again.");
+      onAuthenticated(await signIn({ identifier: byPhone ? fullPhone : email, password }));
+    } catch (problem) {
+      if (problem.noMatch) setMode("unsure");
+      else setAuthError(problem.message || "We couldn't complete that. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const join = async () => {
+    setError("");
+    if (name.trim().length < 2) return setAuthError("Enter your name.");
+    setBusy(true);
+    try {
+      onAuthenticated(
+        await createAccount({ name, email: byPhone ? "" : email, phoneNumber: fullPhone, password, role: "Player" }),
+      );
+    } catch (problem) {
+      if (problem.taken) {
+        setPassword("");
+        setShowPassword(true);
+        setMode("enter");
+        setAuthError("You have been here before, but that password is not right. Try another one.");
+      } else setAuthError(problem.message || "We couldn't complete that. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const sendLink = async () => {
+    setError("");
+    setBusy(true);
+    try {
+      await sendPasswordLink(email);
+      setPassword("");
+      setMode("enter");
+      toast("If that email has an account, a link is on its way. Check spam too.");
+    } catch (problem) {
+      setAuthError(problem.message || "The link was not sent. Try again.");
     } finally {
       setBusy(false);
     }
   };
 
-  const rolePicker = (
-    <View style={s.authRoleWrap}>
-      {SIGNUP_ROLES.map(([itemRole, icon]) => {
-        const active = itemRole === role;
-        return (
-          <Pressable
-            key={itemRole}
-            onPress={() => setRole(itemRole)}
-            style={[s.authRoleChip, active && s.authRoleChipActive]}
-            accessibilityRole="radio"
-            accessibilityState={{ checked: active }}
-          >
-            <Ionicons
-              name={icon}
-              size={17}
-              color={active ? C.white : C.redDark}
-            />
-            <AppText
-              style={[s.authRoleChipText, active && s.authRoleChipTextActive]}
-            >
-              {itemRole}
-            </AppText>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
   const contactPicker = (
     <View style={s.authContactPicker}>
       {[
@@ -13228,8 +13211,7 @@ function AuthGateway({
       <WelcomeScreen
         wide={cinematicWide}
         onLookAround={() => onGuest("Player")}
-        onJoin={() => setMode("signup")}
-        onSignIn={() => setMode("signin")}
+        onJoin={() => setMode("enter")}
         onOpenPublicRoute={onOpenPublicRoute}
       />
     );
@@ -13246,7 +13228,17 @@ function AuthGateway({
         onClose={() => setChoosingCountry(false)}
       />
     );
-  const isSignup = mode === "signup";
+  const problemBox = error ? (
+    <View style={s.authError} accessibilityRole="alert">
+      <Ionicons name="alert-circle-outline" size={19} color="#A62435" />
+      <AppText style={s.authErrorText}>{error}</AppText>
+    </View>
+  ) : null;
+  const bigButton = (label, press) => (
+    <Pressable onPress={press} disabled={busy} style={[s.authSubmit, busy && s.authSubmitDisabled]} accessibilityRole="button">
+      {busy ? <ActivityIndicator color={C.white} /> : <AppText style={s.authSubmitText}>{label}</AppText>}
+    </Pressable>
+  );
   return (
     <SafeAreaView style={s.safe}>
       <StatusBar barStyle="dark-content" />
@@ -13261,45 +13253,67 @@ function AuthGateway({
         >
           <View style={s.authFormTop}>
             <Pressable
-              onPress={() => (canClose ? onClose() : setMode("welcome"))}
+              onPress={back}
               style={s.authBackButton}
-              accessibilityLabel={canClose ? "Return to guest mode" : "Back"}
+              accessibilityRole="button"
+              accessibilityLabel="Back"
             >
-              <AppText style={s.authCancelText}>Cancel</AppText>
+              <AppText style={s.authCancelText}>{mode === "enter" ? "Cancel" : "Back"}</AppText>
             </Pressable>
           </View>
-          <AppText style={s.signInTitle}>
-            {isSignup ? "Create account" : "Sign in"}
-          </AppText>
-          {isSignup ? (
-            <AppText style={s.signInCopy}>
-              Save your teams, fixtures and profile.
-            </AppText>
-          ) : null}
-
-          {isSignup ? (
+          {mode === "unsure" ? (
             <>
-              <AppText style={s.authFieldLabel}>Name</AppText>
+              <AppText style={s.signInTitle}>Are you new here?</AppText>
+              <AppText style={s.signInCopy}>Nothing matches {known} with that password.</AppText>
+              {problemBox}
+              {bigButton("Yes, I am new", () => { setError(""); setMode("name"); })}
+              <Pressable onPress={() => { setPassword(""); setShowPassword(true); back(); }} disabled={busy} style={my.doorSecond} accessibilityRole="button">
+                <AppText style={my.doorSecondText}>No, try again</AppText>
+              </Pressable>
+              {!byPhone ? (
+                <Pressable onPress={sendLink} disabled={busy} style={s.authSwitch} accessibilityRole="button">
+                  <AppText style={ex.linkText}>I forgot my password</AppText>
+                </Pressable>
+              ) : null}
+            </>
+          ) : null}
+          {mode === "name" ? (
+            <>
+              <AppText style={s.signInTitle}>What is your name?</AppText>
+              <AppText style={s.signInCopy}>Other players will see it.</AppText>
               <TextInput
                 value={name}
                 onChangeText={setName}
+                onSubmitEditing={join}
                 style={s.authInput}
                 placeholder="Your name"
                 placeholderTextColor="#4A5363"
                 textContentType="name"
+                autoComplete="name"
                 autoCapitalize="words"
+                accessibilityLabel="Your name"
+                autoFocus
               />
+              <View style={[s.safeNote, { marginTop: 16 }]}>
+                <Ionicons name="key" size={22} color={C.green} />
+                <AppText style={s.safeNoteText}>Next time, use {known} and the same password.</AppText>
+              </View>
+              {problemBox}
+              {bigButton("Start playing", join)}
             </>
           ) : null}
+          {mode === "enter" ? (
+            <>
+          <AppText style={s.signInTitle}>Join or sign in</AppText>
+          <AppText style={s.signInCopy}>New or been here before, it is the same button.</AppText>
+          {problemBox}
 
           {appleReady || googleSignInAvailable() ? (
             <View style={s.socialBlock}>
               {appleReady ? (
                 <AppleAuthentication.AppleAuthenticationButton
                   buttonType={
-                    isSignup
-                      ? AppleAuthentication.AppleAuthenticationButtonType.SIGN_UP
-                      : AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN
+                    AppleAuthentication.AppleAuthenticationButtonType.CONTINUE
                   }
                   buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
                   cornerRadius={8}
@@ -13325,11 +13339,8 @@ function AuthGateway({
               </View>
             </View>
           ) : null}
-          <AppText style={s.authFieldLabel}>Use</AppText>
           {contactPicker}
-          <AppText style={s.authFieldLabel}>
-            {contactMethod === "phone" ? "Phone number" : "Email"}
-          </AppText>
+          <View style={{ height: 10 }} />
           {contactMethod === "phone" ? (
             <>
               <View style={ex.phoneRow}>
@@ -13346,16 +13357,14 @@ function AuthGateway({
                 value={phoneNumber}
                 onChangeText={setPhoneNumber}
                 style={[s.authInput, { flex: 1, minWidth: 0 }]}
-                placeholder="Your number"
+                placeholder="Phone number"
+                accessibilityLabel="Phone number"
                 placeholderTextColor="#4A5363"
                 keyboardType="phone-pad"
                 textContentType="telephoneNumber"
                 autoComplete="tel"
               />
               </View>
-              <AppText style={s.authFieldHelp}>
-                Keep your password safe. Google or Apple sign-in is safer.
-              </AppText>
             </>
           ) : (
             <TextInput
@@ -13363,6 +13372,8 @@ function AuthGateway({
               onChangeText={setEmail}
               style={s.authInput}
               placeholder="you@example.com"
+              accessibilityLabel="Email"
+              autoComplete="email"
               placeholderTextColor="#4A5363"
               keyboardType="email-address"
               textContentType="emailAddress"
@@ -13370,12 +13381,6 @@ function AuthGateway({
               autoCorrect={false}
             />
           )}
-          <View style={[s.safeNote, { marginTop: 14 }]}>
-            <Ionicons name="shield-checkmark" size={22} color={C.green} />
-            <AppText style={s.safeNoteText}>
-              Never use your bank or mobile money PIN as your password. This app will never ask for it.
-            </AppText>
-          </View>
           <AppText style={s.authFieldLabel}>Password</AppText>
           <View style={s.authPasswordField}>
             <TextInput
@@ -13385,7 +13390,9 @@ function AuthGateway({
               placeholder="At least 8 characters"
               placeholderTextColor="#4A5363"
               secureTextEntry={!showPassword}
-              textContentType={isSignup ? "newPassword" : "password"}
+              textContentType="password"
+              autoComplete="current-password"
+              onSubmitEditing={enter}
               autoCapitalize="none"
             />
             <Pressable
@@ -13403,48 +13410,10 @@ function AuthGateway({
             </Pressable>
           </View>
 
-          {error ? (
-            <View style={s.authError} accessibilityRole="alert">
-              <Ionicons name="alert-circle-outline" size={19} color="#A62435" />
-              <AppText style={s.authErrorText}>{error}</AppText>
-            </View>
+          {bigButton("Continue", enter)}
+          <AppText style={my.doorNote}>Never use your bank or mobile money PIN as your password.</AppText>
+            </>
           ) : null}
-
-          <Pressable
-            onPress={submit}
-            disabled={busy}
-            style={[s.authSubmit, busy && s.authSubmitDisabled]}
-          >
-            {busy ? (
-              <ActivityIndicator color={C.white} />
-            ) : (
-              <AppText style={s.authSubmitText}>
-                {isSignup ? "Create account" : "Sign in"}
-              </AppText>
-            )}
-          </Pressable>
-          {!isSignup && !canClose ? (
-            <Pressable
-              onPress={() => onGuest("Player")}
-              style={s.authExploreButton}
-            >
-              <Ionicons name="location-outline" size={18} color={C.red} />
-              <AppText style={s.authExploreButtonText}>Look around first</AppText>
-            </Pressable>
-          ) : null}
-          <Pressable
-            onPress={() => {
-              setError("");
-              setMode(isSignup ? "signin" : "signup");
-            }}
-            style={s.authSwitch}
-          >
-            <AppText style={s.authSwitchText}>
-              {isSignup
-                ? "Already have an account? Sign in"
-                : "Need an account? Create one"}
-            </AppText>
-          </Pressable>
           <LegalLinks onOpen={onOpenPublicRoute} />
         </ScrollView>
       </KeyboardAvoidingView>
@@ -16563,6 +16532,20 @@ function App() {
       }
     setTab(next);
   }, []);
+  // Alerts: keep this phone tied to whoever is signed in, and open the page an
+  // alert is about when it is pressed.
+  const alertUid = authSession?.type === "account" ? authSession.user.id : "";
+  const alertKind = activeSport ? sportInfo(activeSport).kind : "";
+  useEffect(() => {
+    if (alertUid) keepPush().catch(() => {});
+  }, [alertUid]);
+  useEffect(() => {
+    if (!alertUid || !alertKind) return;
+    return onPushOpen((page) => {
+      const pages = alertKind === "team" ? ["Matches", "Teams"] : ["Chat"];
+      openTab(pages.includes(page) ? page : "Home");
+    });
+  }, [alertUid, alertKind, openTab]);
   const goBack = useCallback(() => {
     const previous = tabTrail.current.pop();
     setVisit((count) => count + 1);
@@ -16788,6 +16771,7 @@ function App() {
   };
   const runDeleteAccount = async () => {
     try {
+      await forgetPush();
       await deleteAccount();
       await signOut();
       Alert.alert("Account deleted", "Your account and profile were removed.");
@@ -16813,6 +16797,7 @@ function App() {
     ]);
   };
   const confirmSignOut = () => {
+    const leave = () => restPush().then(signOut);
     if (Platform.OS === "web") {
       const confirmed =
         typeof globalThis.confirm === "function"
@@ -16821,7 +16806,7 @@ function App() {
             )
           : true;
       if (confirmed)
-        signOut().catch(() =>
+        leave().catch(() =>
           showActionError(
             "You were not signed out.",
             "The account session could not be closed.",
@@ -16839,7 +16824,7 @@ function App() {
           text: "Sign out",
           style: "destructive",
           onPress: () =>
-            signOut().catch(() =>
+            leave().catch(() =>
               showActionError(
                 "You were not signed out.",
                 "The account session could not be closed.",
@@ -19118,7 +19103,7 @@ const WELCOME_CARDS = [
   [require("./assets/marketing/grassroots-organisers.jpg"), "Learn with a coach", "Join a group class, or teach your own."],
 ];
 
-function WelcomeScreen({ wide, onLookAround, onJoin, onSignIn, onOpenPublicRoute }) {
+function WelcomeScreen({ wide, onLookAround, onJoin, onOpenPublicRoute }) {
   const { height } = useWindowDimensions();
   return (
     <SafeAreaView style={[s.safe, { backgroundColor: C.redDark }]}>
@@ -19142,9 +19127,6 @@ function WelcomeScreen({ wide, onLookAround, onJoin, onSignIn, onOpenPublicRoute
             <View style={wl.bar}>
               <Image source={require("./assets/grassroots-mark.png")} style={wl.mark} accessible={false} />
               <AppText style={wl.brand} maxSize={20}>Grassroots</AppText>
-              <Pressable onPress={onSignIn} style={wl.signIn} accessibilityRole="button">
-                <AppText style={wl.signInText} maxSize={16}>Sign in</AppText>
-              </Pressable>
             </View>
             <View style={{ flex: 1 }} />
             <AppText style={[wl.title, wide && wl.titleWide]} maxSize={wide ? 84 : 58}>Find your{"\n"}next game.</AppText>
@@ -19154,7 +19136,7 @@ function WelcomeScreen({ wide, onLookAround, onJoin, onSignIn, onOpenPublicRoute
               <Ionicons name="arrow-forward" size={22} color={C.redDark} />
             </MotionPressable>
             <Pressable style={wl.secondary} onPress={onJoin} accessibilityRole="button">
-              <AppText style={wl.secondaryText}>Create a free account</AppText>
+              <AppText style={wl.secondaryText}>Join or sign in</AppText>
             </Pressable>
           </View>
         </View>
@@ -20443,7 +20425,7 @@ function MeTop() {
           <Ionicons name="person-add" size={20} color={C.redDark} />
           <AppText style={my.goldText} maxSize={18}>Join free to keep this</AppText>
         </MotionPressable>
-      ) : null}
+      ) : <AlertRow />}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={my.bleed} contentContainerStyle={my.sports}>
         {played.map((item) => {
           const on = item.key === info.key;
@@ -20481,6 +20463,56 @@ function MeTop() {
       {record.list.length > 4 ? <Pressable onPress={() => setAll(!all)} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>{all ? "Show fewer" : `See all ${record.list.length}`}</AppText></Pressable> : null}
       <NameSheet key={`name-${naming}`} open={naming} close={() => setNaming(false)} />
       <AddGameSheet open={adding} close={() => setAdding(false)} />
+    </View>
+  );
+}
+
+// Phone alerts: one switch, in plain words. Only shown to people who joined.
+function AlertRow({ home }) {
+  const [state, setState] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [hidden, setHidden] = useState(Boolean(home));
+  useEffect(() => {
+    let here = true;
+    pushState().then((now) => here && setState(now)).catch(() => {});
+    if (home) AsyncStorage.getItem("grassroots.alertsLater").then((later) => here && setHidden(Boolean(later))).catch(() => {});
+    return () => { here = false; };
+  }, [home]);
+  if (!state || state === "none" || hidden || (home && !["off", "install"].includes(state))) return null;
+  const flip = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const now = state === "on" ? await turnOffPush() : await turnOnPush();
+      setState(now);
+      toast(now === "on" ? "Alerts are on." : now === "blocked" ? "Your browser is blocking alerts." : state === "on" ? "Alerts are off." : "Alerts are still off.");
+    } catch (problem) {
+      toast(plainError(problem) || problem?.message || "Alerts did not turn on. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const words = {
+    off: "Your phone rings when a team challenges you.",
+    on: "This phone rings when you are challenged.",
+    blocked: "Blocked. Open your browser's site settings and allow notifications.",
+    install: "On iPhone: press Share, then Add to Home Screen. Open Grassroots from there.",
+  }[state];
+  return (
+    <View style={my.alert}>
+      <Ionicons name={state === "on" ? "notifications" : "notifications-outline"} size={26} color={C.redDark} />
+      <View style={{ flex: 1 }}>
+        <AppText style={my.rowTitle}>Phone alerts</AppText>
+        <AppText style={my.rowSub}>{words}</AppText>
+      </View>
+      {state === "off" || state === "on" ? (
+        <Pressable onPress={flip} disabled={busy} style={[my.pillDark, busy && { opacity: 0.6 }]} accessibilityRole="button" accessibilityLabel={state === "on" ? "Turn phone alerts off" : "Turn phone alerts on"}>
+          <AppText style={my.pillDarkText} maxSize={16}>{busy ? "Wait" : state === "on" ? "Turn off" : "Turn on"}</AppText>
+        </Pressable>
+      ) : null}
+      {home ? (
+        <Pressable onPress={() => { setHidden(true); AsyncStorage.setItem("grassroots.alertsLater", "1").catch(() => {}); }} style={my.round} accessibilityRole="button" accessibilityLabel="Not now"><Ionicons name="close" size={20} color={C.muted} /></Pressable>
+      ) : null}
     </View>
   );
 }
@@ -20523,6 +20555,10 @@ const my = StyleSheet.create({
   dot: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
   dotOpen: { borderWidth: 2, borderColor: "rgba(255,255,255,0.45)", borderStyle: "dashed" },
   dotText: { fontSize: 14, fontFamily: F.black },
+  doorSecond: { minHeight: 52, marginTop: 12, borderRadius: 26, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.white, alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },
+  doorNote: { marginTop: 14, textAlign: "center", fontSize: 14, lineHeight: 20, color: C.muted, fontFamily: F.semibold },
+  doorSecondText: { fontSize: 17, fontFamily: F.bold, color: C.redDark },
+  alert: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 14, padding: 14, borderRadius: 22, borderCurve: "continuous", backgroundColor: C.white, borderWidth: 1, borderColor: C.line },
   gold: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 9, minHeight: 56, paddingHorizontal: 18, borderRadius: 28, backgroundColor: C.gold },
   goldText: { color: C.redDark, fontSize: 17, fontFamily: F.black },
   quick: { flexDirection: "row", justifyContent: "space-around", marginTop: 20 },
@@ -20572,7 +20608,7 @@ const my = StyleSheet.create({
 
 // Team sports: a player, a coach, a referee, or someone still looking.
 function ExploreHome({ team, teams = [], leagues = [], data, notifications = [], onNotifications, onToggleAvailability, onFindTeam, onPostDate, matches = [] }) {
-  const { sport, go, startTeam, makeGame, mode, place } = useContext(SportContext);
+  const { sport, go, startTeam, makeGame, mode, place, me } = useContext(SportContext);
   const coaching = mode === "Coach" && team;
   const today = dayKey(new Date());
   const teamMatch = team
@@ -20605,6 +20641,7 @@ function ExploreHome({ team, teams = [], leagues = [], data, notifications = [],
       notifications={notifications}
       onNotifications={onNotifications}
     >
+      {coaching && !me?.guest ? <AlertRow home /> : null}
       <RankingsPreview teams={teams} team={team} leagues={leagues} />
     </MyHome>
   );
@@ -20722,8 +20759,6 @@ const wl = StyleSheet.create({
   bar: { ...row, gap: 10 },
   mark: { width: 44, height: 44, borderRadius: 11 },
   brand: { flex: 1, color: C.white, fontSize: 19, fontFamily: F.black },
-  signIn: { minHeight: 44, paddingHorizontal: 16, borderRadius: 22, justifyContent: "center", backgroundColor: "rgba(7,20,51,0.55)" },
-  signInText: { color: C.white, fontSize: 15, fontFamily: F.bold },
   title: { color: C.white, fontSize: 48, lineHeight: 50, fontFamily: F.black, letterSpacing: -1.6 },
   titleWide: { fontSize: 76, lineHeight: 78 },
   sub: { color: C.white, fontSize: 17, lineHeight: 25, fontFamily: F.medium, marginTop: 12, maxWidth: 460 },
@@ -23272,7 +23307,7 @@ const s = StyleSheet.create({
     fontVariant: ["tabular-nums"],
   },
   signInTitle: {
-    marginTop: 34,
+    marginTop: 16,
     fontSize: 32,
     letterSpacing: -0.8,
     fontFamily: F.score,
@@ -23681,7 +23716,7 @@ const s = StyleSheet.create({
   },
   authInput: {
     minHeight: 50,
-    borderRadius: 4,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: C.line,
     backgroundColor: C.white,
@@ -23698,7 +23733,7 @@ const s = StyleSheet.create({
   },
   authPasswordField: {
     minHeight: 50,
-    borderRadius: 4,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: C.line,
     backgroundColor: C.white,
@@ -23732,9 +23767,9 @@ const s = StyleSheet.create({
   },
   authErrorText: { flex: 1, color: "#7E1D2A", fontSize: 12, lineHeight: 17 },
   authSubmit: {
-    minHeight: 52,
-    marginTop: 24,
-    borderRadius: 4,
+    minHeight: 54,
+    marginTop: 18,
+    borderRadius: 27,
     backgroundColor: C.red,
     paddingHorizontal: 16,
     alignItems: "center",

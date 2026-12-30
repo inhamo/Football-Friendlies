@@ -7,6 +7,7 @@ export {
   initializeDatabase,
   removeAccountRole,
   signIn,
+  sendPasswordLink,
   signInWithProvider,
   signOut,
 } from "./firebaseAuth";

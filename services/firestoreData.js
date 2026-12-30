@@ -1,3 +1,4 @@
+import { tellPhones } from "./push";
 import { once } from "./once";
 import {
   addDoc,
@@ -366,7 +367,7 @@ export async function loadAvailabilityPosts() {
 
 export const requestToJoinTeam = once(async function requestToJoinTeam(ownerId, team, profileId) {
   requireFirebase();
-  return addDoc(collection(firestore, COLLECTIONS.matchRequests), {
+  const reference = await addDoc(collection(firestore, COLLECTIONS.matchRequests), {
     ownerId,
     recipientUserIds: unique([team.ownerId, ...(team.adminIds || [])]),
     teamId: team.id,
@@ -376,6 +377,8 @@ export const requestToJoinTeam = once(async function requestToJoinTeam(ownerId, 
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
+  tellPhones("challenge", reference.id);
+  return reference;
 });
 
 export const createCommunityGround = once(async function createCommunityGround(ownerId, team, values) {
@@ -1677,6 +1680,7 @@ export const sendConversationMessage = once(async function sendConversationMessa
     updatedAt: serverTimestamp(),
   });
   await batch.commit();
+  tellPhones("message", id);
   return messageRef;
 });
 
@@ -1728,6 +1732,7 @@ export async function respondToTeamJoinRequest(requestId, status) {
     respondedAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
+  tellPhones("challenge", requestId);
 }
 
 export const addExistingPlayerToTeam = once(async function addExistingPlayerToTeam(teamId, profile, actorId) {
@@ -1860,6 +1865,7 @@ export const createTeamChallenge = once(async function createTeamChallenge(
     `${senderTeam.name} wants to arrange a match.`,
     reference.id,
   ).catch(() => {});
+  tellPhones("challenge", reference.id);
   return {
     id: reference.id,
     ownerId,
@@ -2469,6 +2475,7 @@ export async function respondToTeamChallenge(requestId, status, terms) {
     respondedAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
+  tellPhones("challenge", requestId);
 }
 
 export async function negotiateTeamChallenge(
@@ -2498,6 +2505,7 @@ export async function negotiateTeamChallenge(
     doc(firestore, COLLECTIONS.matchRequests, request.id),
     record,
   );
+  tellPhones("challenge", request.id);
   return { ...request, ...record };
 }
 
@@ -2551,6 +2559,7 @@ export async function acceptTeamChallenge(
   });
   batch.set(doc(firestore, COLLECTIONS.matches, matchId), match);
   await batch.commit();
+  tellPhones("challenge", request.id);
   await ensureCaptainConversation(
     firstTeam,
     secondTeam,

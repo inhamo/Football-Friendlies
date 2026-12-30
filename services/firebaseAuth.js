@@ -10,6 +10,7 @@ import {
   signInWithPopup,
   reload,
   signInAnonymously,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut as firebaseSignOut,
   updateProfile,
@@ -235,7 +236,9 @@ export async function createAccount({
     }
     return accountSession(result.user, profile);
   } catch (error) {
-    throw new Error(readableAuthError(error));
+    const problem = new Error(readableAuthError(error));
+    problem.taken = ["auth/email-already-in-use", "auth/credential-already-in-use"].includes(error?.code);
+    throw problem;
   }
 }
 
@@ -250,15 +253,18 @@ export async function signIn({
     const authEmail = resolvePasswordAuthEmail(
       identifier || phoneNumber || email,
     );
-    if (firebaseAuth.currentUser?.isAnonymous)
-      await firebaseSignOut(firebaseAuth);
+    // the visitor's guest sign-in is kept until this one works
     const result = await signInWithEmailAndPassword(
       firebaseAuth,
       authEmail,
       password,
     );
-    let profile = await readUserProfile(result.user.uid);
-    if (!profile) {
+    let known = true;
+    let profile = await inTime(readUserProfile(result.user.uid), 8000).catch(() => {
+      known = false; // signed in, but the profile is slow: keep what is saved
+      return null;
+    });
+    if (!profile && known) {
       await writeUserProfile(result.user, {
         displayName: result.user.displayName || "",
         primaryRole: "Player",
@@ -267,9 +273,21 @@ export async function signIn({
       });
       profile = await readUserProfile(result.user.uid);
     }
-    return accountSession(result.user, profile);
+    return { ...accountSession(result.user, profile), partial: !known };
   } catch (error) {
-    throw new Error(readableAuthError(error));
+    const problem = new Error(readableAuthError(error));
+    // a new person, or a wrong password: Firebase will not say which
+    problem.noMatch = ["auth/invalid-credential", "auth/user-not-found", "auth/wrong-password", "auth/invalid-login-credentials"].includes(error?.code);
+    throw problem;
+  }
+}
+
+export async function sendPasswordLink(email) {
+  if (!firebaseConfigured) throw new Error(FIREBASE_CONFIGURATION_ERROR);
+  try {
+    await sendPasswordResetEmail(firebaseAuth, email.trim().toLowerCase());
+  } catch (error) {
+    if (error?.code !== "auth/user-not-found") throw new Error(readableAuthError(error));
   }
 }
 
