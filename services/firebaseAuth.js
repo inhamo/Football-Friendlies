@@ -5,9 +5,7 @@ import {
   createUserWithEmailAndPassword,
   deleteUser,
   linkWithCredential,
-  linkWithPopup,
   signInWithCredential,
-  signInWithPopup,
   reload,
   signInAnonymously,
   sendPasswordResetEmail,
@@ -405,41 +403,29 @@ export async function signOut() {
 // ---- Google / Apple sign-in (free; the phone or Google/Apple verifies the person) ----
 // If the person was exploring as a guest, their guest account is upgraded so
 // nothing they did is lost.
-export async function signInWithProvider(kind, role) {
+export async function signInWithProvider(kind, role, idToken = "") {
   if (!firebaseConfigured) throw new Error(FIREBASE_CONFIGURATION_ERROR);
-  const token = kind === "apple" ? await getAppleToken() : await getGoogleToken();
+  const token = idToken ? { idToken } : kind === "apple" ? await getAppleToken() : await getGoogleToken();
   if (!token) return null; // cancelled
   try {
     const current = firebaseAuth.currentUser;
     let result;
-    if (token.popup) {
-      const provider = new GoogleAuthProvider();
+    const credential =
+      kind === "apple"
+        ? new OAuthProvider("apple.com").credential({
+            idToken: token.idToken,
+            rawNonce: token.rawNonce,
+          })
+        : GoogleAuthProvider.credential(token.idToken);
+    if (current?.isAnonymous) {
       try {
-        result = current?.isAnonymous
-          ? await linkWithPopup(current, provider)
-          : await signInWithPopup(firebaseAuth, provider);
+        result = await linkWithCredential(current, credential);
       } catch (error) {
         if (error?.code !== "auth/credential-already-in-use") throw error;
-        result = await signInWithPopup(firebaseAuth, provider);
-      }
-    } else {
-      const credential =
-        kind === "apple"
-          ? new OAuthProvider("apple.com").credential({
-              idToken: token.idToken,
-              rawNonce: token.rawNonce,
-            })
-          : GoogleAuthProvider.credential(token.idToken);
-      if (current?.isAnonymous) {
-        try {
-          result = await linkWithCredential(current, credential);
-        } catch (error) {
-          if (error?.code !== "auth/credential-already-in-use") throw error;
-          result = await signInWithCredential(firebaseAuth, credential);
-        }
-      } else {
         result = await signInWithCredential(firebaseAuth, credential);
       }
+    } else {
+      result = await signInWithCredential(firebaseAuth, credential);
     }
     const user = result.user;
     if (token.name && !user.displayName)

@@ -54,6 +54,7 @@ import { installGlobalCrashHandler, reportCrash } from "./services/crashReport";
 import * as AppleAuthentication from "expo-apple-authentication";
 import {
   appleSignInAvailable,
+  GoogleButton,
   googleSignInAvailable,
 } from "./services/socialSignIn";
 import DateField from "./components/DateField";
@@ -13317,11 +13318,11 @@ function AuthGateway({
   useEffect(() => {
     appleSignInAvailable().then(setAppleReady).catch(() => {});
   }, []);
-  const socialSignIn = async (kind) => {
+  const socialSignIn = async (kind, idToken) => {
     setError("");
     setBusy(true);
     try {
-      const session = await signInWithProvider(kind, "Player");
+      const session = await signInWithProvider(kind, "Player", idToken);
       if (session) onAuthenticated(session);
     } catch (problem) {
       setAuthError(plainError(problem) || "That did not finish. Try again.");
@@ -13540,7 +13541,7 @@ function AuthGateway({
                   onPress={() => !busy && socialSignIn("apple")}
                 />
               ) : null}
-              {googleSignInAvailable() ? (
+              {googleSignInAvailable() && GoogleButton ? <GoogleButton onToken={(token) => socialSignIn("google", token)} /> : googleSignInAvailable() ? (
                 <Pressable
                   onPress={() => socialSignIn("google")}
                   disabled={busy}

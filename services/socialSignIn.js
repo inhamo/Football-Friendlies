@@ -20,6 +20,7 @@ try {
   google = null;
 }
 
+export const GoogleButton = null; // the phone app draws its own button
 export const googleSignInAvailable = () =>
   Boolean(google && GOOGLE_WEB_CLIENT_ID);
 
