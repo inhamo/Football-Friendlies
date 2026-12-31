@@ -19465,7 +19465,7 @@ function Dock({ items, tab, onOpen, dots = {} }) {
             <Pressable key={item[0]} onPress={() => onOpen(item[0])} style={[dk.item, { width: active ? open : other }, active && wide && dk.itemOpen]} accessibilityRole="tab" accessibilityLabel={name} accessibilityHint={dots[item[0]] ? `${dots[item[0]]} new` : undefined} accessibilityState={{ selected: active }} aria-selected={active}>
               <View>
                 <Ionicons name={active ? item[1].replace("-outline", "") : item[1]} size={23} color={active ? C.white : C.redDark} />
-                {dots[item[0]] ? <View style={[dk.dot, active && { right: undefined, left: -10 }]}><AppText style={dk.dotText} maxSize={11}>{dots[item[0]] > 9 ? "9+" : dots[item[0]]}</AppText></View> : null}
+                {dots[item[0]] ? <View style={[dk.dot, active && { right: "auto", left: -10 }]}><AppText style={dk.dotText} maxSize={11}>{dots[item[0]] > 9 ? "9+" : dots[item[0]]}</AppText></View> : null}
               </View>
               <AppText maxSize={active && wide ? 16 : 12} numberOfLines={1} style={[dk.text, active && dk.textOn]}>{name}</AppText>
             </Pressable>
