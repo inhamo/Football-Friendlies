@@ -5,6 +5,7 @@ import {
   createUserWithEmailAndPassword,
   deleteUser,
   linkWithCredential,
+  reauthenticateWithCredential,
   signInWithCredential,
   reload,
   signInAnonymously,
@@ -76,7 +77,7 @@ function readableAuthError(error) {
     case "auth/account-exists-with-different-credential":
       return "This email already has an account. Sign in the way you did before.";
     case "auth/requires-recent-login":
-      return "For safety, sign out, sign in again, then delete your account.";
+      return "For safety, enter your password again.";
     case "auth/too-many-requests":
       return "Too many attempts. Wait a few minutes, then try again.";
     default:
@@ -149,7 +150,7 @@ function guestSession(user, role) {
 
 // The Terms and Privacy Policy a person said yes to, kept as a record. When they
 // change, members tick once for the new ones; age and birth date are not asked again.
-export const TERMS_VERSION = "2026-12-31b";
+export const TERMS_VERSION = "2026-12-31c";
 // Under-18s are asked again after a year, because their age and their parent's
 // answer can change.
 function stillAgreed(agreed) {
@@ -447,28 +448,56 @@ export async function signInWithProvider(kind, role, idToken = "") {
   }
 }
 
+// How this person signs in: "password", "google.com", "apple.com".
+export const signInWays = () => (firebaseAuth?.currentUser?.providerData || []).map((item) => item.providerId);
+
+// Deleting needs a sign-in from the last few minutes. Asked first, before
+// anything is removed, so an account can never end up half deleted.
+export async function proveItIsMe({ password = "", kind = "", idToken = "" }) {
+  const user = firebaseAuth?.currentUser;
+  if (!user) throw new Error("Sign in first.");
+  try {
+    if (kind) {
+      const token = idToken ? { idToken } : kind === "apple" ? await getAppleToken() : await getGoogleToken();
+      if (!token) return false; // cancelled
+      const credential = kind === "apple"
+        ? new OAuthProvider("apple.com").credential({ idToken: token.idToken, rawNonce: token.rawNonce })
+        : GoogleAuthProvider.credential(token.idToken);
+      await reauthenticateWithCredential(user, credential);
+    } else await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
+    return true;
+  } catch (error) {
+    if (error?.code === "auth/user-mismatch") throw new Error("That is a different Google or Apple account.");
+    if (!kind && ["auth/invalid-credential", "auth/wrong-password"].includes(error?.code)) throw new Error("That password is not right.");
+    throw new Error(readableAuthError(error));
+  }
+}
+
 // Apple requires in-app account deletion. Removes the person's profile
 // records and their login. Teams they created stay for their teammates.
+// One stubborn record never stops the login from being removed.
 export async function deleteAccount() {
   if (!firebaseConfigured) throw new Error(FIREBASE_CONFIGURATION_ERROR);
   const user = firebaseAuth.currentUser;
   if (!user) return;
+  const gone = (reference) => inTime(deleteDoc(reference), 12000).catch(() => {});
+  const mine = (name, field = "ownerId") =>
+    inTime(getDocs(query(collection(firestore, name), where(field, "==", user.uid))), 12000).then((found) => found.docs, () => []);
   try {
-    const owned = await getDocs(
-      query(collection(firestore, "publicProfiles"), where("ownerId", "==", user.uid)),
+    // what other people can see goes first
+    await Promise.all(
+      ["publicProfiles", "partnerPosts", "availabilityPosts", "matchRequests", "groups", "classes", "opportunities", "opportunityResponses", "communityGrounds", "matchReviews", "notifications"]
+        .map(async (name) => Promise.all((await mine(name)).map((item) => gone(item.ref)))),
     );
-    await Promise.all(owned.docs.map((item) => deleteDoc(item.ref)));
-    await deleteDoc(doc(firestore, "publicProfiles", user.uid)).catch(() => {});
-    // everything else this person put up; one stubborn record never blocks it
-    for (const name of ["partnerPosts", "groups", "classes", "availabilityPosts", "opportunities", "opportunityResponses", "communityGrounds", "matchReviews", "notifications"]) {
-      const found = await getDocs(query(collection(firestore, name), where("ownerId", "==", user.uid))).catch(() => null);
-      await Promise.all((found?.docs || []).map((item) => deleteDoc(item.ref).catch(() => {})));
-    }
-    await deleteDoc(doc(firestore, "trainers", user.uid)).catch(() => {});
-    const teams = await getDocs(query(collection(firestore, "teams"), where("ownerId", "==", user.uid))).catch(() => null);
-    await Promise.all((teams?.docs || []).filter((item) => (item.data().memberIds || []).length <= 1).map((item) => deleteDoc(item.ref).catch(() => {})));
-    await deleteDoc(doc(firestore, "users", user.uid, "private", "appState")).catch(() => {});
-    await deleteDoc(doc(firestore, "users", user.uid));
+    const teams = await mine("teams");
+    await Promise.all([
+      gone(doc(firestore, "publicProfiles", user.uid)),
+      gone(doc(firestore, "trainers", user.uid)),
+      ...teams.filter((item) => (item.data().memberIds || []).length <= 1).map((item) => gone(item.ref)),
+      ...(await mine("teamMembers", "userId")).map((item) => gone(item.ref)),
+      gone(doc(firestore, "users", user.uid, "private", "appState")),
+    ]);
+    await gone(doc(firestore, "users", user.uid));
     await deleteUser(user);
     await signOutSocial();
   } catch (error) {

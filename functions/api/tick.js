@@ -3,6 +3,7 @@
 import { answer, json, Refuse } from "../_lib";
 import { note } from "../_ring";
 import { settle } from "../_games";
+import { forgetOld } from "../_gone";
 
 export function onRequest({ request, env }) {
   return answer("tick", async () => {
@@ -27,6 +28,7 @@ export function onRequest({ request, env }) {
     }
     const closed = await settle(db, now);
     await db.prepare("DELETE FROM notes WHERE at < ?").bind(now - 30 * 864e5).run();
+    await forgetOld(db, now);
     return json({ ok: true, rung, closed });
   });
 }

@@ -3,6 +3,8 @@ export {
   createAccount,
   createGuestSession,
   deleteAccount,
+  proveItIsMe,
+  signInWays,
   getCurrentSession,
   initializeDatabase,
   removeAccountRole,

@@ -4,6 +4,7 @@ import { Refuse, answer, clean, json, member, record, slow, staff } from "../_li
 import { hasBadWords } from "../../services/words";
 import { note } from "../_ring";
 import { settle, count, STARTED } from "../_games";
+import { comeBack, leave } from "../_gone";
 import { flipScore, gapOf, parseSets, winnerOf, writeSets } from "../../services/setScore";
 import { deck, km, startRating } from "../_score";
 
@@ -12,6 +13,11 @@ const SPORT = /^[a-z_]{2,30}$/;
 const ID = /^[\w-]{1,128}$/;
 const pairId = (sport, x, y) => `${sport}:${[x, y].sort().join(":")}`;
 const placeKey = (place) => String(place || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+// Everyone plays everyone unless a player asks for women or men only. It has to
+// suit both sides, and a gender is never sent to anybody else.
+const WANTS = { Women: "female", Men: "male" };
+const onlyFor = (x) => (WANTS[x] ? x : "");
+const suits = (me, them) => (!WANTS[me.wants] || WANTS[me.wants] === them.gender) && (!WANTS[them.wants] || WANTS[them.wants] === me.gender);
 const NEED = 3; // marks from this many different people before anything is shown
 
 // What players said about each other. A game arranged here counts in full; one
@@ -50,7 +56,7 @@ export function onRequest({ request, env }) {
     const project = env.EXPO_PUBLIC_FIREBASE_PROJECT_ID;
     if (!db || !project) throw new Refuse("Matching is not set up yet.", 503);
     if (request.method !== "POST") throw new Refuse("Not allowed.", 405);
-    const { uid, token } = await member(request, env);
+    const { uid, token, email } = await member(request, env);
     let ask;
     try {
       ask = JSON.parse((await request.text()).slice(0, 2000));
@@ -64,16 +70,7 @@ export function onRequest({ request, env }) {
 
     await slow(env, uid, "match", 120);
     if (ask.do === "forget") {
-      await db.batch([
-        db.prepare("DELETE FROM players WHERE uid = ?").bind(uid),
-        db.prepare("DELETE FROM swipes WHERE a = ?1 OR b = ?1").bind(uid),
-        db.prepare("DELETE FROM marks WHERE a = ?1 OR b = ?1").bind(uid),
-        db.prepare("DELETE FROM games WHERE a = ?1 OR b = ?1").bind(uid),
-        db.prepare("DELETE FROM pairs WHERE a = ?1 OR b = ?1").bind(uid),
-        db.prepare("DELETE FROM dares WHERE a = ?1 OR b = ?1").bind(uid),
-        db.prepare("DELETE FROM joins WHERE uid = ?1 OR side = ?1").bind(uid),
-        ...["notes", "names", "prefs"].map((table) => db.prepare(`DELETE FROM ${table} WHERE uid = ?`).bind(uid)),
-      ]);
+      await leave(db, { uid, email }, now);
       return json({ ok: true });
     }
     const tell = (who, words) => note(db, [who].flat(), { open: "Partners", ...words }).catch(() => 0);
@@ -114,7 +111,7 @@ export function onRequest({ request, env }) {
       return json({
         items: [...items, ...joined],
         claims: claims.map((g) => ({ game: g.id, sport: g.sport, mine: g.a === uid, uid: g.a === uid ? g.b : g.a, name: g.a === uid ? g.b_name : g.a_name, day: g.day, won: won(g), score: seen(g) })),
-        history: history.map((g) => ({ id: g.id, sport: g.sport, day: g.day || new Date(g.at).toISOString().slice(0, 10), vs: g.a === uid ? g.b_name : g.a_name, vsUid: g.a === uid ? g.b : g.a, result: g.result === "draw" ? "draw" : g.result === uid ? "won" : "lost", score: seen(g), here: Boolean(g.dare), upset: g.upset === uid })),
+        history: history.map((g) => ({ id: g.id, sport: g.sport, day: g.day || new Date(g.at).toISOString().slice(0, 10), vs: g.a === uid ? g.b_name : g.a_name, vsUid: /^(gone|past)-/.test(g.a === uid ? g.b : g.a) ? "" : g.a === uid ? g.b : g.a, result: g.result === "draw" ? "draw" : g.result === uid ? "won" : "lost", score: seen(g), here: Boolean(g.dare), upset: g.upset === uid })),
         notes, handle: name?.handle || "", remind: pref ? pref.remind : 15,
       });
     }
@@ -181,24 +178,26 @@ export function onRequest({ request, env }) {
     if (ask.do === "deck") {
       const profile = await record(project, token, `users/${uid}`);
       if (profile.agreed?.age !== "18+") throw new Refuse("Player matching is for members who are 18 or over.");
+      const gender = ["male", "female"].includes(profile.gender) ? profile.gender : "";
       const today = new Date(now - DAY / 2).toISOString().slice(0, 10);
       const dares = (await all("SELECT * FROM dares WHERE sport = ?1 AND (a = ?2 OR b = ?2) AND state IN ('ask','yes') AND day >= ?3 ORDER BY state, day LIMIT 20", sport, uid, today))
         .map((d) => ({ id: d.id, mine: d.a === uid, uid: d.a === uid ? d.b : d.a, name: d.a === uid ? d.b_name : d.a_name, day: d.day, time: d.time, place: d.place, state: d.state }));
       const post = await record(project, token, `partnerPosts/${uid}_${sport}`).catch(() => null);
       if (!post) {
         await run("UPDATE players SET live = 0 WHERE uid = ? AND sport = ?", uid, sport);
-        return json({ needsPost: true, dares, cards: [], matches: [], table: [] });
+        return json({ needsPost: true, gender, fit: null, dares, cards: [], matches: [], table: [] });
       }
       // about five kilometres, never the exact spot
       const spot = (x, most) => (Number.isFinite(x) && Math.abs(x) <= most ? Math.round(x * 20) / 20 : null);
       if (hasBadWords(`${post.name} ${post.note} ${post.area}`)) throw new Refuse("Please take the rude word out of your post.", 400);
       const level = clean(post.level, 30);
+      const back = !(await mine()) && (await comeBack(db, { uid, email }));
       await run(
-        `INSERT INTO players (uid, sport, name, level, format, area, town, lat, lon, days, time, note, elo, seen) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
-         ON CONFLICT(uid, sport) DO UPDATE SET name=?3, format=?5, area=?6, town=?7, lat=?8, lon=?9, days=?10, time=?11, note=?12, seen=?14, live=1,
+        `INSERT INTO players (uid, sport, name, level, format, area, town, lat, lon, days, time, note, elo, seen, gender, wants) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)
+         ON CONFLICT(uid, sport) DO UPDATE SET name=?3, format=?5, area=?6, town=?7, lat=?8, lon=?9, days=?10, time=?11, note=?12, seen=?14, live=1, gender=?15, wants=?16,
          elo = CASE WHEN games = 0 THEN ?13 ELSE elo END, level = ?4`,
         uid, sport, clean(post.name, 40), level, clean(post.format, 20), clean(post.area, 80), clean(ask.town, 60).toLowerCase(), spot(ask.lat, 90), spot(ask.lon, 180),
-        (Array.isArray(post.days) ? post.days : []).map((d) => clean(d, 3)).slice(0, 7).join(","), clean(post.time, 5), clean(post.note, 140), startRating(level), now,
+        (Array.isArray(post.days) ? post.days : []).map((d) => clean(d, 3)).slice(0, 7).join(","), clean(post.time, 5), clean(post.note, 140), startRating(level), now, gender, onlyFor(post.with),
       );
       const [players, history, mySwipes, likes, games, months, pairs, reals] = await Promise.all([
         all("SELECT * FROM players WHERE sport = ? AND (live = 1 AND seen > ? OR uid = ?) ORDER BY seen DESC LIMIT 400", sport, now - 60 * DAY, uid),
@@ -249,6 +248,7 @@ export function onRequest({ request, env }) {
       const paired = new Set(pairs.map((p) => (p.a === uid ? p.b : p.a)));
       const free = people.filter((p) => {
         if (p.uid === uid || blocked.has(p.uid) || paired.has(p.uid)) return false;
+        if (!suits(me, p)) return false;
         if ((km(me, p) ?? 0) > 150) return false; // nobody travels that far for a game
         const past = swiped[p.uid];
         return !past || (past.yes === 0 && now - past.at > 14 * DAY);
@@ -264,7 +264,7 @@ export function onRequest({ request, env }) {
       const met = Object.fromEntries((await once(`met:${sport}`, () => all("SELECT uid, COUNT(DISTINCT other) AS n FROM (SELECT a AS uid, b AS other FROM games WHERE sport = ?1 AND state = 'yes' AND dare <> '' AND result <> 'none' UNION SELECT b, a FROM games WHERE sport = ?1 AND state = 'yes' AND dare <> '' AND result <> 'none') GROUP BY uid", sport))).map((x) => [x.uid, x.n]));
       // a place in the ranking needs three different opponents, in games arranged here
       const table = people.filter((p) => p.games >= NEED && p.live && (met[p.uid] || 0) >= NEED).sort((a, b) => b.elo - a.elo).slice(0, 10).map((p, i) => ({ place: i + 1, uid: p.uid, name: p.name, rating: Math.round(p.elo), games: p.games, me: p.uid === uid }));
-      return json({ dares, cards, matches, table, me: { rating: Math.round(me.elo), games: me.games } });
+      return json({ dares, cards, matches, table, gender, fit: me.wants ? people.filter((p) => suits(me, p)).map((p) => p.uid) : null, back, me: { rating: Math.round(me.elo), games: me.games } });
     }
 
     // ---- challenges: ask, answer, suggest a change
@@ -292,9 +292,11 @@ export function onRequest({ request, env }) {
       const last = await one("SELECT * FROM dares d WHERE sport = ?1 AND (a = ?2 OR b = ?2) AND state = 'yes' AND start < ?3 AND start > ?4 AND NOT EXISTS (SELECT 1 FROM games g WHERE g.dare = d.id AND g.state = 'waiting') LIMIT 1", sport, uid, now - 3 * 36e5, now - 21 * DAY);
       if (last) throw new Refuse(`First say how your game with ${dareName(last)} went.`, 409);
     };
+    let myGender = "";
     const grown = async () => {
       const profile = await record(project, token, `users/${uid}`);
       if (profile.agreed?.age !== "18+") throw new Refuse("Player matching is for members who are 18 or over.");
+      myGender = clean(profile.gender, 10);
       return clean(profile.displayName, 40) || "A player";
     };
     const blocked = (other) => one("SELECT 1 AS x FROM swipes WHERE sport = ?1 AND yes = -1 AND ((a = ?2 AND b = ?3) OR (a = ?3 AND b = ?2))", sport, uid, other);
@@ -307,6 +309,7 @@ export function onRequest({ request, env }) {
       const post = await record(project, token, `partnerPosts/${them}_${sport}`).catch(() => null);
       if (!post || (await blocked(them))) throw new Refuse("That player is not taking challenges now.", 404);
       await finished();
+      if (!suits({ gender: myGender }, { wants: onlyFor(post.with) })) throw new Refuse(`${clean(post.name, 40)} is looking to play ${post.with.toLowerCase()}.`, 409);
       const free = (Array.isArray(post.days) ? post.days : []).map((x) => clean(x, 3));
       const wanted = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(`${t.day}T12:00:00Z`).getUTCDay()];
       const otherDay = free.length > 0 && !free.includes(wanted);
@@ -413,7 +416,7 @@ export function onRequest({ request, env }) {
       needThem();
       const yes = ask.yes === true ? 1 : ask.yes === "never" ? -1 : 0;
       const other = await one("SELECT * FROM players WHERE uid = ? AND sport = ?", them, sport);
-      if (!other) throw new Refuse("That player has gone.", 404);
+      if (!other || (yes === 1 && !suits(self, other))) throw new Refuse("That player has gone.", 404);
       const today = await one("SELECT COUNT(*) AS n FROM swipes WHERE a = ? AND at > ?", uid, now - DAY);
       if (today.n >= 150) throw new Refuse("That is enough for today. More tomorrow.", 429);
       await run("INSERT INTO swipes (sport, a, b, yes, at) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(sport, a, b) DO UPDATE SET yes=?4, at=?5", sport, uid, them, yes, now);

@@ -53,7 +53,8 @@ export const spotsLeft = (item) =>
   Math.max(0, Number(item?.capacity || 0) - Number(item?.memberCount || 0));
 
 export const PARTNER_LEVELS = ["Beginner", "Improver", "Club player", "Strong"];
-export const PARTNER_FORMATS = ["Singles", "Doubles", "Either"];
+export const PARTNER_FORMATS = ["Singles", "Doubles", "Mixed doubles", "Either"];
+export const PARTNER_WITH = ["Anyone", "Women", "Men"];
 export const GROUP_PACES = ["All levels", "Beginners", "Fast"];
 // What a group's "activity" line means for each sport.
 export const GROUP_ACTIVITY_HINT = {

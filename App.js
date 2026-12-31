@@ -84,6 +84,8 @@ import {
   addAccountRole,
   createAccount,
   deleteAccount,
+  proveItIsMe,
+  signInWays,
   saveAgreement,
   sendPasswordLink,
   TERMS_VERSION,
@@ -200,6 +202,7 @@ import {
   spotsLeft,
   PARTNER_LEVELS,
   PARTNER_FORMATS,
+  PARTNER_WITH,
   GROUP_PACES,
   GROUP_ACTIVITY_HINT,
   KIND_INFO,
@@ -397,7 +400,7 @@ function MotionPressable({ style, onPressIn, onPressOut, children, ...props }) {
   );
 }
 
-const LEGAL_EFFECTIVE_DATE = "30 December 2026";
+const LEGAL_EFFECTIVE_DATE = "31 December 2026";
 
 const TERMS_SECTIONS = [
   {
@@ -522,7 +525,7 @@ const DELETE_ACCOUNT_SECTIONS = [
     body: [
       "Open Grassroots and sign in.",
       "Tap More at the bottom of the screen.",
-      "Scroll down and tap Delete my account, then confirm.",
+      "Scroll down and tap Delete my account, then write your password (or sign in with Google or Apple once more).",
     ],
   },
   {
@@ -534,7 +537,7 @@ const DELETE_ACCOUNT_SECTIONS = [
   {
     title: "What is deleted",
     body: [
-      "Your login, your account details, every profile you created, your posts, groups, classes, alerts, pictures, ratings and matching record are deleted straight away and cannot be recovered. A team with only you in it is deleted too.",
+      "Your login, your account details, every profile you created, your posts and free days, groups, classes, alerts, username and pictures are deleted straight away and cannot be recovered. Games you had planned are cancelled and the other player is told. A team with only you in it is deleted too.",
     ],
   },
   {
@@ -542,6 +545,9 @@ const DELETE_ACCOUNT_SECTIONS = [
     body: [
       "Teams you created stay for your teammates. If you were the only admin, delete the team first: More, Team, Team settings, Delete team.",
       "Match results that both teams already confirmed stay in the teams' records.",
+      "One-to-one results stay for the people you played, without your name.",
+      "Messages you already sent stay with the people you sent them to.",
+      "If you come back: for one year we keep your rating, what players said about you, and blocks, under a code made from your phone number or email. The code cannot be read back. Join again with the same phone or email and your rating returns, good or bad. This stops people deleting an account to wipe a bad record. After a year the link is removed.",
     ],
   },
 ];
@@ -557,7 +563,7 @@ const PRIVACY_SECTIONS = [
   {
     title: "Information we collect",
     body: [
-      "Account information may include your name, phone number or email address, authentication details and selected roles. We also keep your username, your reminder setting, and your date of birth and gender (only you can see your date of birth), whether a parent or guardian said yes if you are under 18, and when you agreed to the Terms and this policy.",
+      "Account information may include your name, phone number or email address, authentication details and selected roles. We also keep your username, your reminder setting, and your date of birth and gender (only you can see them; gender is used to match players who ask to play women or men only), whether a parent or guardian said yes if you are under 18, and when you agreed to the Terms and this policy.",
       "Sports information may include the games and sessions you write down for yourself, which only you can see, and a team, position, age group, availability, area, venue, fixtures, results, statistics, photographs, video, referee information and profile details you choose to provide.",
       "If you use player matching, we keep who you said yes or no to, results, ratings, and what players say about each other's behaviour, paying and turning up. Your yes or no is private until both say yes. Your place is kept only to about five kilometres.",
       "Service information may include messages, reports, confirmations, device or browser information, approximate usage events and information stored on your device. Precise device location is requested only when a feature needs it and your device grants permission.",
@@ -591,6 +597,7 @@ const PRIVACY_SECTIONS = [
     body: [
       "We use reasonable technical and organisational safeguards, but no online system is completely secure. Keep your password private and report suspected account misuse.",
       "We keep information only for as long as needed for the purpose described, safety and dispute records, legal obligations or a legitimate community record. Some information may remain in backups for a limited period after deletion.",
+      "When you delete your account, one-to-one results stay without your name. For one year we keep your rating, player reviews and blocks under a coded form of your phone number or email, so that a bad record or a block cannot be wiped by deleting and joining again.",
     ],
   },
   {
@@ -843,6 +850,57 @@ function DeleteAccountAction() {
       <Ionicons name="trash-outline" size={20} color={C.danger} />
       <AppText style={s.deleteAccountText}>Delete my account</AppText>
     </Pressable>
+  );
+}
+
+// Deleting asks for the password (or Google, or Apple) first. Then everything
+// goes in one go, and says so if it did not.
+function DeleteAccountSheet({ open, close, run }) {
+  const ways = open ? signInWays() : [];
+  const google = ways.includes("google.com") && googleSignInAvailable();
+  const apple = ways.includes("apple.com");
+  const withPassword = ways.includes("password") || (!google && !apple);
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const go = async (proof) => {
+    if (busy) return;
+    if (!proof.kind && !password) return setProblem("Write your password.");
+    setProblem("");
+    setBusy(true);
+    try {
+      if (await proveItIsMe(proof)) await run();
+    } catch (error) {
+      setProblem(plainError(error) || "That did not finish. Check your internet and try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <BottomSheet open={open} close={() => (busy ? null : close())}>
+      <AppText style={my.sheetTitle}>Delete your account?</AppText>
+      <AppText style={my.rowSub}>Your name, posts, free days, pictures and login go now. This cannot be undone.</AppText>
+      <AppText style={my.rowSub}>Your game results stay for the people you played, without your name. Come back within a year with the same phone or email and your rating is waiting.</AppText>
+      {withPassword ? (
+        <>
+          <TextInput value={password} onChangeText={(text) => { setPassword(text); setProblem(""); }} onSubmitEditing={() => go({ password })} style={s.authInput} placeholder="Your password" placeholderTextColor={C.muted} secureTextEntry autoComplete="current-password" textContentType="password" autoCapitalize="none" accessibilityLabel="Your password" />
+          <MotionPressable onPress={() => go({ password })} disabled={busy} style={[s.saveLineupButton, { backgroundColor: C.danger }, busy && s.buttonDisabled]} accessibilityRole="button">
+            {busy ? <ActivityIndicator color="white" /> : null}
+            <AppText style={s.saveLineupText}>Delete my account</AppText>
+          </MotionPressable>
+        </>
+      ) : busy ? <ActivityIndicator color={C.redDark} /> : <AppText style={my.rowTitle}>Sign in once more to delete it</AppText>}
+      {google && !busy ? (
+        GoogleButton ? <GoogleButton onToken={(idToken) => go({ kind: "google", idToken })} /> : (
+          <Pressable onPress={() => go({ kind: "google" })} style={s.googleButton} accessibilityRole="button"><Ionicons name="logo-google" size={20} color={C.ink} /><AppText style={s.googleButtonText}>Continue with Google</AppText></Pressable>
+        )
+      ) : null}
+      {apple && !busy && Platform.OS === "ios" ? (
+        <Pressable onPress={() => go({ kind: "apple" })} style={s.googleButton} accessibilityRole="button"><Ionicons name="logo-apple" size={20} color={C.ink} /><AppText style={s.googleButtonText}>Continue with Apple</AppText></Pressable>
+      ) : null}
+      {problem ? <AppText style={tr.error} accessibilityRole="alert">{problem}</AppText> : null}
+      <Pressable onPress={close} disabled={busy} style={my.doorSecond} accessibilityRole="button"><AppText style={my.doorSecondText}>Keep my account</AppText></Pressable>
+    </BottomSheet>
   );
 }
 
@@ -16002,6 +16060,7 @@ function App() {
   const [trainers, setTrainers] = useState([]);
   const [classes, setClasses] = useState([]);
   const [partnerPosts, setPartnerPosts] = useState([]);
+  const [deleting, setDeleting] = useState(false);
   const [sportGroups, setSportGroups] = useState([]);
   const [trainLoading, setTrainLoading] = useState(false);
   const [trainError, setTrainError] = useState("");
@@ -17049,34 +17108,16 @@ function App() {
     ]);
   };
   const runDeleteAccount = async () => {
-    try {
-      await forgetPictures();
-      await forgetMatches();
-      await forgetPush();
-      await deleteAccount();
-      await signOut();
-      Alert.alert("Account deleted", "Your account and profile were removed.");
-    } catch (problem) {
-      showActionError(
-        "Your account was not deleted.",
-        plainError(problem) || "The delete did not finish.",
-        "Check your connection and try again.",
-      );
-    }
+    const twice = (work) => work().catch(work);
+    await twice(forgetMatches);
+    await twice(forgetPictures);
+    await forgetPush();
+    await deleteAccount();
+    setDeleting(false);
+    await signOut();
+    Alert.alert("Account deleted", "Your account and your posts are gone.");
   };
-  const confirmDeleteAccount = () => {
-    const message =
-      "This permanently deletes your Grassroots account and profile. Teams you created stay for your teammates. This cannot be undone.";
-    if (Platform.OS === "web") {
-      if (typeof globalThis.confirm !== "function" || globalThis.confirm(message))
-        runDeleteAccount();
-      return;
-    }
-    Alert.alert("Delete your account?", message, [
-      { text: "Cancel", style: "cancel" },
-      { text: "Delete", style: "destructive", onPress: runDeleteAccount },
-    ]);
-  };
+  const confirmDeleteAccount = () => setDeleting(true);
   const confirmSignOut = () => {
     const leave = () => restPush().then(signOut);
     if (Platform.OS === "web") {
@@ -18300,6 +18341,7 @@ function App() {
       </RoleBarContext.Provider>
       </DeleteTeamContext.Provider>
       </DeleteAccountContext.Provider>
+      {deleting ? <DeleteAccountSheet open close={() => setDeleting(false)} run={runDeleteAccount} /> : null}
       <Dock
         items={navItems}
         tab={tab}
@@ -18930,6 +18972,7 @@ function PartnerForm({ sport, initial, profileName, onSave, onDelete, close }) {
   const [days, setDays] = useDraftState(draftKey, "days", initial?.days || ["Sat"]);
   const [time, setTime] = useDraftState(draftKey, "time", initial?.time || "07:00");
   const [note, setNote] = useDraftState(draftKey, "note", initial?.note || "");
+  const [playWith, setPlayWith] = useDraftState(draftKey, "with", initial?.with || "Anyone");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const save = async () => {
@@ -18939,7 +18982,7 @@ function PartnerForm({ sport, initial, profileName, onSave, onDelete, close }) {
     if (!days.length) return setError("Choose at least one day.");
     setSaving(true);
     try {
-      await onSave({ sport, name, level, format, area, days, time, note });
+      await onSave({ sport, with: playWith, name, level, format, area, days, time, note });
       clearDraft(draftKey);
       close(true);
     } catch (problem) {
@@ -18967,6 +19010,9 @@ function PartnerForm({ sport, initial, profileName, onSave, onDelete, close }) {
           <QuickChoices options={PARTNER_LEVELS} value={level} onChange={setLevel} />
           <FormLabel required>Singles or doubles?</FormLabel>
           <QuickChoices options={PARTNER_FORMATS} value={format} onChange={setFormat} />
+          <FormLabel>Who do you want to play?</FormLabel>
+          <QuickChoices options={PARTNER_WITH} value={playWith} onChange={setPlayWith} />
+          {playWith !== "Anyone" ? <AppText style={[my.rowSub, { marginTop: 8 }]}>Only {playWith.toLowerCase()} see your post, and you see only {playWith.toLowerCase()}. People who did not say are left out.</AppText> : null}
           <FormLabel required>Where can you play?</FormLabel>
           <TextInput value={area} onChangeText={setArea} style={s.formInput} placeholder="Courts or area, and town" placeholderTextColor={C.muted} maxLength={160} />
           <FormLabel required>Days</FormLabel>
@@ -19028,7 +19074,7 @@ function PartnerCard({ post, mine, guest, onNeedAccount, onMessage, onEdit }) {
         <View style={tr.coachAvatar}><AppText style={tr.coachAvatarText}>{initials(post.name || "P")}</AppText><OnDot uid={mine ? "" : post.ownerId} /></View>
         <View style={{ flex: 1 }}>
           <AppText style={tr.cardTitle} numberOfLines={1}>{mine ? `${post.name} (you)` : post.name}</AppText>
-          <AppText style={tr.cardSub} numberOfLines={1}>{post.level} · {post.format}</AppText>
+          <AppText style={tr.cardSub} numberOfLines={1}>{post.level} · {post.format}{["Women", "Men"].includes(post.with) ? ` · ${post.with} only` : ""}</AppText>
         </View>
         <View style={tr.levelBadge}><SportIcon sport={post.sport} size={22} /></View>
       </View>
@@ -19817,6 +19863,57 @@ function RankingsPreview({ teams = [], team, leagues = [] }) {
   );
 }
 
+// How a place on the table is earned, in plain words. Opened from every ranking.
+const RANK_TEAM = [
+  ["trophy", "Win 3 points, draw 1", "Lose and you get 0. Your points only go up."],
+  ["checkmark-done", "Both teams confirm", "A score counts only when the other team says it is right."],
+  ["swap-vertical", "Same points?", "The better goal difference (GD) goes first. That is what you scored minus what you let in."],
+  ["football", "Players", "Goals, assists and matches come only from confirmed matches."],
+  ["location", "Your town, your country", "Press the buttons on top to see who is best near you, or everywhere."],
+];
+const RANK_PLAYER = [
+  ["flag", "You start at your level", "Beginner 900, Improver 1050, Club player 1200, Strong 1350."],
+  ["trending-up", "Win and your number goes up", "Lose and it goes down. Beat someone stronger and it goes up more."],
+  ["checkmark-done", "You both agree the result", "If the other player says nothing for 3 days, the result stands."],
+  ["star", "Games made here count most", "A game you add afterwards counts less than half. A clear win counts a little more than a close one."],
+  ["repeat", "Play different people", "Play 3 different people to get your place, win or lose. The same person again and again counts less."],
+];
+function HowRankings({ sport }) {
+  const [open, setOpen] = useState(false);
+  const person = sportInfo(sport || DEFAULT_SPORT).kind === "partner";
+  return (
+    <>
+      <Pressable onPress={() => setOpen(true)} style={[ex.linkBtn, { flexDirection: "row", gap: 8, alignItems: "center" }]} accessibilityRole="button">
+        <Ionicons name="help-circle-outline" size={22} color={C.redDark} />
+        <AppText style={ex.linkText}>How rankings work</AppText>
+      </Pressable>
+      <BottomSheet open={open} close={() => setOpen(false)}>
+        <AppText style={my.sheetTitle}>How rankings work</AppText>
+        {person ? (
+          <View style={rk.example}>
+            <AppText style={my.rowTitle}>You are 1200 and you win</AppText>
+            {[["Against 1350", "+34"], ["Against 1200", "+24"], ["Against 1050", "+14"]].map(([who, up]) => (
+              <View key={who} style={{ flexDirection: "row", alignItems: "center" }}>
+                <AppText style={[my.rowSub, { flex: 1 }]}>{who}</AppText>
+                <View style={{ width: Number(up) * 3, height: 10, borderRadius: 5, backgroundColor: C.green, marginRight: 10 }} />
+                <AppText style={[my.swipeNumber, { width: 52, textAlign: "right" }]} maxSize={22}>{up}</AppText>
+              </View>
+            ))}
+          </View>
+        ) : null}
+        {(person ? RANK_PLAYER : RANK_TEAM).map(([icon, title, body]) => (
+          <View key={title} style={{ flexDirection: "row", gap: 12 }}>
+            <Ionicons name={icon} size={24} color={C.redDark} />
+            <View style={{ flex: 1 }}><AppText style={my.rowTitle}>{title}</AppText><AppText style={my.rowSub}>{body}</AppText></View>
+          </View>
+        ))}
+        <AppText style={my.rowSub}>Nobody can pay for a place. {person ? "Deleting your account does not wipe your number." : ""}</AppText>
+        <Pressable onPress={() => setOpen(false)} style={my.doorSecond} accessibilityRole="button"><AppText style={my.doorSecondText}>OK</AppText></Pressable>
+      </BottomSheet>
+    </>
+  );
+}
+
 const PLAYER_BOARDS = [["Goals", "goals"], ["Assists", "assists"], ["Matches", "appearances"]];
 
 function RankingsScreen({ start, team, teams = [], leagues = [], matches = [], publicProfiles = [], currentUid, guest, onNeedAccount, onJoinLeague, onCreateLeague, notifications = [] }) {
@@ -19917,6 +20014,7 @@ function RankingsScreen({ start, team, teams = [], leagues = [], matches = [], p
             </Pressable>
           ))}
         </View>
+        <HowRankings sport={sport} />
         <View style={ex.section}>
           {view === "Teams" ? (
             <>
@@ -19926,7 +20024,6 @@ function RankingsScreen({ start, team, teams = [], leagues = [], matches = [], p
                 {table.map((entry, index) => <RankRow key={entry.team.id} position={index + 1} team={entry.team} stats={entry.stats} mine={entry.team.id === team?.id} onPress={() => setTeamOpen(entry.team)} />)}
                 {!listsReady && !teams.length ? <SkeletonRows count={5} /> : Array.from({ length: Math.max(0, 5 - table.length) }, (_, i) => <OpenRow key={`open-${i}`} position={table.length + i + 1} onPress={startTeam} />)}
               </View>
-              <AppText style={ex.hint}>Win 3 points. Draw 1. Both teams must confirm the score.</AppText>
               {!team ? (
                 <MotionPressable style={ex.bigBtn} onPress={startTeam} accessibilityRole="button"><AppText style={ex.bigBtnText}>Get your team on the table</AppText></MotionPressable>
               ) : null}
@@ -19979,6 +20076,7 @@ function RankingsScreen({ start, team, teams = [], leagues = [], matches = [], p
 
 const rk = StyleSheet.create({
   titleRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  example: { gap: 6, padding: 14, borderRadius: 16, backgroundColor: "#FFF6D9" },
   card: { borderRadius: 18, overflow: "hidden", backgroundColor: C.white, borderWidth: 1, borderColor: C.line },
   head: { flexDirection: "row", alignItems: "center", paddingHorizontal: 14, minHeight: 38, backgroundColor: C.redDark },
   headText: { color: C.white, fontSize: 14, fontFamily: F.bold },
@@ -20703,7 +20801,7 @@ function ReportSheet({ person, close, onBlock }) {
   );
 }
 
-function FindPlayers({ onPost, onMessage }) {
+function FindPlayers({ onPost, onMessage, onSuits }) {
   const { sport, me, place, mates } = useContext(SportContext);
   const [daring, setDaring] = useState(null);
   const busyWith = (uid) => (mates?.items || []).find((item) => item.uid === uid && item.sport === sport && !item.along && ["ask", "yes"].includes(item.state));
@@ -20721,6 +20819,8 @@ function FindPlayers({ onPost, onMessage }) {
     try {
       const found = await askMatch(sport, { do: "deck", town, lat: near?.latitude, lon: near?.longitude });
       setData(found);
+      onSuits?.(found);
+      if (found.back) toast("Welcome back. Your rating is where you left it.");
     } catch (error) {
       setProblem(plainError(error) || "That did not work. Try again.");
     }
@@ -20821,6 +20921,7 @@ function FindPlayers({ onPost, onMessage }) {
           </View>
         </View>
       ) : null}
+      {data ? <HowRankings sport={sport} /> : null}
       {bad ? <ReportSheet person={bad} close={() => setBad(null)} onBlock={block} /> : null}
       {daring ? <ChallengeSheet person={daring} sport={sport} close={() => setDaring(null)} done={(words) => { setDaring(null); toast(words); }} /> : null}
       <BottomSheet open={Boolean(made)} close={() => setMade(null)}>
@@ -21806,7 +21907,7 @@ function AddGameForm({ me, mates, sport, close, start }) {
   const [outside, setOutside] = useState(Boolean(me?.guest || me?.minor));
   const [stars, setStars] = useState(0);
   const [problem, setProblem] = useState("");
-  const past = Object.values(Object.fromEntries([...(mates?.history || []).map((game) => ({ uid: game.vsUid, name: game.vs, sport: game.sport }))].filter((item) => item.sport === sport).map((item) => [item.uid, item]))).slice(0, 5);
+  const past = Object.values(Object.fromEntries([...(mates?.history || []).map((game) => ({ uid: game.vsUid, name: game.vs, sport: game.sport }))].filter((item) => item.uid && item.sport === sport).map((item) => [item.uid, item]))).slice(0, 5);
   const [result, setResult] = useState("");
   const [vs, setVs] = useState("");
   const [score, setScore] = useState("");
@@ -22136,7 +22237,7 @@ function NearTitle({ what, onAll }) {
 }
 
 // Home shows the one person who suits you best right now, with the reasons.
-function BestMatch({ onPost }) {
+function BestMatch({ onPost, onSuits }) {
   const { sport, me, place, mates, go } = useContext(SportContext);
   const [data, setData] = useState(null);
   const [skip, setSkip] = useState(0);
@@ -22147,7 +22248,7 @@ function BestMatch({ onPost }) {
   useEffect(() => {
     if (off) return undefined;
     let here = true;
-    askMatch(sport, { do: "deck", town: near ? `${near.city}, ${near.iso || near.country}` : "", lat: near?.latitude, lon: near?.longitude }).then((said) => here && setData(said)).catch(() => {});
+    askMatch(sport, { do: "deck", town: near ? `${near.city}, ${near.iso || near.country}` : "", lat: near?.latitude, lon: near?.longitude }).then((said) => { if (!here) return; setData(said); onSuits?.(said); if (said.back) toast("Welcome back. Your rating is where you left it."); }).catch(() => {});
     return () => { here = false; };
   }, [off, sport, near?.city, open]);
   if (off || !data) return null;
@@ -22748,6 +22849,7 @@ function SportFacet({
   const [form, setForm] = useState(null);
   const [coachView, setCoachView] = useState("classes");
   const [notice, setNotice] = useState("");
+  const [suits, setSuits] = useState(null);
   const info = sportInfo(sport);
   const openForm = (name) => (guest ? onNeedAccount() : explore.me?.minor && ["partner", "group", "trainer", "class"].includes(name) ? toast(ASK_PARENT) : setForm(name));
   const closeForm = (saved, message) => {
@@ -22769,7 +22871,10 @@ function SportFacet({
   const shared = { currentUid, guest, onNeedAccount };
   const sportClasses = classes.filter((item) => item.sport === sport).sort((a, b) => (b.ownerId === currentUid) - (a.ownerId === currentUid) || spotsLeft(b) - spotsLeft(a));
   const sportCoaches = trainers.filter((item) => (item.sports || []).includes(sport));
-  const sportPartners = partnerPosts.filter((item) => item.sport === sport).sort((a, b) => (b.ownerId === currentUid) - (a.ownerId === currentUid));
+  // women only or men only, on their side and on mine (the server decides too)
+  const picky = (post) => ["Women", "Men"].includes(post?.with);
+  const suitsUs = (post) => post.ownerId === currentUid || ((!picky(post) || (suits?.gender && post.with === { female: "Women", male: "Men" }[suits.gender])) && (!picky(myPartnerPost) || Boolean(suits?.fit?.includes(post.ownerId))));
+  const sportPartners = partnerPosts.filter((item) => item.sport === sport && suitsUs(item)).sort((a, b) => (b.ownerId === currentUid) - (a.ownerId === currentUid));
   const sportGroups = groups.filter((item) => item.sport === sport).sort((a, b) => (b.ownerId === currentUid) - (a.ownerId === currentUid) || (b.memberCount || 0) - (a.memberCount || 0));
   const coachesThis = myTrainer && (myTrainer.sports || []).includes(sport);
   const classCount = (uid) => classes.filter((item) => item.ownerId === uid).length;
@@ -22815,7 +22920,7 @@ function SportFacet({
         quick={[["flash-outline", partner ? "Invite a friend" : "Invite friends", () => explore.makeGame(null)]]}
         meets={mine}
         post={myPartnerPost}
-        best={partner ? <BestMatch onPost={primary.action} /> : null}
+        best={partner ? <BestMatch onPost={primary.action} onSuits={setSuits} /> : null}
         notifications={notifications}
         notice={<>{noticeBox}{errorBox}</>}
       >
@@ -22832,7 +22937,7 @@ function SportFacet({
       <>
         {noticeBox}
         {errorBox}
-        <FindPlayers key={`${sport}-${myPartnerPost ? "in" : "out"}`} onPost={primary.action} onMessage={onMessage} />
+        <FindPlayers key={`${sport}-${myPartnerPost ? "in" : "out"}`} onPost={primary.action} onMessage={onMessage} onSuits={setSuits} />
         <View style={[tr.list, { paddingTop: 26 }]}>
           <AppText style={my.title}>Everyone</AppText>
           <MotionPressable style={tr.bigCta} onPress={primary.action} accessibilityRole="button">

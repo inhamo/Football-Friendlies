@@ -39,7 +39,7 @@ export async function member(request, env) {
   const token = (request.headers.get("authorization") || "").replace(/^Bearer /, "");
   const claims = await whoIs(token, env.EXPO_PUBLIC_FIREBASE_PROJECT_ID);
   if (claims.firebase?.sign_in_provider === "anonymous") throw new Refuse("Join free first.", 401);
-  return { token, uid: claims.sub };
+  return { token, uid: claims.sub, email: String(claims.email || "").toLowerCase() };
 }
 export async function answer(name, work) {
   try {
