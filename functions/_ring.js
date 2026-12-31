@@ -16,7 +16,7 @@ export async function keys(db) {
   return JSON.parse(saved);
 }
 
-export async function ring(db, uids, note) {
+export async function ring(db, uids, note, ttl = 86400) {
   if (!uids.length) return 0;
   const { open, secret } = await keys(db);
   const vapid = { subject: SITE, publicKey: open, privateKey: secret };
@@ -24,7 +24,7 @@ export async function ring(db, uids, note) {
   const sent = await Promise.all(phones.map(async (phone) => {
     try {
       const sealed = await buildPushPayload(
-        { data: note, options: { ttl: 86400, urgency: "high" } },
+        { data: note, options: { ttl, urgency: "high" } },
         { endpoint: phone.endpoint, expirationTime: null, keys: { p256dh: phone.p256dh, auth: phone.auth } },
         vapid,
       );

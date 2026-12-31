@@ -27,7 +27,7 @@ import createIconSet from "@expo/vector-icons/createIconSet";
 import { Asset } from "expo-asset";
 import { useFonts } from "expo-font";
 import AsyncStorage from "./services/storage";
-import { forgetPush, keepPush, onPushOpen, pushState, restPush, turnOffPush, turnOnPush } from "./services/push";
+import { forgetPush, keepPush, onPushOpen, openedForCall, pushState, restPush, turnOffPush, turnOnPush } from "./services/push";
 import { addPicture, askMatch, callPhone, forgetMatches, forgetPictures, loadPictures, pictureUri, removePicture, reportPicture, sayHere } from "./services/live";
 import { canAddPictures, shrink } from "./services/shrink";
 import BrandOpening from "./components/BrandOpening";
@@ -16712,7 +16712,8 @@ function App() {
     setUserRole("Player");
   }, [setRoleData, setUserRole, userRole]);
   // The brand opening plays in full once per start (tap to skip).
-  const [introDone, setIntroDone] = useState(false);
+  // opened from a ringing call: no opening film, straight to Answer
+  const [introDone, setIntroDone] = useState(openedForCall);
   // The policy pages never wait for the opening: store reviewers and worried
   // parents arrive there straight from a link.
   const uiLoading = ["terms", "privacy", "child-safety", "delete-account"].includes(publicRoute)
@@ -16798,7 +16799,8 @@ function App() {
   useEffect(() => {
     if (!alertUid || !alertKind) return;
     return onPushOpen((page) => {
-      if (String(page).startsWith("Call:")) return setCallNow((now) => now || { id: String(page).slice(5) });
+      const calling = /^(Call|Answer):([\w-]+)$/.exec(String(page));
+      if (calling) return setCallNow((now) => (now?.id === calling[2] && calling[1] === "Answer" ? { ...now, answer: true } : now || { id: calling[2], answer: calling[1] === "Answer" }));
       loadMates();
       const pages = alertKind === "team" ? ["Matches", "Teams"] : ["Chat", "Partners"];
       openTab(pages.includes(page) ? page : "Home");
@@ -21613,6 +21615,7 @@ function CallScreen({ call, close }) {
     };
     run().catch((error) => { if (alive) { over.current = true; line.current?.close(); setWords(plainError(error) || "The call did not start."); setState("over"); } });
     const began = Date.now();
+    let rung = began;
     let answered = false;
     const watch = setInterval(async () => {
       if (over.current || !id.current) return;
@@ -21625,7 +21628,11 @@ function CallScreen({ call, close }) {
         setState("joining");
         line.current.accept(said.answer).catch(() => end("The call did not connect."));
       }
-      if (!call.id && !answered && Date.now() - began > 58000) end("No answer.");
+      if (!call.id && !answered && Date.now() - began > 58000) return end("No answer.");
+      if (!call.id && !answered && said.state === "ring" && Date.now() - rung > 6000) {
+        rung = Date.now();
+        callPhone({ do: "again", id: id.current }).catch(() => {});
+      }
     }, 2000);
     return () => { alive = false; clearInterval(watch); if (!over.current) end(); };
   }, []);
@@ -21652,6 +21659,10 @@ function CallScreen({ call, close }) {
       end(plainError(error) || "The call did not connect.");
     }
   };
+  // "Answer" was already pressed on the phone's notice
+  useEffect(() => {
+    if (call.answer && state === "ringing") answer();
+  }, [call.answer]);
   const said = { starting: "Starting", calling: words || "Ringing", ringing: "is calling you", joining: "Connecting", on: `${Math.floor(talked / 60)}:${String(talked % 60).padStart(2, "0")}`, over: words }[state];
   const round = (icon, label, color, press) => (
     <Pressable onPress={press} style={{ alignItems: "center", gap: 8 }} accessibilityRole="button" accessibilityLabel={label}>

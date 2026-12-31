@@ -81,3 +81,5 @@ export function onPushOpen(go) {
   navigator.serviceWorker?.addEventListener("message", hear);
   return () => navigator.serviceWorker?.removeEventListener("message", hear);
 }
+// This visit started by pressing a ringing call.
+export const openedForCall = typeof window !== "undefined" && /^(Call|Answer):/.test(new URL(window.location.href).searchParams.get("open") || "");

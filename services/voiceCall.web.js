@@ -17,7 +17,8 @@ export async function makeLine(onState) {
   speaker.setAttribute("playsinline", "");
   line.ontrack = (event) => {
     speaker.srcObject = event.streams[0];
-    speaker.play().catch(() => {});
+    // answered from the phone's notice: some phones want one touch before sound
+    speaker.play().catch(() => window.addEventListener("pointerdown", () => speaker.play().catch(() => {}), { once: true }));
   };
   line.onconnectionstatechange = () => onState(line.connectionState);
   // wait briefly for the ways to reach this phone, then send them all at once

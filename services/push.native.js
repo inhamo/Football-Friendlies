@@ -15,3 +15,4 @@ export async function tellPhones(kind, id) {
     await fetch("https://alone-grassroots.pages.dev/api/push", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ do: "tell", kind, id }) });
   } catch {}
 }
+export const openedForCall = false;
