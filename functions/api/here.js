@@ -20,6 +20,8 @@ export function onRequest({ request, env }) {
     const asks = await db.prepare("SELECT (SELECT COUNT(*) FROM dares WHERE b = ?1 AND state = 'ask' AND start > ?2) + (SELECT COUNT(*) FROM games WHERE b = ?1 AND state = 'waiting') + (SELECT COUNT(*) FROM joins j JOIN dares d ON d.id = j.dare WHERE j.uid = ?1 AND j.state = 'ask' AND d.state = 'yes' AND d.start > ?2) AS n").bind(uid, now).first("n").catch(() => 0);
     const news = await db.prepare("SELECT MAX(at) AS n FROM notes WHERE uid = ? AND seen = 0").bind(uid).first("n").catch(() => 0);
     const call = await db.prepare("SELECT id, a_name AS name FROM calls WHERE b = ? AND state = 'ring' AND at > ? ORDER BY at DESC LIMIT 1").bind(uid, now - 60e3).first().catch(() => null);
-    return json({ online: list.map((row) => row.uid), asks, news: news || 0, call: call || null });
+    // only people with an agreed game can be called, so only their phones listen closely
+    const callable = Boolean(await db.prepare("SELECT 1 AS x FROM pairs WHERE open = 1 AND (a = ?1 OR b = ?1) LIMIT 1").bind(uid).first().catch(() => null));
+    return json({ callable, online: list.map((row) => row.uid), asks, news: news || 0, call: call || null });
   });
 }

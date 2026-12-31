@@ -63,7 +63,7 @@ import { clearDraft, useDraftState, useKeptDraft } from "./services/drafts";
 import CourtArt from "./components/CourtArt";
 import { badgesFor } from "./services/badges";
 import { parseSets, winnerOf, writeSets } from "./services/setScore";
-import { canCall, makeLine } from "./services/voiceCall";
+import { canCall, clearCallNotice, inUse, makeLine, startRinging } from "./services/voiceCall";
 import { EMPTY_JOURNAL, canDraw, countsGoals, countsWins, mergeJournal, plansFor, recordFor, sessionWord } from "./services/journal";
 import { sportColor } from "./services/sportLooks";
 import { useBackLayer } from "./services/backLayer";
@@ -16103,6 +16103,7 @@ function App() {
   const [asksForMe, setAsksForMe] = useState(0); // challenges and results waiting for my answer
   const [matesData, setMatesData] = useState(null); // games agreed with other members
   const [callNow, setCallNow] = useState(null);
+  const [callable, setCallable] = useState(false);
   const [sportPageOpen, setSportPageOpen] = useState(false);
   const [setup, setSetup] = useState(false);
   const newsSeen = useRef("");
@@ -16817,8 +16818,9 @@ function App() {
     const say = () => {
       if (AppState.currentState && AppState.currentState !== "active") return;
       sayHere(hideOnline || isMinor)
-        .then(({ online: list, asks, news, call }) => {
+        .then(({ online: list, asks, news, call, callable: can }) => {
           if (!here) return;
+          setCallable(Boolean(can) && canCall());
           setAsksForMe(asks);
           const fresh = `${asks}:${news}`;
           if (newsSeen.current !== fresh) loadMates();
@@ -16838,6 +16840,19 @@ function App() {
       watch.remove();
     };
   }, [alertUid, hideOnline, isMinor]);
+  // A call rings here within seconds while the app is open: nobody has to leave
+  // and come back. Phones with nobody to call them do not ask.
+  useEffect(() => {
+    if (!alertUid || !callable || callNow) return undefined;
+    let here = true;
+    const listen = () => {
+      if (!inUse()) return;
+      callPhone({ do: "wait" }).then(({ call }) => { if (here && call) setCallNow((now) => now || { id: call.id, name: call.name }); }).catch(() => {});
+    };
+    listen();
+    const clock = setInterval(listen, 4000);
+    return () => { here = false; clearInterval(clock); };
+  }, [alertUid, callable, callNow]);
   const refreshPictures = useCallback(async () => {
     if (!alertUid || !activeSport) return setPictures({ sport: "", items: [] });
     const items = await loadPictures({ sport: activeSport }).catch(() => null);
@@ -18302,6 +18317,7 @@ function App() {
       value={sportSpace}
     >
     <SafeAreaView style={s.safe}>
+      {callNow ? <CallScreen key={callNow.id || callNow.uid} call={callNow} close={() => setCallNow(null)} /> : null}
       <StatusBar barStyle="dark-content" />
       <DeleteAccountContext.Provider
         value={authSession.type === "account" ? confirmDeleteAccount : null}
@@ -18356,7 +18372,6 @@ function App() {
         }}
       />
       {sportPageOpen ? <SportPage key={activeSport} close={() => setSportPageOpen(false)} /> : null}
-      {callNow ? <CallScreen key={callNow.id || callNow.uid} call={callNow} close={() => setCallNow(null)} /> : null}
       {setup && shared && !callNow ? <FirstSetup done={() => { setSetup(false); AsyncStorage.setItem(`grassroots.setup.${currentUid}`, "1").catch(() => {}); }} /> : <BadgeNews uid={shared ? currentUid : ""} />}
     </SafeAreaView>
     </SportContext.Provider>
@@ -21563,6 +21578,7 @@ function CallScreen({ call, close }) {
   const [words, setWords] = useState("");
   const [muted, setMuted] = useState(false);
   const [talked, setTalked] = useState(0);
+  const [small, setSmall] = useState(false); // keep talking and use the app
   const line = useRef(null);
   const id = useRef(call.id || "");
   const over = useRef(false);
@@ -21614,6 +21630,14 @@ function CallScreen({ call, close }) {
     return () => { alive = false; clearInterval(watch); if (!over.current) end(); };
   }, []);
   useEffect(() => {
+    if (state === "ringing" || state === "calling") return startRinging(state === "ringing");
+    clearCallNotice();
+    if (state !== "over") return undefined;
+    // an ended call goes away by itself, so the next one can ring
+    const away = setTimeout(close, 6000);
+    return () => clearTimeout(away);
+  }, [state]);
+  useEffect(() => {
     if (state !== "on") return undefined;
     const clock = setInterval(() => setTalked((n) => n + 1), 1000);
     return () => clearInterval(clock);
@@ -21635,18 +21659,31 @@ function CallScreen({ call, close }) {
       <AppText style={my.viewerText} maxSize={16}>{label}</AppText>
     </Pressable>
   );
+  if (small)
+    return (
+      <View style={my.callBar}>
+        <Pressable onPress={() => setSmall(false)} style={my.callBarOpen} accessibilityRole="button" accessibilityLabel={`Back to the call with ${name}`}>
+          <Ionicons name="call" size={18} color={C.white} />
+          <AppText style={[my.callBarText, { flexShrink: 1 }]} maxSize={18} numberOfLines={1}>{callName(name)}</AppText>
+          <AppText style={my.callBarText} maxSize={18} numberOfLines={1}>{state === "over" ? "Call ended" : said}</AppText>
+        </Pressable>
+        <Pressable onPress={() => (state === "over" ? close() : end())} style={my.callBarEnd} accessibilityRole="button" accessibilityLabel={state === "over" ? "Close" : "End call"}>
+          <AppText style={my.callBarText} maxSize={18}>{state === "over" ? "Close" : "End"}</AppText>
+        </Pressable>
+      </View>
+    );
   return (
-    <Modal visible animationType="fade" onRequestClose={() => end()}>
+    <Modal visible animationType="fade" onRequestClose={() => (state === "ringing" ? end() : state === "over" ? close() : setSmall(true))}>
       <SafeAreaView style={[my.viewer, { alignItems: "center", justifyContent: "space-between", paddingVertical: 60 }]}>
         <View style={{ alignItems: "center", gap: 14, paddingHorizontal: 30 }}>
           <Avatar name={name} size={120} color={C.red} />
           <AppText style={[my.viewerTitle, { fontSize: 30 }]}>{name}</AppText>
           <AppText style={[my.viewerText, { textAlign: "center" }]} accessibilityLiveRegion="polite">{said}</AppText>
         </View>
-        <View style={{ flexDirection: "row", gap: 48 }}>
+        <View style={{ flexDirection: "row", gap: state === "ringing" ? 48 : 30 }}>
           {state === "ringing" ? <>{round("close", "No", "#C02637", () => end())}{round("call", "Answer", "#1C8A4C", answer)}</>
             : state === "over" ? round("close", "Close", "#44506A", close)
-            : <>{round(muted ? "mic-off" : "mic", muted ? "Unmute" : "Mute", "#44506A", () => { line.current?.mute(!muted); setMuted(!muted); })}{round("call", "End", "#C02637", () => end())}</>}
+            : <>{round(muted ? "mic-off" : "mic", muted ? "Unmute" : "Mute", "#44506A", () => { line.current?.mute(!muted); setMuted(!muted); })}{round("chevron-down", "Use the app", "#44506A", () => setSmall(true))}{round("call", "End", "#C02637", () => end())}</>}
         </View>
       </SafeAreaView>
     </Modal>
@@ -22639,6 +22676,10 @@ const my = StyleSheet.create({
   badgeIcon: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center", backgroundColor: "#EEF0F4" },
   badgeName: { fontSize: 14, lineHeight: 17, fontFamily: F.bold, color: C.ink, textAlign: "center" },
   badgeHow: { fontSize: 13, lineHeight: 16, fontFamily: F.medium, color: C.muted, textAlign: "center" },
+  callBar: { flexDirection: "row", alignItems: "center", backgroundColor: "#1C8A4C", minHeight: 52, paddingLeft: 16, paddingRight: 8, gap: 10, zIndex: 40 },
+  callBarOpen: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10, minHeight: 52 },
+  callBarText: { color: C.white, fontSize: 16, fontFamily: F.bold },
+  callBarEnd: { minWidth: 64, minHeight: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: "#C02637", paddingHorizontal: 14 },
   callBtn: { width: 76, height: 76, borderRadius: 38, alignItems: "center", justifyContent: "center" },
   capBar: { flexDirection: "row", alignItems: "flex-end", gap: 10, paddingHorizontal: 12, paddingBottom: 14 },
   capInput: { flex: 1, minHeight: 52, maxHeight: 120, minWidth: 0, paddingHorizontal: 18, paddingVertical: 14, borderRadius: 26, backgroundColor: "#1C2940", color: C.white, fontSize: 17, fontFamily: F.regular },

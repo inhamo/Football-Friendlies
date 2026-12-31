@@ -53,3 +53,54 @@ export async function makeLine(onState) {
     },
   };
 }
+
+// The ringing sound. Phones only allow sound after a touch, so the first touch
+// anywhere in the app gets it ready.
+let bell;
+const wake = () => {
+  try {
+    bell = bell || new (window.AudioContext || window.webkitAudioContext)();
+    if (bell.state !== "running") bell.resume().catch(() => {});
+  } catch {}
+};
+let touched = Date.now();
+if (typeof window !== "undefined")
+  for (const kind of ["pointerdown", "touchend", "keydown"]) window.addEventListener(kind, () => { touched = Date.now(); wake(); }, { passive: true });
+// somebody is really using the app, not a page left open on a desk
+export const inUse = () => typeof document !== "undefined" && document.visibilityState === "visible" && Date.now() - touched < 5 * 60e3;
+
+export function startRinging(loud) {
+  const beep = (after, high) => {
+    if (bell?.state !== "running") return;
+    const at = bell.currentTime + after;
+    const tone = bell.createOscillator();
+    const level = bell.createGain();
+    tone.frequency.value = high;
+    level.gain.setValueAtTime(0, at);
+    level.gain.linearRampToValueAtTime(loud ? 0.35 : 0.06, at + 0.03);
+    level.gain.setValueAtTime(loud ? 0.35 : 0.06, at + 0.35);
+    level.gain.linearRampToValueAtTime(0, at + 0.4);
+    tone.connect(level).connect(bell.destination);
+    tone.start(at);
+    tone.stop(at + 0.42);
+  };
+  const once = () => {
+    wake();
+    beep(0.05, loud ? 660 : 425);
+    beep(0.55, loud ? 830 : 425);
+    if (loud) navigator.vibrate?.([350, 150, 350]);
+  };
+  once();
+  const clock = setInterval(once, loud ? 2000 : 3500);
+  return () => {
+    clearInterval(clock);
+    if (loud) navigator.vibrate?.(0);
+  };
+}
+// Answered or over: take the ringing notice off the phone too.
+export async function clearCallNotice() {
+  try {
+    const worker = await navigator.serviceWorker?.getRegistration("/");
+    (await worker?.getNotifications({ tag: "call" }))?.forEach((item) => item.close());
+  } catch {}
+}

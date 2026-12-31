@@ -22,6 +22,11 @@ export function onRequest({ request, env }) {
     }
     const now = Date.now();
     await slow(env, uid, "call", 240);
+    // an open app asks this every few seconds, so a call rings without leaving it
+    if (ask.do === "wait") {
+      const call = await db.prepare("SELECT id, a_name AS name FROM calls WHERE b = ? AND state = 'ring' AND at > ? ORDER BY at DESC LIMIT 1").bind(uid, now - RING).first();
+      return json({ call: call || null });
+    }
     if (ask.do === "start") {
       const them = ask.who;
       if (!ID.test(them || "") || them === uid || !sound(ask.offer)) throw new Refuse("Unknown.", 400);
@@ -38,7 +43,7 @@ export function onRequest({ request, env }) {
         db.prepare("DELETE FROM calls WHERE at < ?").bind(now - 864e5),
         db.prepare("INSERT INTO calls (id, a, b, a_name, offer, state, at) VALUES (?,?,?,?,?,'ring',?)").bind(id, uid, them, name, ask.offer, now),
       ]);
-      const phones = await ring(db, [them], { title: `${name} is calling you`, body: "Open Grassroots to answer.", tag: "call", open: `Call:${id}` }).catch(() => 0);
+      const phones = await ring(db, [them], { title: `${name} is calling you`, body: "Tap to answer.", tag: "call", open: `Call:${id}` }).catch(() => 0);
       return json({ id, rings: phones > 0 });
     }
     const call = ID.test(ask.id || "") && (await db.prepare("SELECT * FROM calls WHERE id = ? AND (a = ? OR b = ?)").bind(ask.id, uid, uid).first());

@@ -22,7 +22,7 @@ async function call(path, { method = "POST", headers = {}, body } = {}) {
 
 export async function sayHere(hide) {
   const said = await call("/api/here", { body: JSON.stringify(hide ? { hide: true } : {}) });
-  return { online: said.online || [], asks: said.asks || 0, news: said.news || 0, call: said.call || null };
+  return { online: said.online || [], asks: said.asks || 0, news: said.news || 0, call: said.call || null, callable: Boolean(said.callable) };
 }
 
 export const pictureUri = (id) => `${BASE}/api/pictures?id=${id}`;
