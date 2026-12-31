@@ -13,10 +13,10 @@ const SPORT = /^[a-z_]{2,30}$/;
 const ID = /^[\w-]{1,128}$/;
 const pairId = (sport, x, y) => `${sport}:${[x, y].sort().join(":")}`;
 const placeKey = (place) => String(place || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-// Everyone plays everyone unless a player asks for women or men only. It has to
+// Women play women and men play men unless a player chooses mixed. It has to
 // suit both sides, and a gender is never sent to anybody else.
 const WANTS = { Women: "female", Men: "male" };
-const onlyFor = (x) => (WANTS[x] ? x : "");
+const onlyFor = (x, gender) => (WANTS[x] ? x : x === "Anyone" ? "" : { female: "Women", male: "Men" }[gender] || "");
 const suits = (me, them) => (!WANTS[me.wants] || WANTS[me.wants] === them.gender) && (!WANTS[them.wants] || WANTS[them.wants] === me.gender);
 const NEED = 3; // marks from this many different people before anything is shown
 
@@ -185,7 +185,7 @@ export function onRequest({ request, env }) {
       const post = await record(project, token, `partnerPosts/${uid}_${sport}`).catch(() => null);
       if (!post) {
         await run("UPDATE players SET live = 0 WHERE uid = ? AND sport = ?", uid, sport);
-        return json({ needsPost: true, gender, fit: null, dares, cards: [], matches: [], table: [] });
+        return json({ needsPost: true, gender, dares, cards: [], matches: [], table: [] });
       }
       // about five kilometres, never the exact spot
       const spot = (x, most) => (Number.isFinite(x) && Math.abs(x) <= most ? Math.round(x * 20) / 20 : null);
@@ -197,7 +197,7 @@ export function onRequest({ request, env }) {
          ON CONFLICT(uid, sport) DO UPDATE SET name=?3, format=?5, area=?6, town=?7, lat=?8, lon=?9, days=?10, time=?11, note=?12, seen=?14, live=1, gender=?15, wants=?16,
          elo = CASE WHEN games = 0 THEN ?13 ELSE elo END, level = ?4`,
         uid, sport, clean(post.name, 40), level, clean(post.format, 20), clean(post.area, 80), clean(ask.town, 60).toLowerCase(), spot(ask.lat, 90), spot(ask.lon, 180),
-        (Array.isArray(post.days) ? post.days : []).map((d) => clean(d, 3)).slice(0, 7).join(","), clean(post.time, 5), clean(post.note, 140), startRating(level), now, gender, onlyFor(post.with),
+        (Array.isArray(post.days) ? post.days : []).map((d) => clean(d, 3)).slice(0, 7).join(","), clean(post.time, 5), clean(post.note, 140), startRating(level), now, gender, onlyFor(post.with, gender),
       );
       const [players, history, mySwipes, likes, games, months, pairs, reals] = await Promise.all([
         all("SELECT * FROM players WHERE sport = ? AND (live = 1 AND seen > ? OR uid = ?) ORDER BY seen DESC LIMIT 400", sport, now - 60 * DAY, uid),
@@ -263,8 +263,11 @@ export function onRequest({ request, env }) {
       });
       const met = Object.fromEntries((await once(`met:${sport}`, () => all("SELECT uid, COUNT(DISTINCT other) AS n FROM (SELECT a AS uid, b AS other FROM games WHERE sport = ?1 AND state = 'yes' AND dare <> '' AND result <> 'none' UNION SELECT b, a FROM games WHERE sport = ?1 AND state = 'yes' AND dare <> '' AND result <> 'none') GROUP BY uid", sport))).map((x) => [x.uid, x.n]));
       // a place in the ranking needs three different opponents, in games arranged here
-      const table = people.filter((p) => p.games >= NEED && p.live && (met[p.uid] || 0) >= NEED).sort((a, b) => b.elo - a.elo).slice(0, 10).map((p, i) => ({ place: i + 1, uid: p.uid, name: p.name, rating: Math.round(p.elo), games: p.games, me: p.uid === uid }));
-      return json({ dares, cards, matches, table, gender, fit: me.wants ? people.filter((p) => suits(me, p)).map((p) => p.uid) : null, back, me: { rating: Math.round(me.elo), games: me.games } });
+// (men and women apart; mixed only when somebody asks for it)
+      const best = (of) => people.filter((p) => p.games >= NEED && p.live && (met[p.uid] || 0) >= NEED && of(p)).sort((a, b) => b.elo - a.elo).slice(0, 10).map((p, i) => ({ place: i + 1, uid: p.uid, name: p.name, rating: Math.round(p.elo), games: p.games, me: p.uid === uid }));
+      const tables = { Women: best((p) => p.gender === "female"), Men: best((p) => p.gender === "male"), Mixed: best(() => true) };
+      const table = tables[{ female: "Women", male: "Men" }[gender] || "Mixed"];
+      return json({ dares, cards, matches, table, gender, fit: people.filter((p) => suits(me, p)).map((p) => p.uid), tables, wait: Math.max(0, NEED - (met[uid] || 0)), back, me: { rating: Math.round(me.elo), games: me.games } });
     }
 
     // ---- challenges: ask, answer, suggest a change
@@ -309,7 +312,8 @@ export function onRequest({ request, env }) {
       const post = await record(project, token, `partnerPosts/${them}_${sport}`).catch(() => null);
       if (!post || (await blocked(them))) throw new Refuse("That player is not taking challenges now.", 404);
       await finished();
-      if (!suits({ gender: myGender }, { wants: onlyFor(post.with) })) throw new Refuse(`${clean(post.name, 40)} is looking to play ${post.with.toLowerCase()}.`, 409);
+      const theirs = onlyFor(post.with, (await one("SELECT gender FROM players WHERE uid = ? AND sport = ?", them, sport))?.gender);
+      if (!suits({ gender: myGender }, { wants: theirs })) throw new Refuse(`${clean(post.name, 40)} is looking to play ${theirs.toLowerCase()}.`, 409);
       const free = (Array.isArray(post.days) ? post.days : []).map((x) => clean(x, 3));
       const wanted = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(`${t.day}T12:00:00Z`).getUTCDay()];
       const otherDay = free.length > 0 && !free.includes(wanted);

@@ -54,7 +54,8 @@ export const spotsLeft = (item) =>
 
 export const PARTNER_LEVELS = ["Beginner", "Improver", "Club player", "Strong"];
 export const PARTNER_FORMATS = ["Singles", "Doubles", "Mixed doubles", "Either"];
-export const PARTNER_WITH = ["Anyone", "Women", "Men"];
+export const PARTNER_WITH = [["Women", "Women"], ["Men", "Men"], ["Anyone", "Mixed"]]; // saved word, shown word
+export const ownSide = (gender) => ({ female: "Women", male: "Men" })[gender] || "Anyone";
 export const GROUP_PACES = ["All levels", "Beginners", "Fast"];
 // What a group's "activity" line means for each sport.
 export const GROUP_ACTIVITY_HINT = {

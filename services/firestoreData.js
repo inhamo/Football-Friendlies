@@ -2746,7 +2746,7 @@ export const savePartnerPost = once(async function savePartnerPost(ownerId, valu
     days: unique(values.days || []).slice(0, 7),
     time: cleanText(values.time, 20),
     note: cleanText(values.note, 300),
-    with: ["Women", "Men"].includes(values.with) ? values.with : "Anyone",
+    with: ["Women", "Men", "Anyone"].includes(values.with) ? values.with : "Anyone",
     active: true,
     updatedAt: serverTimestamp(),
   };

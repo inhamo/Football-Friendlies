@@ -85,6 +85,7 @@ import {
   createAccount,
   deleteAccount,
   proveItIsMe,
+  saveGender,
   signInWays,
   saveAgreement,
   sendPasswordLink,
@@ -203,6 +204,7 @@ import {
   PARTNER_LEVELS,
   PARTNER_FORMATS,
   PARTNER_WITH,
+  ownSide,
   GROUP_PACES,
   GROUP_ACTIVITY_HINT,
   KIND_INFO,
@@ -563,7 +565,7 @@ const PRIVACY_SECTIONS = [
   {
     title: "Information we collect",
     body: [
-      "Account information may include your name, phone number or email address, authentication details and selected roles. We also keep your username, your reminder setting, and your date of birth and gender (only you can see them; gender is used to match players who ask to play women or men only), whether a parent or guardian said yes if you are under 18, and when you agreed to the Terms and this policy.",
+      "Account information may include your name, phone number or email address, authentication details and selected roles. We also keep your username, your reminder setting, and your date of birth and gender (only you can see your date of birth; gender decides if you are matched with women or men and which player ranking you are listed in, so others may see it from that ranking), whether a parent or guardian said yes if you are under 18, and when you agreed to the Terms and this policy.",
       "Sports information may include the games and sessions you write down for yourself, which only you can see, and a team, position, age group, availability, area, venue, fixtures, results, statistics, photographs, video, referee information and profile details you choose to provide.",
       "If you use player matching, we keep who you said yes or no to, results, ratings, and what players say about each other's behaviour, paying and turning up. Your yes or no is private until both say yes. Your place is kept only to about five kilometres.",
       "Service information may include messages, reports, confirmations, device or browser information, approximate usage events and information stored on your device. Precise device location is requested only when a feature needs it and your device grants permission.",
@@ -8666,7 +8668,7 @@ function CreateTeamScreenV2({ close, onCreateTeam }) {
       : savedTeamLocation(),
   );
   const [ageGroup, setAgeGroup] = useDraftState(draftKey, "ageGroup", "Senior");
-  const [teamCategory, setTeamCategory] = useDraftState(draftKey, "teamCategory", "Men's");
+  const [teamCategory, setTeamCategory] = useDraftState(draftKey, "teamCategory", facet.me?.gender === "female" ? "Women's" : "Men's");
   const [sponsor, setSponsor] = useDraftState(draftKey, "sponsor", "");
   const [groundCoordinate, setGroundCoordinate] = useDraftState(draftKey, "groundCoordinate", () =>
     Number.isFinite(facet.place?.latitude)
@@ -15702,10 +15704,7 @@ function RoleWorkspace({
             </Pressable>
           ) : null}
           <View style={{ marginLeft: section === "Chat" ? 0 : 14 }}>
-            <AppText style={s.headerTitle}>PRIVATE CHATS</AppText>
-            <AppText style={s.headerSub}>
-              YOU CAN SEND AND RECEIVE MESSAGES
-            </AppText>
+            <AppText style={section === "Chat" ? s.brandHeaderTitle : s.headerTitle}>Chats</AppText>
           </View>
         </View>
         <View style={s.communityListSection}>
@@ -18204,6 +18203,11 @@ function App() {
     nick: journal.nick || (authSession.type === "account" ? authSession.user?.name : "") || "",
     guest: authSession.type === "guest",
     minor: isMinor,
+    gender: authSession.user?.gender || "",
+    setGender: async (gender) => {
+      await saveGender(gender);
+      setAuthSession((current) => (current?.type === "account" ? { ...current, user: { ...current.user, gender } } : current));
+    },
     join: () => setAuthOpen(true),
     journal: shownJournal,
     practice: journal.games.filter((game) => !alone(game)),
@@ -18862,7 +18866,7 @@ function ClassCard({ item, currentUid, guest, onNeedAccount, onSetMembership, on
               accessibilityRole="button"
             >
               {busy ? <ActivityIndicator color={C.redDark} /> : <Ionicons name="add-circle" size={20} color={C.redDark} />}
-              <AppText style={tr.joinText}>JOIN</AppText>
+              <AppText style={tr.joinText}>{left === 0 ? "FULL" : "JOIN"}</AppText>
             </MotionPressable>
           )}
           <Pressable style={tr.secondaryBtn} onPress={() => (guest ? onNeedAccount() : run(() => onMessage({ ownerId: item.ownerId, name: item.trainerName })))} accessibilityRole="button">
@@ -18972,7 +18976,8 @@ function PartnerForm({ sport, initial, profileName, onSave, onDelete, close }) {
   const [days, setDays] = useDraftState(draftKey, "days", initial?.days || ["Sat"]);
   const [time, setTime] = useDraftState(draftKey, "time", initial?.time || "07:00");
   const [note, setNote] = useDraftState(draftKey, "note", initial?.note || "");
-  const [playWith, setPlayWith] = useDraftState(draftKey, "with", initial?.with || "Anyone");
+  const { me } = useContext(SportContext);
+  const [playWith, setPlayWith] = useDraftState(draftKey, "with", initial?.with || ownSide(me?.gender));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const save = async () => {
@@ -19011,8 +19016,8 @@ function PartnerForm({ sport, initial, profileName, onSave, onDelete, close }) {
           <FormLabel required>Singles or doubles?</FormLabel>
           <QuickChoices options={PARTNER_FORMATS} value={format} onChange={setFormat} />
           <FormLabel>Who do you want to play?</FormLabel>
-          <QuickChoices options={PARTNER_WITH} value={playWith} onChange={setPlayWith} />
-          {playWith !== "Anyone" ? <AppText style={[my.rowSub, { marginTop: 8 }]}>Only {playWith.toLowerCase()} see your post, and you see only {playWith.toLowerCase()}. People who did not say are left out.</AppText> : null}
+          <SideSwitch options={PARTNER_WITH} value={playWith} onChange={setPlayWith} />
+          <AppText style={[my.rowSub, { marginTop: 8 }]}>{playWith === "Anyone" ? "Men and women who also chose Mixed, and players looking for you." : `You see ${playWith.toLowerCase()} only, and only ${playWith.toLowerCase()} see you.`}{me?.gender ? "" : " Say if you are male or female in Me, so others can find you."}</AppText>
           <FormLabel required>Where can you play?</FormLabel>
           <TextInput value={area} onChangeText={setArea} style={s.formInput} placeholder="Courts or area, and town" placeholderTextColor={C.muted} maxLength={160} />
           <FormLabel required>Days</FormLabel>
@@ -19104,9 +19109,8 @@ function PartnerCard({ post, mine, guest, onNeedAccount, onMessage, onEdit }) {
             </Pressable>
           </>
         )}
-        <Pressable style={tr.secondaryBtn} onPress={share} accessibilityRole="button">
-          <Ionicons name="logo-whatsapp" size={18} color={C.green} />
-          <AppText style={tr.secondaryText}>Share</AppText>
+        <Pressable style={[tr.secondaryBtn, { minWidth: 48, justifyContent: "center", paddingHorizontal: 12 }]} onPress={share} accessibilityRole="button" accessibilityLabel="Share on WhatsApp">
+          <Ionicons name="logo-whatsapp" size={22} color={C.green} />
         </Pressable>
       </View>
       {daring ? <ChallengeSheet person={{ uid: post.ownerId, name: post.name, days: post.days, time: post.time, area: post.area }} sport={post.sport} close={() => setDaring(false)} done={(words) => { setDaring(false); toast(words); }} /> : null}
@@ -19253,9 +19257,8 @@ function GroupCard({ item, currentUid, guest, onNeedAccount, onSetMembership, on
           <AppText style={tr.ownerTitle}>You organise this group</AppText>
           <AppText style={tr.ownerNames}>{names.length ? names.join(", ") : "Share the group so people can join."}</AppText>
           <View style={tr.actions}>
-            <Pressable style={tr.secondaryBtn} onPress={share} accessibilityRole="button">
-              <Ionicons name="logo-whatsapp" size={18} color={C.green} />
-              <AppText style={tr.secondaryText}>Share</AppText>
+            <Pressable style={[tr.secondaryBtn, { minWidth: 48, justifyContent: "center", paddingHorizontal: 12 }]} onPress={share} accessibilityRole="button" accessibilityLabel="Share on WhatsApp">
+              <Ionicons name="logo-whatsapp" size={22} color={C.green} />
             </Pressable>
             <Pressable style={tr.secondaryBtn} disabled={busy} onPress={() => {
               const go = () => run(() => onDelete(item));
@@ -19284,9 +19287,8 @@ function GroupCard({ item, currentUid, guest, onNeedAccount, onSetMembership, on
             <Ionicons name="chatbubble-ellipses-outline" size={18} color={C.red} />
             <AppText style={tr.secondaryText}>Message</AppText>
           </Pressable>
-          <Pressable style={tr.secondaryBtn} onPress={share} accessibilityRole="button">
-            <Ionicons name="logo-whatsapp" size={18} color={C.green} />
-            <AppText style={tr.secondaryText}>Share</AppText>
+          <Pressable style={[tr.secondaryBtn, { minWidth: 48, justifyContent: "center", paddingHorizontal: 12 }]} onPress={share} accessibilityRole="button" accessibilityLabel="Share on WhatsApp">
+            <Ionicons name="logo-whatsapp" size={22} color={C.green} />
           </Pressable>
         </View>
       )}
@@ -19634,7 +19636,7 @@ function Dock({ items, tab, onOpen, dots = {} }) {
   return (
     <View nativeID="dock" style={dk.zone}>
       <View style={dk.bar} accessibilityRole="tablist" onLayout={(event) => setWidth(event.nativeEvent.layout.width - 14)}>
-        {width && index >= 0 ? <Animated.View style={[dk.pill, { width: open, backgroundColor: sportColor(sport), transform: [{ translateX: at }] }]} /> : null}
+        {width && index >= 0 ? <Animated.View style={[dk.pill, !wide && { borderRadius: 18 }, { width: open, backgroundColor: sportColor(sport), transform: [{ translateX: at }] }]} /> : null}
         {items.map((item) => {
           const active = item[0] === tab;
           const name = item[2] || item[0];
@@ -19642,9 +19644,9 @@ function Dock({ items, tab, onOpen, dots = {} }) {
             <Pressable key={item[0]} onPress={() => onOpen(item[0])} style={[dk.item, { width: active ? open : other }, active && wide && dk.itemOpen]} accessibilityRole="tab" accessibilityLabel={name} accessibilityHint={dots[item[0]] ? `${dots[item[0]]} new` : undefined} accessibilityState={{ selected: active }} aria-selected={active}>
               <View>
                 <Ionicons name={active ? item[1].replace("-outline", "") : item[1]} size={23} color={active ? C.white : C.redDark} />
-                {dots[item[0]] ? <View style={[dk.dot, active && { right: "auto", left: -10 }]}><AppText style={dk.dotText} maxSize={11}>{dots[item[0]] > 9 ? "9+" : dots[item[0]]}</AppText></View> : null}
+                {dots[item[0]] && !(active && item[0] === "Home") ? <View style={[dk.dot, active && { right: "auto", left: -10 }]}><AppText style={dk.dotText} maxSize={11}>{dots[item[0]] > 9 ? "9+" : dots[item[0]]}</AppText></View> : null}
               </View>
-              <AppText maxSize={active && wide ? 16 : 12} numberOfLines={1} style={[dk.text, active && dk.textOn]}>{name}</AppText>
+              <AppText maxSize={active && wide ? 16 : 12} numberOfLines={1} style={[dk.text, active && dk.textOn, active && !wide && name.length > 6 && { fontSize: 11, letterSpacing: -0.5 }]}>{name}</AppText>
             </Pressable>
           );
         })}
@@ -19798,7 +19800,14 @@ const inCountry = (item, place) => {
 };
 const MEDALS = ["#E5B611", "#B9C0CC", "#C98B52"];
 
-function RankRow({ position, team, stats = {}, mine, onPress }) {
+// Men's and women's teams are ranked apart. "Mixed" is everybody together, and
+// is only shown when somebody chooses it (or never said which they are).
+const RANK_KINDS = [["Women's", "Women"], ["Men's", "Men"], ["Mixed/Open", "Mixed"]];
+const kindFor = (team, gender) => (team ? footballCategory(team) : { female: "Women's", male: "Men's" }[gender] || "Mixed/Open");
+const ofKind = (list, kind) => (kind === "Mixed/Open" ? list : list.filter((item) => footballCategory(item) === kind));
+
+function RankRow({ position, team, stats = {}, mine, onPress, tag }) {
+  const slim = useWindowDimensions().width < 350; // tiny phones: names before goal difference
   const n = (value) => Number(value || 0);
   const gap = n(stats.goalsFor) - n(stats.goalsAgainst);
   const medal = n(stats.matches) ? MEDALS[position - 1] : null;
@@ -19808,23 +19817,26 @@ function RankRow({ position, team, stats = {}, mine, onPress }) {
       <CrestPreview shape={team.crest?.shape || 0} color={team.crest?.color || C.red} label={team.crest?.label || initials(team.name)} small />
       <View style={{ flex: 1 }}>
         <AppText style={rk.name} numberOfLines={2}>{team.name}</AppText>
-        <AppText style={rk.sub} numberOfLines={1}>{mine ? "Your team" : String(team.area || "").split(",")[0]}</AppText>
+        <AppText style={rk.sub} numberOfLines={1}>{[tag ? footballCategory(team).replace("Mixed/Open", "Mixed") : "", mine ? "Your team" : String(team.area || "").split(",")[0]].filter(Boolean).join(" · ")}</AppText>
       </View>
       <AppText style={rk.cell} maxSize={16}>{n(stats.matches)}</AppText>
-      <AppText style={[rk.cell, Math.abs(gap) > 99 && { fontSize: 13, letterSpacing: -0.4 }]} maxSize={Math.abs(gap) > 99 ? 13 : 16} numberOfLines={1}>{gap > 0 ? `+${gap}` : gap}</AppText>
+      {slim ? null : <AppText style={[rk.cell, Math.abs(gap) > 99 && { fontSize: 13, letterSpacing: -0.4 }]} maxSize={Math.abs(gap) > 99 ? 13 : 16} numberOfLines={1}>{gap > 0 ? `+${gap}` : gap}</AppText>}
       <AppText style={rk.points} maxSize={18}>{n(stats.points)}</AppText>
     </Pressable>
   );
 }
 
-const RankHead = () => (
+const RankHead = () => {
+  const slim = useWindowDimensions().width < 350;
+  return (
   <View style={rk.head}>
     <AppText style={[rk.headText, { flex: 1 }]} maxSize={15}>Team</AppText>
     <AppText style={[rk.headText, rk.headCell]} maxSize={15}>Pl</AppText>
-    <AppText style={[rk.headText, rk.headCell]} maxSize={15}>GD</AppText>
+    {slim ? null : <AppText style={[rk.headText, rk.headCell]} maxSize={15}>GD</AppText>}
     <AppText style={[rk.headText, rk.headCell]} maxSize={15}>Pts</AppText>
   </View>
-);
+  );
+};
 
 // A free place on the table. Nothing is made up: it says it is empty.
 const OpenRow = ({ position, onPress }) => (
@@ -19837,18 +19849,20 @@ const OpenRow = ({ position, onPress }) => (
 
 // Top of the table on every team sport's Home.
 function RankingsPreview({ teams = [], team, leagues = [] }) {
-  const { place, sport, go, startTeam, listsReady } = useContext(SportContext);
+  const { place, sport, go, startTeam, listsReady, me } = useContext(SportContext);
   const known = place && !place.guess;
   const waiting = !listsReady && !teams.length;
-  const local = known ? teams.filter((item) => inTown(item.area, place)) : [];
-  const pool = local.length ? local : teams;
+  const kind = kindFor(team, me?.gender);
+  const same = ofKind(teams, kind);
+  const local = known ? same.filter((item) => inTown(item.area, place)) : [];
+  const pool = local.length ? local : same;
   const table = rankTeams(pool, (item) => item.stats);
   const shown = table.slice(0, 3);
   const mine = team ? table.findIndex((entry) => entry.team.id === team.id) : -1;
   const label = sportInfo(sport || DEFAULT_SPORT).label;
   return (
     <View style={my.section}>
-      <NearTitle what="Best teams" onAll={() => go?.("Rankings")} />
+      <NearTitle what={kind === "Mixed/Open" ? "Best teams" : `Best ${kind.toLowerCase()} teams`} onAll={() => go?.("Rankings")} />
       <View style={rk.card}>
         <RankHead />
         {shown.map((entry, index) => (
@@ -19869,6 +19883,7 @@ const RANK_TEAM = [
   ["checkmark-done", "Both teams confirm", "A score counts only when the other team says it is right."],
   ["swap-vertical", "Same points?", "The better goal difference (GD) goes first. That is what you scored minus what you let in."],
   ["football", "Players", "Goals, assists and matches come only from confirmed matches."],
+  ["people", "Men and women apart", "You see your own table first. Press Mixed to see everybody together."],
   ["location", "Your town, your country", "Press the buttons on top to see who is best near you, or everywhere."],
 ];
 const RANK_PLAYER = [
@@ -19876,8 +19891,21 @@ const RANK_PLAYER = [
   ["trending-up", "Win and your number goes up", "Lose and it goes down. Beat someone stronger and it goes up more."],
   ["checkmark-done", "You both agree the result", "If the other player says nothing for 3 days, the result stands."],
   ["star", "Games made here count most", "A game you add afterwards counts less than half. A clear win counts a little more than a close one."],
+  ["people", "Men and women apart", "You see your own table first. Press Mixed to see everybody together."],
   ["repeat", "Play different people", "Play 3 different people to get your place, win or lose. The same person again and again counts less."],
 ];
+// Women, Men, Mixed: three equal buttons, always one row.
+function SideSwitch({ options, value, onChange, disabled }) {
+  return (
+    <View style={rk.side} accessibilityRole="radiogroup">
+      {options.map(([key, label]) => (
+        <Pressable key={key} onPress={() => (value === key || disabled ? null : onChange(key))} style={[rk.sideOne, value === key && rk.sideOn]} accessibilityRole="radio" accessibilityState={{ checked: value === key }} aria-checked={value === key} accessibilityLabel={label}>
+          <AppText style={[rk.sideText, value === key && { color: C.white }]} maxSize={17} numberOfLines={1}>{label}</AppText>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
 function HowRankings({ sport }) {
   const [open, setOpen] = useState(false);
   const person = sportInfo(sport || DEFAULT_SPORT).kind === "partner";
@@ -19917,8 +19945,10 @@ function HowRankings({ sport }) {
 const PLAYER_BOARDS = [["Goals", "goals"], ["Assists", "assists"], ["Matches", "appearances"]];
 
 function RankingsScreen({ start, team, teams = [], leagues = [], matches = [], publicProfiles = [], currentUid, guest, onNeedAccount, onJoinLeague, onCreateLeague, notifications = [] }) {
-  const { place, openPlace, sport, startTeam, listsReady } = useContext(SportContext);
+  const { place, openPlace, sport, startTeam, listsReady, me } = useContext(SportContext);
   const known = Boolean(place && !place.guess);
+  const [picked, setKind] = useState("");
+  const kind = picked || kindFor(team, me?.gender);
   const [view, setView] = useState(start || "Teams");
   const [board, setBoard] = useState("goals");
   const [teamOpen, setTeamOpen] = useState(null);
@@ -19930,7 +19960,10 @@ function RankingsScreen({ start, team, teams = [], leagues = [], matches = [], p
   const info = sportInfo(sport || DEFAULT_SPORT);
   const everyTeam = [...new Map([...teams, team].filter(Boolean).map((item) => [item.id, item])).values()];
   const pool = !known || scope === "all" ? everyTeam : scope === "town" ? townTeams : countryTeams;
-  const table = rankTeams(pool, (item) => item.stats);
+  const table = rankTeams(ofKind(pool, kind), (item) => item.stats);
+  // a player belongs to the table of the team they play in
+  const teamOf = (profile) => everyTeam.find((item) => item.id === profile.teamId || (item.memberIds || []).includes(profile.ownerId));
+  const plays = (profile) => kind === "Mixed/Open" || footballCategory(teamOf(profile) || {}) === kind;
 
   if (manage === "Create League")
     return <CreateLeagueScreen close={() => setManage(null)} onCreateLeague={onCreateLeague} publicProfiles={publicProfiles} team={team} />;
@@ -19994,11 +20027,11 @@ function RankingsScreen({ start, team, teams = [], leagues = [], matches = [], p
       ))}
     </ScrollView>
   );
-  const scopes = known ? chips([["town", place.city], ["country", place.country], ["all", "Everywhere"]], scope, setScope) : (
+  const scopes = known ? chips([["town", place.city], ["country", place.country], ["all", "All"]], scope, setScope) : (
     <Pressable onPress={openPlace} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>Set your town to see local rankings</AppText></Pressable>
   );
   const players = publicProfiles
-    .filter((profile) => profile.role === "Player" && (!known || scope === "all" || (scope === "town" ? inTown(profile.area, place) : inCountry(profile, place))))
+    .filter((profile) => profile.role === "Player" && plays(profile) && (!known || scope === "all" || (scope === "town" ? inTown(profile.area, place) : inCountry(profile, place))))
     .map((profile) => ({ profile, value: Number(playerStatsForPeriod(profile, "All time")[board] || 0) }))
     .filter((entry) => entry.value > 0)
     .sort((a, b) => b.value - a.value)
@@ -20014,15 +20047,15 @@ function RankingsScreen({ start, team, teams = [], leagues = [], matches = [], p
             </Pressable>
           ))}
         </View>
-        <HowRankings sport={sport} />
-        <View style={ex.section}>
+        <View style={[ex.section, { paddingTop: 14 }]}>
+          {view === "Leagues" ? null : <SideSwitch options={RANK_KINDS} value={kind} onChange={setKind} />}
           {view === "Teams" ? (
             <>
               {scopes}
               <View style={rk.card}>
                 <RankHead />
-                {table.map((entry, index) => <RankRow key={entry.team.id} position={index + 1} team={entry.team} stats={entry.stats} mine={entry.team.id === team?.id} onPress={() => setTeamOpen(entry.team)} />)}
-                {!listsReady && !teams.length ? <SkeletonRows count={5} /> : Array.from({ length: Math.max(0, 5 - table.length) }, (_, i) => <OpenRow key={`open-${i}`} position={table.length + i + 1} onPress={startTeam} />)}
+                {table.map((entry, index) => <RankRow key={entry.team.id} position={index + 1} team={entry.team} stats={entry.stats} mine={entry.team.id === team?.id} tag={kind === "Mixed/Open"} onPress={() => setTeamOpen(entry.team)} />)}
+                {!listsReady && !teams.length ? <SkeletonRows count={5} /> : Array.from({ length: Math.max(0, 3 - table.length) }, (_, i) => <OpenRow key={`open-${i}`} position={table.length + i + 1} onPress={startTeam} />)}
               </View>
               {!team ? (
                 <MotionPressable style={ex.bigBtn} onPress={startTeam} accessibilityRole="button"><AppText style={ex.bigBtnText}>Get your team on the table</AppText></MotionPressable>
@@ -20064,10 +20097,11 @@ function RankingsScreen({ start, team, teams = [], leagues = [], matches = [], p
               {!leagues.length ? <AppText style={ex.hint}>No {info.label.toLowerCase()} leagues yet. Start the first one and invite teams.</AppText> : null}
               <MotionPressable style={ex.bigBtn} onPress={() => (guest ? onNeedAccount() : setManage("Create League"))} accessibilityRole="button">
                 <Ionicons name="add" size={22} color={C.redDark} />
-                <AppText style={ex.bigBtnText}>Start a league or tournament</AppText>
+                <AppText style={ex.bigBtnText}>Start a league</AppText>
               </MotionPressable>
             </>
           )}
+          <HowRankings sport={sport} />
         </View>
       </View>
     </ScrollView>
@@ -20076,6 +20110,10 @@ function RankingsScreen({ start, team, teams = [], leagues = [], matches = [], p
 
 const rk = StyleSheet.create({
   titleRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  side: { flexDirection: "row", gap: 8 },
+  sideOne: { flex: 1, minHeight: 46, alignItems: "center", justifyContent: "center", borderRadius: 23, backgroundColor: C.white, borderWidth: 1.5, borderColor: C.line },
+  sideOn: { backgroundColor: C.redDark, borderColor: C.redDark },
+  sideText: { fontSize: 15, fontFamily: F.bold, color: C.ink },
   example: { gap: 6, padding: 14, borderRadius: 16, backgroundColor: "#FFF6D9" },
   card: { borderRadius: 18, overflow: "hidden", backgroundColor: C.white, borderWidth: 1, borderColor: C.line },
   head: { flexDirection: "row", alignItems: "center", paddingHorizontal: 14, minHeight: 38, backgroundColor: C.redDark },
@@ -20802,6 +20840,7 @@ function ReportSheet({ person, close, onBlock }) {
 }
 
 function FindPlayers({ onPost, onMessage, onSuits }) {
+  const [topKind, setTopKind] = useState("");
   const { sport, me, place, mates } = useContext(SportContext);
   const [daring, setDaring] = useState(null);
   const busyWith = (uid) => (mates?.items || []).find((item) => item.uid === uid && item.sport === sport && !item.along && ["ask", "yes"].includes(item.state));
@@ -20822,6 +20861,7 @@ function FindPlayers({ onPost, onMessage, onSuits }) {
       onSuits?.(found);
       if (found.back) toast("Welcome back. Your rating is where you left it.");
     } catch (error) {
+      onSuits?.({});
       setProblem(plainError(error) || "That did not work. Try again.");
     }
   }, [off, sport, town]);
@@ -20857,6 +20897,8 @@ function FindPlayers({ onPost, onMessage, onSuits }) {
     load();
   };
   const top = data?.cards?.[0];
+  const board = topKind || ownSide(me?.gender).replace("Anyone", "Mixed");
+  const top10 = data?.tables?.[board] || data?.table || [];
   return (
     <View style={{ paddingHorizontal: 16, paddingTop: 6, gap: 14 }}>
       <GamesList only={sport} part="urgent" title="Answer these" />
@@ -20880,7 +20922,7 @@ function FindPlayers({ onPost, onMessage, onSuits }) {
           <Ionicons name="checkmark-done-circle" size={42} color={C.green} />
           <AppText style={my.rowTitle}>You have seen everyone near you</AppText>
           <AppText style={[my.rowSub, { textAlign: "center" }]}>New players appear here. We tell you when someone wants to play.</AppText>
-          <Pressable onPress={load} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>Look again</AppText></Pressable>
+          <Pressable onPress={load} style={[ex.linkBtn, { alignSelf: "center" }]} accessibilityRole="button"><AppText style={ex.linkText}>Look again</AppText></Pressable>
         </View>
       )}
       <View style={{ marginTop: 6 }}><GamesList only={sport} part="rest" /></View>
@@ -20907,11 +20949,14 @@ function FindPlayers({ onPost, onMessage, onSuits }) {
           </View>
         </View>
       ) : null}
-      {data?.table?.length ? (
+      {data && !data.needsPost ? (
         <View style={{ gap: 10, marginTop: 12 }}>
           <AppText style={my.title}>Top players</AppText>
+          <SideSwitch options={[["Women", "Women"], ["Men", "Men"], ["Mixed", "Mixed"]]} value={board} onChange={setTopKind} />
+          {data.wait ? <AppText style={my.rowSub}>Play {data.wait} more {data.wait === 1 ? "person" : "different people"} here to get your place.</AppText> : null}
           <View style={my.list}>
-            {data.table.map((item, index) => (
+            {!top10.length ? <AppText style={[my.rowSub, { padding: 18 }]}>Nobody here yet. The first name goes to the top.</AppText> : null}
+            {top10.map((item, index) => (
               <View key={item.uid} style={[my.person, { minHeight: 56 }, index > 0 && my.personLine, item.me && { backgroundColor: "#FFF6D9" }]}>
                 <AppText style={[my.swipeNumber, { width: 34 }]} maxSize={22}>{item.place}</AppText>
                 <AppText style={[my.rowTitle, { flex: 1 }]} numberOfLines={1}>{item.name}{item.me ? " (you)" : ""}</AppText>
@@ -21414,6 +21459,17 @@ function RemindRow() {
     <View style={[my.alert, { flexDirection: "column", alignItems: "stretch" }]}>
       <View style={my.goodRow}><Ionicons name="alarm-outline" size={26} color={C.redDark} /><AppText style={my.rowTitle}>Remind me before a game</AppText></View>
       <Choices options={REMINDS} value={mates.remind} onChange={(remind) => mates.setRemind(remind).catch(failed)} />
+    </View>
+  );
+}
+// Men's or women's: decides who you are shown and which table you are in.
+function GenderRow() {
+  const { me } = useContext(SportContext);
+  if (!me?.setGender) return null;
+  return (
+    <View style={[my.alert, { flexDirection: "column", alignItems: "stretch" }]}>
+      <View style={my.goodRow}><Ionicons name="people-outline" size={26} color={C.redDark} /><View style={{ flex: 1 }}><AppText style={my.rowTitle}>I play as</AppText><AppText style={my.rowSub}>For your matches and your ranking table.</AppText></View></View>
+      <Choices options={[["female", "Woman"], ["male", "Man"], ["", "Not said"]]} value={me.gender} onChange={(gender) => me.setGender(gender).then(() => toast("Saved."), failed)} />
     </View>
   );
 }
@@ -22097,7 +22153,7 @@ function RecordCard({ sport, team, teamPlace, action }) {
         ))}
       </View>
       {!team && countsWins(sport) ? <FormDots last={mine.last} /> : null}
-      {!main && !team ? <AppText style={my.start}>{countsWins(sport) ? "Your first game starts it all." : `Your first ${sessionWord(sport, 1)} starts it all.`}</AppText> : null}
+      {!main && !team ? <AppText style={my.start}>{action?.hint || (countsWins(sport) ? "Your first game starts it all." : `Your first ${sessionWord(sport, 1)} starts it all.`)}</AppText> : null}
       {action ? (
         <MotionPressable style={my.gold} onPress={action.press} accessibilityRole="button">
           <Ionicons name={action.icon} size={21} color={C.redDark} />
@@ -22252,14 +22308,7 @@ function BestMatch({ onPost, onSuits }) {
     return () => { here = false; };
   }, [off, sport, near?.city, open]);
   if (off || !data) return null;
-  if (data.needsPost)
-    return (
-      <Pressable onPress={onPost} style={[my.list, my.person, { marginTop: 16, borderColor: C.gold, borderWidth: 2 }]} accessibilityRole="button">
-        <View style={my.quickIconSmall}><Ionicons name="people" size={24} color={C.redDark} /></View>
-        <View style={{ flex: 1 }}><AppText style={my.rowTitle}>Find your match</AppText><AppText style={my.rowSub}>Say your level and days. We show who suits you.</AppText></View>
-        <Ionicons name="chevron-forward" size={20} color={C.muted} />
-      </Pressable>
-    );
+  if (data.needsPost) return null;
   const busy = new Set((mates?.items || []).filter((item) => item.sport === sport && ["ask", "yes"].includes(item.state)).map((item) => item.uid));
   const cards = (data.cards || []).filter((card) => !busy.has(card.uid));
   if (!cards.length) return null;
@@ -22404,7 +22453,7 @@ function MeTop() {
           <Ionicons name="person-add" size={20} color={C.redDark} />
           <AppText style={my.goldText} maxSize={18}>Join free to keep this</AppText>
         </MotionPressable>
-      ) : <><AlertRow /><RemindRow />{me?.minor ? null : <OnlineSwitch />}</>}
+      ) : null}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={my.bleed} contentContainerStyle={my.sports}>
         {played.map((item) => {
           const on = item.key === info.key;
@@ -22421,12 +22470,19 @@ function MeTop() {
         <Pressable onPress={openSport} style={my.nearPress} accessibilityRole="button"><AppText style={my.title}>My {info.label.toLowerCase()}</AppText><Ionicons name="chevron-forward" size={20} color={C.redDark} /></Pressable>
         <Pressable onPress={() => setAdding(true)} style={my.pillDark} accessibilityRole="button"><Ionicons name="add" size={18} color={C.white} /><AppText style={my.pillDarkText} maxSize={16}>Add</AppText></Pressable>
       </View>
+      <View style={{ height: 10 }} />
       {have.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingBottom: 12 }}>{have.map((badge) => <BadgeRow key={badge.key} badge={badge} />)}</ScrollView> : null}
       <Pressable onPress={openSport} style={my.list} accessibilityRole="button" accessibilityLabel={`Open my ${info.label.toLowerCase()}`}>
         {shown.map((game, index) => <HistoryRow key={game.id} game={game} line={index > 0} sport={info.key} />)}
         {!shown.length ? <AppText style={[my.rowSub, { padding: 18 }]}>Nothing here yet. Your games, badges and streaks live here.</AppText> : null}
         <View style={[my.person, { minHeight: 52 }, my.personLine]}><AppText style={[ex.linkText, { flex: 1 }]}>See everything</AppText><Ionicons name="chevron-forward" size={20} color={C.red} /></View>
       </Pressable>
+      {me?.guest ? null : (
+        <View style={{ gap: 12, marginTop: 24 }}>
+          <AppText style={my.title}>My settings</AppText>
+          <View><AlertRow /><RemindRow />{me?.minor ? null : <OnlineSwitch />}<GenderRow /></View>
+        </View>
+      )}
       <Pressable onPress={() => Linking.openURL(`mailto:${HELP_AT}?subject=Grassroots%20help`).catch(() => {})} style={[my.list, my.person, { marginTop: 12, minHeight: 60 }]} accessibilityRole="button">
         <Ionicons name="help-buoy-outline" size={24} color={C.redDark} />
         <AppText style={[my.rowTitle, { flex: 1 }]}>Contact Grassroots</AppText>
@@ -22627,7 +22683,7 @@ const my = StyleSheet.create({
   stepRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   step: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center", backgroundColor: "#EEF2FB" },
   stepNumber: { minWidth: 34, textAlign: "center", fontSize: 28, fontFamily: F.score, color: C.ink },
-  meTop: { flexDirection: "row", alignItems: "center", gap: 16, paddingTop: 22, paddingBottom: 18 },
+  meTop: { flexDirection: "row", alignItems: "center", gap: 16, paddingTop: 16, paddingBottom: 14 },
   meName: { fontSize: 29, lineHeight: 34, fontFamily: F.black, color: C.redDark, letterSpacing: -0.8 },
   edit: { minHeight: 36, justifyContent: "center", alignSelf: "flex-start" },
   bleed: { marginHorizontal: -16, marginTop: 16, marginBottom: 12 },
@@ -22646,8 +22702,9 @@ function ExploreHome({ team, teams = [], leagues = [], data, notifications = [],
   const teamMatch = team
     ? matches.filter((item) => item.participantTeamIds?.includes(team.id) && item.status === "confirmed" && item.matchDate >= today).sort((x, y) => `${x.matchDate}${x.kickoff}`.localeCompare(`${y.matchDate}${y.kickoff}`))[0]
     : null;
-  const local = place && !place.guess ? teams.filter((item) => inTown(item.area, place)) : teams;
-  const table = rankTeams(local.length ? local : teams, (item) => item.stats);
+  const same = ofKind(teams, kindFor(team, me?.gender));
+  const local = place && !place.guess ? same.filter((item) => inTown(item.area, place)) : same;
+  const table = rankTeams(local.length ? local : same, (item) => item.stats);
   const spot = team ? table.findIndex((entry) => entry.team.id === team.id) : -1;
   const action =
     mode === "Referee"
@@ -22661,8 +22718,8 @@ function ExploreHome({ team, teams = [], leagues = [], data, notifications = [],
     mode === "Referee"
       ? [onToggleAvailability && [data?.availability ? "pause-outline" : "play-outline", data?.availability ? "Pause requests" : "Accept requests", onToggleAvailability]]
       : coaching
-        ? [onPostDate && ["calendar-outline", "Post a free date", onPostDate], ["flash-outline", "Make a game", () => makeGame(null)]]
-        : [team || mode === "Coach" ? ["flash-outline", mode === "Coach" ? "Make a game" : "My team", () => (mode === "Coach" ? makeGame(null) : go("Teams"))] : ["shield-outline", "Start a team", startTeam], ["ribbon-outline", "Coaches", () => go("Coaches")]];
+        ? [onPostDate && ["calendar-outline", "Post a free date", onPostDate], ["flash-outline", "New game", () => makeGame(null)]]
+        : [team || mode === "Coach" ? ["flash-outline", mode === "Coach" ? "New game" : "My team", () => (mode === "Coach" ? makeGame(null) : go("Teams"))] : ["shield-outline", "Start a team", startTeam], ["ribbon-outline", "Coaches", () => go("Coaches")]];
   return (
     <MyHome
       team={coaching ? team : null}
@@ -22850,6 +22907,7 @@ function SportFacet({
   const [coachView, setCoachView] = useState("classes");
   const [notice, setNotice] = useState("");
   const [suits, setSuits] = useState(null);
+  const [turning, setTurning] = useState(false);
   const info = sportInfo(sport);
   const openForm = (name) => (guest ? onNeedAccount() : explore.me?.minor && ["partner", "group", "trainer", "class"].includes(name) ? toast(ASK_PARENT) : setForm(name));
   const closeForm = (saved, message) => {
@@ -22872,8 +22930,18 @@ function SportFacet({
   const sportClasses = classes.filter((item) => item.sport === sport).sort((a, b) => (b.ownerId === currentUid) - (a.ownerId === currentUid) || spotsLeft(b) - spotsLeft(a));
   const sportCoaches = trainers.filter((item) => (item.sports || []).includes(sport));
   // women only or men only, on their side and on mine (the server decides too)
-  const picky = (post) => ["Women", "Men"].includes(post?.with);
-  const suitsUs = (post) => post.ownerId === currentUid || ((!picky(post) || (suits?.gender && post.with === { female: "Women", male: "Men" }[suits.gender])) && (!picky(myPartnerPost) || Boolean(suits?.fit?.includes(post.ownerId))));
+  const suitsUs = (post) => post.ownerId === currentUid || (suits?.fit ? suits.fit.includes(post.ownerId) : !post.with || post.with === "Anyone" || post.with === ownSide(explore.me?.gender));
+  const side = myPartnerPost?.with || ownSide(explore.me?.gender);
+  const changeSide = async (next) => {
+    setTurning(true);
+    try {
+      await onSavePartner({ ...myPartnerPost, with: next });
+    } catch (problem) {
+      toast(plainError(problem) || "Not changed. Try again.");
+    } finally {
+      setTurning(false);
+    }
+  };
   const sportPartners = partnerPosts.filter((item) => item.sport === sport && suitsUs(item)).sort((a, b) => (b.ownerId === currentUid) - (a.ownerId === currentUid));
   const sportGroups = groups.filter((item) => item.sport === sport).sort((a, b) => (b.ownerId === currentUid) - (a.ownerId === currentUid) || (b.memberCount || 0) - (a.memberCount || 0));
   const coachesThis = myTrainer && (myTrainer.sports || []).includes(sport);
@@ -22915,7 +22983,7 @@ function SportFacet({
     return (
       <MyHome
         action={partner
-          ? { title: "Find a match", icon: "people", press: () => onGoTo("Partners") }
+          ? { title: "Find a match", icon: "people", press: () => (myPartnerPost || guest ? onGoTo("Partners") : primary.action()), hint: myPartnerPost ? "" : "Say your level and days. We show who suits you." }
           : { title: "Join a group", icon: "people", press: () => onGoTo("Groups") }}
         quick={[["flash-outline", partner ? "Invite a friend" : "Invite friends", () => explore.makeGame(null)]]}
         meets={mine}
@@ -22937,16 +23005,17 @@ function SportFacet({
       <>
         {noticeBox}
         {errorBox}
-        <FindPlayers key={`${sport}-${myPartnerPost ? "in" : "out"}`} onPost={primary.action} onMessage={onMessage} onSuits={setSuits} />
+        {myPartnerPost ? <View style={{ paddingHorizontal: 16, paddingBottom: 12 }}><SideSwitch options={PARTNER_WITH} value={side} onChange={changeSide} disabled={turning} /></View> : null}
+        <FindPlayers key={`${sport}-${myPartnerPost ? "in" : "out"}-${side}`} onPost={primary.action} onMessage={onMessage} onSuits={setSuits} />
         <View style={[tr.list, { paddingTop: 26 }]}>
-          <AppText style={my.title}>Everyone</AppText>
-          <MotionPressable style={tr.bigCta} onPress={primary.action} accessibilityRole="button">
+          <AppText style={my.title}>{side === "Anyone" ? "All players" : side}</AppText>
+          {myPartnerPost || guest || explore.me?.minor || (suits && !suits.needsPost) ? <MotionPressable style={tr.bigCta} onPress={primary.action} accessibilityRole="button">
             <View style={tr.bigCtaIcon}><Ionicons name={primary.icon} size={24} color={C.redDark} /></View>
             <View style={{ flex: 1 }}>
               <AppText style={tr.bigCtaTitle}>{primary.title}</AppText>
               <AppText style={tr.bigCtaBody}>{primary.body}</AppText>
             </View>
-          </MotionPressable>
+          </MotionPressable> : null}
           {spinner}
           {sportPartners.length ? sportPartners.map((post) => (
             <PartnerCard key={post.id} post={post} mine={post.ownerId === currentUid} {...shared} onMessage={onMessage} onEdit={() => openForm("partner")} />
@@ -24377,7 +24446,7 @@ const s = StyleSheet.create({
     height: 22,
     borderRadius: 11,
     paddingHorizontal: 6,
-    backgroundColor: C.red,
+    backgroundColor: "#D11B2E",
     alignItems: "center",
     justifyContent: "center",
   },

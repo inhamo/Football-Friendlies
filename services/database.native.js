@@ -4,6 +4,7 @@ export {
   createGuestSession,
   deleteAccount,
   proveItIsMe,
+  saveGender,
   signInWays,
   getCurrentSession,
   initializeDatabase,

@@ -150,7 +150,7 @@ function guestSession(user, role) {
 
 // The Terms and Privacy Policy a person said yes to, kept as a record. When they
 // change, members tick once for the new ones; age and birth date are not asked again.
-export const TERMS_VERSION = "2026-12-31c";
+export const TERMS_VERSION = "2026-12-31d";
 // Under-18s are asked again after a year, because their age and their parent's
 // answer can change.
 function stillAgreed(agreed) {
@@ -179,6 +179,7 @@ function accountSession(user, profile) {
       roles: safeRoles(profile?.roles, role),
       agreed: stillAgreed(profile?.agreed) ? profile.agreed.version : "",
       ageBand: profile?.agreed?.age || "",
+      gender: ["male", "female"].includes(profile?.gender) ? profile.gender : "",
     },
   };
 }
@@ -510,7 +511,13 @@ export async function saveAgreement(answer) {
   const user = firebaseAuth?.currentUser;
   if (!user || user.isAnonymous) throw new Error("Sign in first.");
   await inTime(setDoc(doc(firestore, "users", user.uid), { agreed: agreement(answer), ...personal(answer), updatedAt: serverTimestamp() }, { merge: true }), 15000);
-  return { agreed: TERMS_VERSION, ageBand: answer.age };
+  return { agreed: TERMS_VERSION, ageBand: answer.age, gender: answer.gender || "" };
+}
+
+export async function saveGender(gender) {
+  const user = firebaseAuth?.currentUser;
+  if (!user || user.isAnonymous) throw new Error("Sign in first.");
+  await inTime(setDoc(doc(firestore, "users", user.uid), { gender, updatedAt: serverTimestamp() }, { merge: true }), 12000);
 }
 
 export async function renewAgreement() {
