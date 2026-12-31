@@ -20240,7 +20240,7 @@ function OnlineNow() {
                       await online.message(person);
                       setOpen(false);
                     } catch (problem) {
-                      toast(plainError(problem) || problem?.message || "The chat did not open. Try again.");
+                      toast(plainError(problem) || "The chat did not open. Try again.");
                     } finally {
                       setBusy("");
                     }
@@ -20362,7 +20362,7 @@ function ResultSheet({ match, sport, close, done }) {
       if (full && me?.addGame) me.addGame({ sport, result: result === "me" ? "won" : result === "them" ? "lost" : "draw", date: dayKey(new Date()), vs: match.name, score: asks ? asks.score : score });
       done(asks ? (right ? `Your rating is ${said.rating} (${said.change >= 0 ? "+" : ""}${said.change}).` : `We told ${name} it is not right.`) : missed ? "Noted. Sorry about that." : `Sent. It counts when ${name} agrees.`);
     } catch (error) {
-      setProblem(plainError(error) || error.message);
+      setProblem(plainError(error) || "That did not work. Try again.");
       setBusy(false);
     }
   };
@@ -20426,7 +20426,7 @@ function ReportSheet({ person, close, onBlock }) {
       <TextInput value={words} onChangeText={(value) => { setWords(value); setProblem(""); }} maxLength={1000} multiline style={[my.input, { minHeight: 96, textAlignVertical: "top" }]} placeholder="What happened?" placeholderTextColor={C.muted} accessibilityLabel="What happened" />
       {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
       <MotionPressable style={[my.gold, busy && s.buttonDisabled]} disabled={busy} onPress={send} accessibilityRole="button"><AppText style={my.goldText}>{busy ? "Sending..." : "Report and block"}</AppText></MotionPressable>
-      <Pressable onPress={() => { onBlock(person).then(() => toast("Blocked.")).catch((error) => toast(plainError(error) || error.message)); close(); }} style={my.doorSecond} accessibilityRole="button"><AppText style={my.doorSecondText}>Only block</AppText></Pressable>
+      <Pressable onPress={() => { onBlock(person).then(() => toast("Blocked.")).catch((error) => toast(plainError(error) || "That did not work. Try again.")); close(); }} style={my.doorSecond} accessibilityRole="button"><AppText style={my.doorSecondText}>Only block</AppText></Pressable>
     </BottomSheet>
   );
 }
@@ -20448,7 +20448,7 @@ function FindPlayers({ onPost, onMessage }) {
     try {
       setData(await askMatch(sport, { do: "deck", town, lat: near?.latitude, lon: near?.longitude }));
     } catch (error) {
-      setProblem(plainError(error) || error.message);
+      setProblem(plainError(error) || "That did not work. Try again.");
     }
   }, [off, sport, town]);
   useEffect(() => { load(); }, [load]);
@@ -20465,7 +20465,7 @@ function FindPlayers({ onPost, onMessage }) {
       }
     } catch (error) {
       setData((now) => ({ ...now, cards: [card, ...now.cards] }));
-      toast(plainError(error) || error.message);
+      toast(plainError(error) || "That did not work. Try again.");
     } finally {
       setBusy(false);
     }
@@ -20475,7 +20475,7 @@ function FindPlayers({ onPost, onMessage }) {
       await onMessage({ ownerId: person.uid, name: person.name });
       setMade(null);
     } catch (error) {
-      toast(plainError(error) || error.message);
+      toast(plainError(error) || "That did not work. Try again.");
     }
   };
   const block = async (person) => {
@@ -20617,7 +20617,7 @@ function PicturesScreen({ match, adding, first, close }) {
       setMore(found.length === 30);
     } catch (error) {
       setItems((now) => now || []);
-      setProblem(plainError(error) || error.message);
+      setProblem(plainError(error) || "That did not work. Try again.");
     }
   }, [sport, matchId]);
   useEffect(() => {
@@ -20636,7 +20636,7 @@ function PicturesScreen({ match, adding, first, close }) {
         style: "destructive",
         onPress: () => (mine ? removePicture : reportPicture)(item.id)
           .then(() => { gone(item.id); toast(mine ? "Picture removed." : "Thank you. It is off the board."); })
-          .catch((error) => toast(plainError(error) || error.message)),
+          .catch((error) => toast(plainError(error) || "That did not work. Try again.")),
       },
     ]);
   };
@@ -20737,7 +20737,7 @@ function AddPictureSheet({ match, close, done }) {
       const made = await addPicture(picture.blob, { sport, match: match?.id || "", title, note, day: match ? "" : dayKey(new Date()), w: picture.w, h: picture.h, agreed });
       done(made.picture, made.teamsOnly);
     } catch (error) {
-      setProblem(plainError(error) || error.message);
+      setProblem(plainError(error) || "That did not work. Try again.");
       setBusy("");
     }
   };
@@ -21266,7 +21266,7 @@ function AlertRow({ home }) {
       setState(now);
       toast(now === "on" ? "Alerts are on." : now === "blocked" ? "Your browser is blocking alerts." : state === "on" ? "Alerts are off." : "Alerts are still off.");
     } catch (problem) {
-      toast(plainError(problem) || problem?.message || "Alerts did not turn on. Try again.");
+      toast(plainError(problem) || "Alerts did not turn on. Try again.");
     } finally {
       setBusy(false);
     }
