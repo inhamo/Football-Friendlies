@@ -1,5 +1,6 @@
 // Counting finished games, in one place, so a game can never count twice.
-import { newRatings, startRating } from "./_score";
+import { gapOf } from "../services/setScore";
+import { ELSEWHERE, newRatings, scoreWeight, startRating } from "./_score";
 
 const DAY = 864e5;
 export const STARTED = 20 * 60e3; // a result can be sent this long after the start
@@ -20,7 +21,7 @@ export async function count(db, game, now) {
   await add(game.b, game.b_name);
   const [a, b] = [await player(game.a), await player(game.b)];
   const again = await db.prepare("SELECT COUNT(*) AS n FROM games WHERE pair = ? AND state = 'yes' AND result <> 'none' AND at > ? AND id <> ?").bind(game.pair, now - 14 * DAY, game.id).first("n");
-  const [one, two] = newRatings(a, b, game.result === "draw" ? 0.5 : game.result === game.a ? 1 : 0, again);
+  const [one, two] = newRatings(a, b, game.result === "draw" ? 0.5 : game.result === game.a ? 1 : 0, again, (game.dare ? 1 : ELSEWHERE) * scoreWeight(gapOf(game.score)));
   const upset = game.result === game.a && b.elo - a.elo >= 100 ? game.a : game.result === game.b && a.elo - b.elo >= 100 ? game.b : "";
   await db.batch([
     db.prepare("UPDATE players SET elo = ?, games = games + 1 WHERE uid = ? AND sport = ?").bind(one, game.a, game.sport),

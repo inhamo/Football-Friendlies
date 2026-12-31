@@ -62,6 +62,7 @@ import { Alert, DialogHost, toast } from "./components/Dialog";
 import { clearDraft, useDraftState, useKeptDraft } from "./services/drafts";
 import CourtArt from "./components/CourtArt";
 import { badgesFor } from "./services/badges";
+import { parseSets, winnerOf, writeSets } from "./services/setScore";
 import { canCall, makeLine } from "./services/voiceCall";
 import { EMPTY_JOURNAL, canDraw, countsGoals, countsWins, mergeJournal, plansFor, recordFor, sessionWord } from "./services/journal";
 import { sportColor } from "./services/sportLooks";
@@ -20559,6 +20560,43 @@ function Choices({ options, value, onChange }) {
 
 const dareDays = (count) => Array.from({ length: count }, (_, n) => { const day = new Date(); day.setDate(day.getDate() + n); return day; });
 
+// The score, set by set, with big boxes. Tells the page who won.
+function SetScore({ them, onChange }) {
+  const [sets, setSets] = useState([["", ""]]);
+  const boxes = useRef({});
+  const change = (row, side, text) => {
+    const value = text.replace(/\D/g, "").slice(0, 2);
+    const next = sets.map((set, i) => (i === row ? set.map((old, k) => (k === side ? value : old)) : set));
+    setSets(next);
+    tell(next);
+    if (value.length && value !== "1" && side === 0) boxes.current[`${row}-1`]?.focus?.();
+  };
+  const tell = (list) => {
+    const filled = list.filter((set) => set[0] || set[1]);
+    const words = writeSets(filled);
+    const good = filled.length ? parseSets(words) : null;
+    onChange(words, good ? winnerOf(good) : "", Boolean(!filled.length || good));
+  };
+  return (
+    <View style={{ gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <AppText style={[my.rowSub, { width: 48 }]}> </AppText>
+        <AppText style={[my.rowTitle, { flex: 1, textAlign: "center" }]} numberOfLines={1}>You</AppText>
+        <AppText style={[my.rowTitle, { flex: 1, textAlign: "center" }]} numberOfLines={1}>{them}</AppText>
+      </View>
+      {sets.map((set, row) => (
+        <View key={row} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <AppText style={[my.rowSub, { width: 48 }]}>Set {row + 1}</AppText>
+          {[0, 1].map((side) => (
+            <TextInput key={side} ref={(node) => { boxes.current[`${row}-${side}`] = node; }} value={set[side]} onChangeText={(text) => change(row, side, text)} keyboardType="number-pad" inputMode="numeric" maxLength={2} selectTextOnFocus style={[my.input, { flex: 1, textAlign: "center", fontSize: 24, fontFamily: F.black }]} accessibilityLabel={`Set ${row + 1}, ${side ? them : "you"}`} />
+          ))}
+        </View>
+      ))}
+      {sets.length < 5 ? <Pressable onPress={() => setSets([...sets, ["", ""]])} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>Add a set</AppText></Pressable> : null}
+    </View>
+  );
+}
+
 // After a game: who won, did they pay, how were they. The other player gets the
 // same questions, and has to agree with the result before it counts.
 function ResultSheet({ match, sport, close, done }) {
@@ -20566,6 +20604,7 @@ function ResultSheet({ match, sport, close, done }) {
   const [right, setRight] = useState(null);
   const [won, setWon] = useState("");
   const [score, setScore] = useState("");
+  const [scoreOk, setScoreOk] = useState(true);
   const [paid, setPaid] = useState("");
   const [stars, setStars] = useState(0);
   const [problem, setProblem] = useState("");
@@ -20576,6 +20615,7 @@ function ResultSheet({ match, sport, close, done }) {
     if (busy) return;
     if (asks && right === null) return setProblem("Say if the result is right.");
     if (!asks && !won) return setProblem("Say who won.");
+    if (!asks && score && !scoreOk) return setProblem("Finish the score, or leave it empty.");
     const missed = won === "missed" || result === "none";
     const full = !missed && right !== false;
     if (full && !stars) return setProblem(`Give ${name} stars for how they behaved.`);
@@ -20598,7 +20638,7 @@ function ResultSheet({ match, sport, close, done }) {
       <AppText style={my.sheetTitle}>{asks ? `${name} sent a result` : `You and ${name}`}</AppText>
       {asks ? (
         <>
-          <AppText style={my.askLabel}>{asks.won === "none" ? "You did not play" : asks.won === "me" ? "You won" : asks.won === "them" ? `${name} won` : "Nobody won"}{asks.score ? `, ${asks.score}` : ""}. Is that right?</AppText>
+          <AppText style={my.askLabel}>{asks.won === "none" ? "You did not play" : asks.won === "me" ? "You won" : asks.won === "them" ? `${name} won` : "Nobody won"}{asks.score ? `, ${asks.score} (your score first)` : ""}. Is that right?</AppText>
           <Choices options={[[true, "Yes"], [false, "No"]]} value={right} onChange={(value) => { setRight(value); setProblem(""); }} />
         </>
       ) : (
@@ -20610,7 +20650,13 @@ function ResultSheet({ match, sport, close, done }) {
       )}
       {more ? (
         <>
-          {!asks ? <TextInput value={score} onChangeText={setScore} maxLength={30} style={my.input} placeholder="Score (optional)" placeholderTextColor={C.muted} accessibilityLabel="Score" /> : null}
+          {!asks ? (
+            <>
+              <AppText style={my.askLabel}>Score</AppText>
+              <SetScore them={name} onChange={(words, winner, fine) => { setScore(words); setScoreOk(fine); setProblem(""); if (winner) setWon(winner); }} />
+              <AppText style={my.rowSub}>The score helps us find players at your level.</AppText>
+            </>
+          ) : null}
           <AppText style={my.askLabel}>How did {name} behave?</AppText>
           <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
             {[1, 2, 3, 4, 5].map((n) => <Pressable key={n} onPress={() => { setStars(n); setProblem(""); }} style={my.star} accessibilityRole="button" accessibilityLabel={`${n} ${n === 1 ? "star" : "stars"}`}><Ionicons name={n <= stars ? "star" : "star-outline"} size={36} color={n <= stars ? "#C98A00" : C.muted} /></Pressable>)}
@@ -20713,7 +20759,8 @@ function FindPlayers({ onPost, onMessage }) {
   const top = data?.cards?.[0];
   return (
     <View style={{ paddingHorizontal: 16, paddingTop: 6, gap: 14 }}>
-      <GamesList only={sport} />
+      <GamesList only={sport} part="urgent" title="Answer these" />
+      {top ? <AppText style={my.title}>Your best match</AppText> : null}
       {problem ? (
         <Pressable onPress={load} style={[my.list, my.person]} accessibilityRole="button"><Ionicons name="refresh" size={24} color={C.redDark} /><AppText style={[my.rowSub, { flex: 1 }]}>{problem} Press to try again.</AppText></Pressable>
       ) : !data ? <ActivityIndicator color={C.redDark} style={{ marginVertical: 60 }} /> : data.needsPost ? (
@@ -20736,6 +20783,7 @@ function FindPlayers({ onPost, onMessage }) {
           <Pressable onPress={load} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>Look again</AppText></Pressable>
         </View>
       )}
+      <View style={{ marginTop: 6 }}><GamesList only={sport} part="rest" /></View>
       {data?.matches?.length ? (
         <View style={{ gap: 10, marginTop: 12 }}>
           <AppText style={my.title}>Your matches</AppText>
@@ -20781,7 +20829,8 @@ function FindPlayers({ onPost, onMessage }) {
           <AppText style={[my.sheetTitle, { fontSize: 30 }]}>It is a match!</AppText>
           <AppText style={[my.swipeInfo, { textAlign: "center" }]}>You and {callName(made?.name)} both want to play. Agree a day and a place where other people are around.</AppText>
         </View>
-        <MotionPressable style={my.gold} onPress={() => chat(made)} accessibilityRole="button"><AppText style={my.goldText}>Message {callName(made?.name)}</AppText></MotionPressable>
+        <MotionPressable style={my.gold} onPress={() => { const person = made; setMade(null); setDaring(person); }} accessibilityRole="button"><AppText style={my.goldText}>Choose a day</AppText></MotionPressable>
+        <Pressable onPress={() => chat(made)} style={my.doorSecond} accessibilityRole="button"><AppText style={my.doorSecondText}>Message {callName(made?.name)}</AppText></Pressable>
         <Pressable onPress={() => setMade(null)} style={my.doorSecond} accessibilityRole="button"><AppText style={my.doorSecondText}>Keep looking</AppText></Pressable>
       </BottomSheet>
     </View>
@@ -21064,12 +21113,12 @@ function ClaimCard({ claim }) {
   );
 }
 
-function GamesList({ only, most = 20, title = "Your games" }) {
+function GamesList({ only, most = 20, title = "Your games", part }) {
   const { mates } = useContext(SportContext);
   const mine = (item) => !only || item.sport === only;
   const urgent = (item) => (item.next === "answer" || item.next === "send" || (item.state === "ask" && !item.mine) || item.joined === "ask" ? 0 : 1);
-  const items = (mates?.items || []).filter(mine).sort((a, b) => urgent(a) - urgent(b) || a.start - b.start).slice(0, most);
-  const claims = (mates?.claims || []).filter(mine);
+  const items = (mates?.items || []).filter(mine).filter((item) => !part || (urgent(item) === 0) === (part === "urgent")).sort((a, b) => urgent(a) - urgent(b) || a.start - b.start).slice(0, most);
+  const claims = (mates?.claims || []).filter(mine).filter((item) => !part || !item.mine === (part === "urgent"));
   if (!items.length && !claims.length) return null;
   return (
     <View style={{ gap: 10, marginBottom: 12 }}>
@@ -21761,6 +21810,7 @@ function AddGameForm({ me, mates, sport, close, start }) {
   const [result, setResult] = useState("");
   const [vs, setVs] = useState("");
   const [score, setScore] = useState("");
+  const [scoreOk, setScoreOk] = useState(true);
   const [goals, setGoals] = useState(0);
   const [km, setKm] = useState("");
   const days = Array.from({ length: 14 }, (_, i) => {
@@ -21771,6 +21821,7 @@ function AddGameForm({ me, mates, sport, close, start }) {
   const [date, setDate] = useState(start?.date && days.includes(start.date) ? start.date : days[0]);
   const ready = (!wins || Boolean(result)) && (!person || outside || Boolean(who));
   const save = async () => {
+    if (person && score && !scoreOk) return setProblem("Finish the score, or leave it empty.");
     if (person && !outside) {
       if (!stars) return setProblem(`Give ${callName(who.name || who.handle)} stars for how they behaved.`);
       try {
@@ -21841,8 +21892,14 @@ function AddGameForm({ me, mates, sport, close, start }) {
       {wins ? (
         <View style={{ flexDirection: "row", gap: 10 }}>
           {person && !outside ? null : <TextInput value={vs} onChangeText={setVs} style={[my.input, { flex: 1.5 }]} placeholder="Against who?" placeholderTextColor={C.muted} maxLength={40} accessibilityLabel="Against who" />}
-          <TextInput value={score} onChangeText={setScore} style={[my.input, { flex: 1 }]} placeholder={sport === "tennis" ? "6-4 6-3" : "Score"} placeholderTextColor={C.muted} maxLength={24} accessibilityLabel="Score" />
+          {person ? null : <TextInput value={score} onChangeText={setScore} style={[my.input, { flex: 1 }]} placeholder="Score" placeholderTextColor={C.muted} maxLength={24} accessibilityLabel="Score" />}
         </View>
+      ) : null}
+      {person ? (
+        <>
+          <AppText style={my.askLabel}>Score</AppText>
+          <SetScore them={who ? callName(who.name || who.handle) : "Them"} onChange={(words, winner, fine) => { setScore(words); setScoreOk(fine); setProblem(""); if (winner) setResult({ me: "won", them: "lost", draw: "draw" }[winner]); }} />
+        </>
       ) : null}
       {sport === "athletics" ? (
         <View style={{ gap: 8 }}>
@@ -22078,6 +22135,59 @@ function NearTitle({ what, onAll }) {
   );
 }
 
+// Home shows the one person who suits you best right now, with the reasons.
+function BestMatch({ onPost }) {
+  const { sport, me, place, mates, go } = useContext(SportContext);
+  const [data, setData] = useState(null);
+  const [skip, setSkip] = useState(0);
+  const [daring, setDaring] = useState(null);
+  const near = place && !place.guess ? place : null;
+  const off = me?.guest || me?.minor;
+  const open = (mates?.items || []).map((item) => item.id + item.state).join();
+  useEffect(() => {
+    if (off) return undefined;
+    let here = true;
+    askMatch(sport, { do: "deck", town: near ? `${near.city}, ${near.iso || near.country}` : "", lat: near?.latitude, lon: near?.longitude }).then((said) => here && setData(said)).catch(() => {});
+    return () => { here = false; };
+  }, [off, sport, near?.city, open]);
+  if (off || !data) return null;
+  if (data.needsPost)
+    return (
+      <Pressable onPress={onPost} style={[my.list, my.person, { marginTop: 16, borderColor: C.gold, borderWidth: 2 }]} accessibilityRole="button">
+        <View style={my.quickIconSmall}><Ionicons name="people" size={24} color={C.redDark} /></View>
+        <View style={{ flex: 1 }}><AppText style={my.rowTitle}>Find your match</AppText><AppText style={my.rowSub}>Say your level and days. We show who suits you.</AppText></View>
+        <Ionicons name="chevron-forward" size={20} color={C.muted} />
+      </Pressable>
+    );
+  const busy = new Set((mates?.items || []).filter((item) => item.sport === sport && ["ask", "yes"].includes(item.state)).map((item) => item.uid));
+  const cards = (data.cards || []).filter((card) => !busy.has(card.uid));
+  if (!cards.length) return null;
+  const card = cards[skip % cards.length];
+  return (
+    <View style={[my.section, { marginTop: 10, marginBottom: 20 }]}>
+      <View style={my.nearRow}>
+        <AppText style={[my.title, { flex: 1 }]}>Your best match</AppText>
+        <Pressable onPress={() => go("Partners")} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>See all</AppText></Pressable>
+      </View>
+      <View style={[my.list, { padding: 16, gap: 12 }]}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <View><Avatar name={card.name} size={54} color={sportColor(sport)} /><OnDot uid={card.uid} /></View>
+          <View style={{ flex: 1 }}>
+            <AppText style={[my.rowTitle, { fontSize: 19 }]} numberOfLines={1}>{card.name}</AppText>
+            <AppText style={my.rowSub} numberOfLines={1}>{[card.rating ? `Rating ${card.rating}` : card.level, card.days.join(", "), card.time].filter(Boolean).join(" · ")}</AppText>
+          </View>
+        </View>
+        <View style={my.whyRow}>{card.why.map((word) => <View key={word} style={my.why}><AppText style={my.whyText} maxSize={16}>{word}</AppText></View>)}</View>
+        <View style={my.btnRow}>
+          <Pressable onPress={() => setDaring(card)} style={[my.readBtn, { backgroundColor: C.gold, borderColor: C.gold }]} accessibilityRole="button" accessibilityLabel={`Challenge ${card.name}`}><AppText style={[my.readText, { color: C.redDark }]} maxSize={16}>Challenge</AppText></Pressable>
+          {cards.length > 1 ? <Pressable onPress={() => setSkip(skip + 1)} style={my.readBtn} accessibilityRole="button"><AppText style={[my.readText, { color: C.redDark }]} maxSize={16}>Next person</AppText></Pressable> : null}
+        </View>
+      </View>
+      {daring ? <ChallengeSheet person={daring} sport={sport} close={() => setDaring(null)} done={(words) => { setDaring(null); toast(words); }} /> : null}
+    </View>
+  );
+}
+
 function PeopleNear({ kind, items, onAll, emptyTitle, emptyBody, onEmpty }) {
   const { place, sport } = useContext(SportContext);
   const town = place && !place.guess ? place.city.toLowerCase() : "";
@@ -22110,7 +22220,7 @@ function PeopleNear({ kind, items, onAll, emptyTitle, emptyBody, onEmpty }) {
   );
 }
 
-function MyHome({ team, teamPlace, teamMatch, action, quick = [], meets, post, notice, notifications = [], onNotifications, children }) {
+function MyHome({ best, team, teamPlace, teamMatch, action, quick = [], meets, post, notice, notifications = [], onNotifications, children }) {
   const { sport, openPicker, go, me, openPlaces, mode } = useContext(SportContext);
   const [naming, setNaming] = useState(false);
   const [adding, setAdding] = useState(null);
@@ -22142,6 +22252,7 @@ function MyHome({ team, teamPlace, teamMatch, action, quick = [], meets, post, n
         {notice}
         <NewForMe />
         <GamesList most={4} title="Your games" />
+        {best}
         <OnlineNow />
         <RecordCard sport={info.key} team={team} teamPlace={teamPlace} action={action} />
         {me?.guest ? null : <StreakRow sport={info.key} />}
@@ -22704,6 +22815,7 @@ function SportFacet({
         quick={[["flash-outline", partner ? "Invite a friend" : "Invite friends", () => explore.makeGame(null)]]}
         meets={mine}
         post={myPartnerPost}
+        best={partner ? <BestMatch onPost={primary.action} /> : null}
         notifications={notifications}
         notice={<>{noticeBox}{errorBox}</>}
       >

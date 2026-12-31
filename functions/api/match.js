@@ -4,6 +4,7 @@ import { Refuse, answer, clean, json, member, record, slow, staff } from "../_li
 import { hasBadWords } from "../../services/words";
 import { note } from "../_ring";
 import { settle, count, STARTED } from "../_games";
+import { flipScore, gapOf, parseSets, winnerOf, writeSets } from "../../services/setScore";
 import { deck, km, startRating } from "../_score";
 
 const DAY = 864e5;
@@ -13,10 +14,12 @@ const pairId = (sport, x, y) => `${sport}:${[x, y].sort().join(":")}`;
 const placeKey = (place) => String(place || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const NEED = 3; // marks from this many different people before anything is shown
 
-const HISTORY = `SELECT b AS uid, SUM(CASE WHEN stars > 0 THEN stars ELSE 0 END) AS stars, SUM(CASE WHEN stars > 0 THEN 1 ELSE 0 END) AS starred,
-  SUM(CASE WHEN paid = 1 THEN 1 ELSE 0 END) AS paid, SUM(CASE WHEN paid IS NOT NULL THEN 1 ELSE 0 END) AS payAsked,
-  SUM(CASE WHEN came = 1 THEN 1 ELSE 0 END) AS came, SUM(CASE WHEN came IS NOT NULL THEN 1 ELSE 0 END) AS cameAsked, COUNT(DISTINCT a) AS people
-  FROM marks WHERE sport = ?1 GROUP BY b`;
+// What players said about each other. A game arranged here counts in full; one
+// that was only added afterwards counts for a third.
+const HISTORY = `SELECT b AS uid, SUM(CASE WHEN stars > 0 THEN stars * w ELSE 0 END) AS stars, SUM(CASE WHEN stars > 0 THEN w ELSE 0 END) AS starred,
+  SUM(CASE WHEN paid = 1 THEN w ELSE 0 END) AS paid, SUM(CASE WHEN paid IS NOT NULL THEN w ELSE 0 END) AS payAsked,
+  SUM(CASE WHEN came = 1 THEN w ELSE 0 END) AS came, SUM(CASE WHEN came IS NOT NULL THEN w ELSE 0 END) AS cameAsked, COUNT(DISTINCT a) AS people
+  FROM (SELECT m.*, CASE WHEN g.id IS NOT NULL AND g.dare = '' THEN 0.33 ELSE 1.0 END AS w FROM marks m LEFT JOIN games g ON g.id = m.game WHERE m.sport = ?1) GROUP BY b`;
 
 // The marks table is added up once a minute per sport, not for every person.
 const kept = new Map();
@@ -94,6 +97,8 @@ export function onRequest({ request, env }) {
         all("SELECT * FROM games WHERE state = 'waiting' AND dare = '' AND (a = ?1 OR b = ?1) ORDER BY at DESC LIMIT 20", uid),
       ]);
       const won = (g) => (g.result === "none" ? "none" : g.result === "draw" ? "draw" : g.result === uid ? "me" : "them");
+      // a score is stored from the sender's side; everyone reads it from their own
+      const seen = (g) => (g.a === uid ? g.score : flipScore(g.score));
       const items = own.map((d) => {
         const game = open.find((g) => g.dare === d.id);
         const over = d.state === "yes" && now > d.start + STARTED;
@@ -102,14 +107,14 @@ export function onRequest({ request, env }) {
           otherDay: Boolean(d.other_day), offMe: d.off_by === uid, again: d.disputes || 0,
           withs: withs.filter((w) => w.dare === d.id).map(({ dare, ...w }) => w),
           next: game ? (game.b === uid ? "answer" : "wait") : over ? "send" : "",
-          asks: game && game.b === uid ? { game: game.id, won: won(game), score: game.score } : null,
+          asks: game && game.b === uid ? { game: game.id, won: won(game), score: seen(game) } : null,
         };
       });
       const joined = along.map((d) => ({ id: d.id, sport: d.sport, along: true, joined: d.joined, uid: d.side, name: `${d.a_name} v ${d.b_name}`, day: d.day, time: d.time, start: d.start, place: d.place, state: d.state, withs: withs.filter((w) => w.dare === d.id).map(({ dare, ...w }) => w), next: "" }));
       return json({
         items: [...items, ...joined],
-        claims: claims.map((g) => ({ game: g.id, sport: g.sport, mine: g.a === uid, uid: g.a === uid ? g.b : g.a, name: g.a === uid ? g.b_name : g.a_name, day: g.day, won: won(g), score: g.score })),
-        history: history.map((g) => ({ id: g.id, sport: g.sport, day: g.day || new Date(g.at).toISOString().slice(0, 10), vs: g.a === uid ? g.b_name : g.a_name, vsUid: g.a === uid ? g.b : g.a, result: g.result === "draw" ? "draw" : g.result === uid ? "won" : "lost", score: g.score, upset: g.upset === uid })),
+        claims: claims.map((g) => ({ game: g.id, sport: g.sport, mine: g.a === uid, uid: g.a === uid ? g.b : g.a, name: g.a === uid ? g.b_name : g.a_name, day: g.day, won: won(g), score: seen(g) })),
+        history: history.map((g) => ({ id: g.id, sport: g.sport, day: g.day || new Date(g.at).toISOString().slice(0, 10), vs: g.a === uid ? g.b_name : g.a_name, vsUid: g.a === uid ? g.b : g.a, result: g.result === "draw" ? "draw" : g.result === uid ? "won" : "lost", score: seen(g), here: Boolean(g.dare), upset: g.upset === uid })),
         notes, handle: name?.handle || "", remind: pref ? pref.remind : 15,
       });
     }
@@ -195,7 +200,7 @@ export function onRequest({ request, env }) {
         uid, sport, clean(post.name, 40), level, clean(post.format, 20), clean(post.area, 80), clean(ask.town, 60).toLowerCase(), spot(ask.lat, 90), spot(ask.lon, 180),
         (Array.isArray(post.days) ? post.days : []).map((d) => clean(d, 3)).slice(0, 7).join(","), clean(post.time, 5), clean(post.note, 140), startRating(level), now,
       );
-      const [players, history, mySwipes, likes, games, months, pairs] = await Promise.all([
+      const [players, history, mySwipes, likes, games, months, pairs, reals] = await Promise.all([
         all("SELECT * FROM players WHERE sport = ? AND (live = 1 AND seen > ? OR uid = ?) ORDER BY seen DESC LIMIT 400", sport, now - 60 * DAY, uid),
         once(`marks:${sport}`, () => all(HISTORY, sport)),
         all("SELECT b, yes, at FROM swipes WHERE sport = ? AND a = ?", sport, uid),
@@ -203,18 +208,21 @@ export function onRequest({ request, env }) {
         all("SELECT * FROM games WHERE sport = ?1 AND (a = ?2 OR b = ?2) AND state <> 'no' ORDER BY at DESC LIMIT 200", sport, uid),
         once(`month:${sport}`, () => all("SELECT uid, COUNT(*) AS n FROM (SELECT a AS uid FROM games WHERE sport = ?1 AND at > ?2 AND state = 'yes' UNION ALL SELECT b FROM games WHERE sport = ?1 AND at > ?2 AND state = 'yes') GROUP BY uid", sport, now - 30 * DAY)),
         all("SELECT * FROM pairs WHERE sport = ?1 AND open = 1 AND (a = ?2 OR b = ?2) ORDER BY at DESC LIMIT 60", sport, uid),
+        once(`real:${sport}`, () => all("SELECT uid, COUNT(*) AS n FROM (SELECT a AS uid FROM games WHERE sport = ?1 AND state = 'yes' AND dare <> '' AND result <> 'none' AND at > ?2 UNION ALL SELECT b FROM games WHERE sport = ?1 AND state = 'yes' AND dare <> '' AND result <> 'none' AND at > ?2) GROUP BY uid", sport, now - 365 * DAY)),
       ]);
+      const real = Object.fromEntries(reals.map((x) => [x.uid, x.n]));
       const marks = Object.fromEntries(history.map((h) => [h.uid, h]));
       const month = Object.fromEntries(months.map((m) => [m.uid, m.n]));
-      const people = players.map((p) => row(p, marks[p.uid], month[p.uid] || 0));
+      const people = players.map((p) => ({ ...row(p, marks[p.uid], month[p.uid] || 0), real: real[p.uid] || 0 }));
       const me = people.find((p) => p.uid === uid);
       const byId = Object.fromEntries(people.map((p) => [p.uid, p]));
       const bonds = {};
       const bond = (id) => (bonds[id] = bonds[id] || {});
-      for (const game of games.filter((g) => g.state === "yes")) {
+      for (const game of games.filter((g) => g.state === "yes" && g.result !== "none")) {
         const other = bond(game.a === uid ? game.b : game.a);
         if (!other.played) {
           other.lastAt = game.at;
+          other.close = (gapOf(game.score) ?? 1) <= 0.15;
           other.lastLost = game.result !== "draw" && game.result !== uid;
         }
         other.played = (other.played || 0) + 1;
@@ -226,7 +234,12 @@ export function onRequest({ request, env }) {
         const links = await all(`SELECT DISTINCT a, b FROM games WHERE sport = ? AND state = 'yes' AND (a IN (${holes}) OR b IN (${holes})) LIMIT 400`, sport, ...rivals, ...rivals);
         for (const link of links) for (const [friend, other] of [[link.a, link.b], [link.b, link.a]]) if (rivals.includes(friend) && other !== uid && !rivals.includes(other)) bond(other).friends = (bond(other).friends || 0) + 1;
       }
-      const liked = mySwipes.filter((s) => s.yes === 1 && byId[s.b]).map((s) => byId[s.b].elo - me.elo);
+      // who suits you: the people you really played here say three times as much
+      // as the people you only liked
+      const liked = [
+        ...mySwipes.filter((s) => s.yes === 1 && byId[s.b]).map((s) => byId[s.b].elo - me.elo),
+        ...games.filter((g) => g.state === "yes" && g.dare && g.result !== "none").flatMap((g) => { const other = byId[g.a === uid ? g.b : g.a]; return other ? Array(3).fill(other.elo - me.elo) : []; }),
+      ];
       if (liked.length >= 3) {
         const taste = liked.reduce((a, b) => a + b, 0) / liked.length;
         people.forEach((p) => { bond(p.uid).taste = taste; });
@@ -248,8 +261,8 @@ export function onRequest({ request, env }) {
         const wait = games.find((g) => g.state === "waiting" && (g.a === id || g.b === id));
         return { ...card(byId[id]), played: bonds[id]?.played || 0, asks: wait && wait.b === uid ? { game: wait.id, won: wait.result === uid ? "me" : wait.result === "draw" ? "draw" : "them", score: wait.score } : null, waiting: Boolean(wait && wait.a === uid) };
       });
-      const met = Object.fromEntries((await once(`met:${sport}`, () => all("SELECT uid, COUNT(DISTINCT other) AS n FROM (SELECT a AS uid, b AS other FROM games WHERE sport = ?1 AND state = 'yes' AND result <> 'none' UNION SELECT b, a FROM games WHERE sport = ?1 AND state = 'yes' AND result <> 'none') GROUP BY uid", sport))).map((x) => [x.uid, x.n]));
-      // friends cannot lift each other: a place needs three different opponents
+      const met = Object.fromEntries((await once(`met:${sport}`, () => all("SELECT uid, COUNT(DISTINCT other) AS n FROM (SELECT a AS uid, b AS other FROM games WHERE sport = ?1 AND state = 'yes' AND dare <> '' AND result <> 'none' UNION SELECT b, a FROM games WHERE sport = ?1 AND state = 'yes' AND dare <> '' AND result <> 'none') GROUP BY uid", sport))).map((x) => [x.uid, x.n]));
+      // a place in the ranking needs three different opponents, in games arranged here
       const table = people.filter((p) => p.games >= NEED && p.live && (met[p.uid] || 0) >= NEED).sort((a, b) => b.elo - a.elo).slice(0, 10).map((p, i) => ({ place: i + 1, uid: p.uid, name: p.name, rating: Math.round(p.elo), games: p.games, me: p.uid === uid }));
       return json({ dares, cards, matches, table, me: { rating: Math.round(me.elo), games: me.games } });
     }
@@ -430,6 +443,14 @@ export function onRequest({ request, env }) {
     const outcome = () => {
       const result = ask.won === "me" ? uid : ask.won === "them" ? them : ["draw", "none"].includes(ask.won) ? ask.won : "";
       if (!result) throw new Refuse("Say who won.", 400);
+      const words = clean(ask.score, 30);
+      ask.score = "";
+      if (words && result !== "none") {
+        const sets = parseSets(words);
+        if (!sets) throw new Refuse("Write the score like 6-4 6-3.", 400);
+        if (winnerOf(sets) !== ask.won) throw new Refuse("The score does not match who won.", 400);
+        ask.score = writeSets(sets);
+      }
       return result;
     };
     const save = (id, dare, day, result, theirName) => db.prepare("INSERT INTO games (id, sport, pair, a, b, a_name, b_name, result, score, at, dare, day) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
