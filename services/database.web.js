@@ -9,6 +9,7 @@ export {
   saveAgreement,
   signIn,
   TERMS_VERSION,
+  renewAgreement,
   sendPasswordLink,
   signInWithProvider,
   signOut,

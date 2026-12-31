@@ -16,8 +16,8 @@ const readSport = Promise.race([
   lastSport = sport || "football";
 });
 
-// Grassroots (5 s), then Layback. If the app is still loading afterwards the
-// Layback scene keeps breathing until it is ready. Tap to skip.
+// Grassroots (5 s), then Layback, then Alone. If the app is still loading the last
+// picture stays until it is ready. Tap to skip.
 export default function BrandOpening({ onDone }) {
   const { width, height } = useWindowDimensions();
   const [time, setTime] = useState(played);
@@ -54,14 +54,18 @@ export default function BrandOpening({ onDone }) {
         setTime(played);
         timers.push(
           setTimeout(() => {
+            played = 7.8;
+            setTime(7.8);
+          }, 1500),
+          setTimeout(() => {
             played = INTRO_END;
             setTime(INTRO_END);
-          }, 1800),
-          setTimeout(finish, 3300),
+          }, 3000),
+          setTimeout(finish, 4300),
         );
       });
     // never hold the app hostage if the screen is not being drawn
-    timers.push(setTimeout(finish, 14000));
+    timers.push(setTimeout(finish, 16000));
     return () => {
       alive = false;
       cancelAnimationFrame(raf);
@@ -77,7 +81,7 @@ export default function BrandOpening({ onDone }) {
         finish();
       }}
       accessibilityRole="button"
-      accessibilityLabel="Grassroots, made by Layback. Loading. Tap to skip."
+      accessibilityLabel="Grassroots, made by Layback and Alone. Loading. Tap to skip."
     >
       <StatusBar barStyle={frame.dark ? "light-content" : "dark-content"} />
       <Svg width={width} height={height}>

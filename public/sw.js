@@ -7,6 +7,9 @@ self.addEventListener("push", (event) => {
   try {
     note = event.data.json();
   } catch {}
+  // an open app rings by itself; a closed one shows the notification
+  if (String(note.open || "").startsWith("Call:"))
+    event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((pages) => pages.forEach((page) => page.postMessage({ open: note.open }))));
   event.waitUntil(
     self.registration.showNotification(note.title || "Grassroots", {
       body: note.body || "",

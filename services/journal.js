@@ -3,7 +3,7 @@
 import { dayKey, isPast } from "./games";
 import { sportInfo } from "./sports";
 
-export const EMPTY_JOURNAL = { nick: "", games: [], next: [], gone: [] };
+export const EMPTY_JOURNAL = { nick: "", games: [], next: [], gone: [], about: {} };
 const MAX = 600;
 const byNewest = (a, b) => (b.date === a.date ? String(b.id).localeCompare(String(a.id)) : b.date < a.date ? -1 : 1);
 
@@ -13,7 +13,7 @@ export function mergeJournal(phone, cloud) {
   const b = { ...EMPTY_JOURNAL, ...cloud };
   const gone = [...new Set([...a.gone, ...b.gone])].slice(-300);
   const union = (x, y) => Object.values(Object.fromEntries([...y, ...x].map((item) => [item.id, item]))).filter((item) => !gone.includes(item.id));
-  return { nick: a.nick || b.nick, games: union(a.games, b.games).sort(byNewest).slice(0, MAX), next: union(a.next, b.next).slice(-40), gone };
+  return { nick: a.nick || b.nick, games: union(a.games, b.games).sort(byNewest).slice(0, MAX), next: union(a.next, b.next).slice(-40), gone, about: { ...b.about, ...a.about } };
 }
 
 export const countsWins = (sport) => sportInfo(sport).kind !== "group";

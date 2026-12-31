@@ -28,7 +28,7 @@ import { Asset } from "expo-asset";
 import { useFonts } from "expo-font";
 import AsyncStorage from "./services/storage";
 import { forgetPush, keepPush, onPushOpen, pushState, restPush, turnOffPush, turnOnPush } from "./services/push";
-import { addPicture, askMatch, forgetMatches, forgetPictures, loadPictures, pictureUri, removePicture, reportPicture, sayHere } from "./services/live";
+import { addPicture, askMatch, callPhone, forgetMatches, forgetPictures, loadPictures, pictureUri, removePicture, reportPicture, sayHere } from "./services/live";
 import { canAddPictures, shrink } from "./services/shrink";
 import BrandOpening from "./components/BrandOpening";
 import * as ImagePicker from "expo-image-picker";
@@ -60,6 +60,8 @@ import DateField from "./components/DateField";
 import { Alert, DialogHost, toast } from "./components/Dialog";
 import { clearDraft, useDraftState, useKeptDraft } from "./services/drafts";
 import CourtArt from "./components/CourtArt";
+import { badgesFor } from "./services/badges";
+import { canCall, makeLine } from "./services/voiceCall";
 import { EMPTY_JOURNAL, canDraw, countsGoals, countsWins, mergeJournal, plansFor, recordFor, sessionWord } from "./services/journal";
 import { sportColor } from "./services/sportLooks";
 import { useBackLayer } from "./services/backLayer";
@@ -83,6 +85,7 @@ import {
   saveAgreement,
   sendPasswordLink,
   TERMS_VERSION,
+  renewAgreement,
   signInWithProvider,
   createGuestSession,
   getCurrentSession,
@@ -430,6 +433,8 @@ const TERMS_SECTIONS = [
     body: [
       "Cards are ordered by level, area, free days, past games and what other players say about behaviour, paying their share and turning up. A match is only a suggestion, so decide for yourself whether to meet someone.",
       "Rate people honestly. Do not trade, fake or threaten with ratings or results. A rating counts only when both players agree on the result.",
+      "If you agreed a game and do not answer a result within three days, the result stands. If you two disagree twice, the game counts for nobody. Results, usernames and badges earned by cheating can be removed.",
+      "Voice calls are a trial. They go straight between the two phones and are not recorded. Do not call people who do not want it.",
     ],
   },
   {
@@ -550,7 +555,7 @@ const PRIVACY_SECTIONS = [
   {
     title: "Information we collect",
     body: [
-      "Account information may include your name, phone number or email address, authentication details and selected roles. We also keep your date of birth and gender (only you can see your date of birth), whether a parent or guardian said yes if you are under 18, and when you agreed to the Terms and this policy.",
+      "Account information may include your name, phone number or email address, authentication details and selected roles. We also keep your username, your reminder setting, and your date of birth and gender (only you can see your date of birth), whether a parent or guardian said yes if you are under 18, and when you agreed to the Terms and this policy.",
       "Sports information may include the games and sessions you write down for yourself, which only you can see, and a team, position, age group, availability, area, venue, fixtures, results, statistics, photographs, video, referee information and profile details you choose to provide.",
       "If you use player matching, we keep who you said yes or no to, results, ratings, and what players say about each other's behaviour, paying and turning up. Your yes or no is private until both say yes. Your place is kept only to about five kilometres.",
       "Service information may include messages, reports, confirmations, device or browser information, approximate usage events and information stored on your device. Precise device location is requested only when a feature needs it and your device grants permission.",
@@ -10851,6 +10856,16 @@ function MoreDetail({
                 </AppText>
               </View>
             ) : null}
+            <AppText style={s.settingsGroupTitle}>INVITE BY USERNAME</AppText>
+            {team?.id ? (
+              <PeopleSearch
+                hide={team.memberIds || []}
+                onPick={async (person) => {
+                  await askMatch("", { do: "recruit", who: person.uid, kind: "team", id: team.id });
+                  toast(`Invite sent to ${callName(person.name || person.handle)}.`);
+                }}
+              />
+            ) : null}
             <AppText style={s.settingsGroupTitle}>FIND PLAYERS</AppText>
             <TextInput
               value={playerSearch}
@@ -13157,6 +13172,12 @@ function BirthBoxes({ birth, change }) {
 }
 const GENDERS = [["male", "Male"], ["female", "Female"], ["skip", "Skip"]];
 
+const TERMS_NEWS = [
+  "A result you do not answer within 3 days stands. Two disagreements, and the game counts for nobody.",
+  "You can have a username, and friends can find you with it.",
+  "Voice calls are a trial. They are never recorded.",
+];
+
 function AgreeTick({ on, press, children }) {
   return (
     <Pressable onPress={press} style={my.tick} accessibilityRole="checkbox" accessibilityState={{ checked: on }} aria-checked={on}>
@@ -13232,6 +13253,31 @@ function AgreeScreen({ name, onAgreed, onLeave }) {
         </Pressable>
         <Pressable onPress={onLeave} style={s.authSwitch} accessibilityRole="button"><AppText style={ex.linkText}>No, sign me out</AppText></Pressable>
       </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+// When the Terms change, members say yes to the new ones. One tick, no questions
+// they have already answered.
+function NewTermsScreen({ onYes, onLeave }) {
+  const [on, setOn] = useState(false);
+  const [reading, setReading] = useState("");
+  const [problem, setProblem] = useState("");
+  return (
+    <SafeAreaView style={s.safe}>
+      <StatusBar barStyle="dark-content" />
+      <ScrollView contentContainerStyle={[s.authFormScreen, { width: "100%", maxWidth: 560, alignSelf: "center", gap: 14 }]}>
+        <AppText style={[s.signInTitle, { marginTop: 40 }]}>Our Terms changed</AppText>
+        {TERMS_NEWS.map((words) => <View key={words} style={[my.goodRow, { alignItems: "flex-start" }]}><Ionicons name="checkmark-circle" size={22} color={C.green} /><AppText style={[my.swipeInfo, { flex: 1 }]}>{words}</AppText></View>)}
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          {[["terms", "Read Terms"], ["privacy", "Read Privacy"]].map(([kind, label]) => <Pressable key={kind} onPress={() => setReading(kind)} style={my.readBtn} accessibilityRole="button"><AppText style={my.readText} maxSize={16}>{label}</AppText></Pressable>)}
+        </View>
+        <AgreeTick on={on} press={() => { setOn(!on); setProblem(""); }}>I agree to the new Terms and Privacy Policy.</AgreeTick>
+        {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
+        <MotionPressable style={my.gold} onPress={() => (on ? onYes().catch(() => setProblem("Your answer did not save. Check your internet and try again.")) : setProblem("Tick the box to agree."))} accessibilityRole="button"><AppText style={my.goldText}>Continue</AppText></MotionPressable>
+        <Pressable onPress={onLeave} style={s.authSwitch} accessibilityRole="button"><AppText style={ex.linkText}>No, sign me out</AppText></Pressable>
+      </ScrollView>
+      {reading ? <Modal visible animationType="slide" onRequestClose={() => setReading("")}><LegalPage key={reading} kind={reading} onClose={() => setReading("")} onSwitch={() => setReading(reading === "terms" ? "privacy" : "terms")} /></Modal> : null}
     </SafeAreaView>
   );
 }
@@ -15363,6 +15409,8 @@ function RoleWorkspace({
         close={() => setDetail(null)}
       />
     );
+  const ownSport = role === "Player" && explore.sport && explore.sport !== DEFAULT_SPORT;
+  if (detail === "profile" && ownSport) return <SportProfile key={explore.sport} close={() => setDetail(null)} />;
   if (detail === "profile")
     return (
       <View style={{ flex: 1 }}>
@@ -15806,6 +15854,7 @@ function RoleWorkspace({
         </View>
       </ScrollView>
     );
+  if (section === "Profile" && ownSport) return <SportProfile key={explore.sport} close={() => explore.go("Home")} />;
   if (section === "Profile")
     return (
       <RoleProfile
@@ -15833,11 +15882,11 @@ function RoleWorkspace({
             action={() => explore.go?.("Chat")}
             label="OPEN"
           />
-          {explore.mode ? (
+          {explore.mode || ownSport ? (
           <RoleAction
             icon="person-circle-outline"
-            title={`${role} profile`}
-            copy="View or update your public sports profile"
+            title={ownSport ? `${sportInfo(explore.sport).label} profile` : `${role} profile`}
+            copy={ownSport ? "Your level and style" : "View or update your public sports profile"}
             action={() => setDetail("profile")}
             label="OPEN"
           />
@@ -15992,6 +16041,11 @@ function App() {
   const [online, setOnline] = useState([]);
   const [hideOnline, setHideOnline] = useState(null);
   const [asksForMe, setAsksForMe] = useState(0); // challenges and results waiting for my answer
+  const [matesData, setMatesData] = useState(null); // games agreed with other members
+  const [callNow, setCallNow] = useState(null);
+  const [sportPageOpen, setSportPageOpen] = useState(false);
+  const [setup, setSetup] = useState(false);
+  const newsSeen = useRef("");
   // The phone remembers the yes too, so a slow connection never asks again.
   const [saidYes, setSaidYes] = useState(null);
   useEffect(() => {
@@ -16663,26 +16717,32 @@ function App() {
   const alertUid = authSession?.type === "account" ? authSession.user.id : "";
   const isMinor = authSession?.type === "account" && Boolean(authSession.user.ageBand) && authSession.user.ageBand !== "18+";
   const alertKind = activeSport ? sportInfo(activeSport).kind : "";
+  const loadMates = useCallback(async () => {
+    if (!alertUid) return setMatesData(null);
+    const said = await askMatch("", { do: "mine" }).catch(() => null);
+    if (Array.isArray(said?.items)) setMatesData({ ...said, uid: alertUid });
+  }, [alertUid]);
+  useEffect(() => {
+    loadMates();
+  }, [loadMates]);
+  // The first time: username, alerts, reminders. Shown once on each phone.
+  const matesReady = Boolean(matesData && matesData.uid === alertUid);
+  useEffect(() => {
+    if (!alertUid || !matesReady) return;
+    AsyncStorage.getItem(`grassroots.setup.${alertUid}`).then((done) => setSetup(!done)).catch(() => {});
+  }, [alertUid, matesReady]);
   useEffect(() => {
     if (alertUid) keepPush().catch(() => {});
   }, [alertUid]);
   useEffect(() => {
     if (!alertUid || !alertKind) return;
     return onPushOpen((page) => {
+      if (String(page).startsWith("Call:")) return setCallNow((now) => now || { id: String(page).slice(5) });
+      loadMates();
       const pages = alertKind === "team" ? ["Matches", "Teams"] : ["Chat", "Partners"];
       openTab(pages.includes(page) ? page : "Home");
     });
-  }, [alertUid, alertKind, openTab]);
-  // New Terms: one short note, once, with a way to read them.
-  const agreedTo = authSession?.type === "account" ? authSession.user.agreed : "";
-  useEffect(() => {
-    if (!agreedTo || agreedTo === TERMS_VERSION) return;
-    AsyncStorage.getItem("grassroots.termsSeen").then((seen) => {
-      if (seen === TERMS_VERSION) return;
-      AsyncStorage.setItem("grassroots.termsSeen", TERMS_VERSION).catch(() => {});
-      toast("We updated our Terms.", { label: "Read", run: () => setPublicRoute("terms") });
-    }).catch(() => {});
-  }, [agreedTo]);
+  }, [alertUid, alertKind, openTab, loadMates]);
   // Who is online: say "here" while the app is open, and hear who else is.
   useEffect(() => {
     AsyncStorage.getItem("grassroots.hideOnline").then((value) => setHideOnline(value === "1")).catch(() => setHideOnline(false));
@@ -16697,16 +16757,20 @@ function App() {
     const say = () => {
       if (AppState.currentState && AppState.currentState !== "active") return;
       sayHere(hideOnline || isMinor)
-        .then(({ online: list, asks }) => {
+        .then(({ online: list, asks, news, call }) => {
           if (!here) return;
           setAsksForMe(asks);
+          const fresh = `${asks}:${news}`;
+          if (newsSeen.current !== fresh) loadMates();
+          newsSeen.current = fresh;
+          if (call) setCallNow((now) => now || { id: call.id, name: call.name });
           ONLINE_NOW = new Set(list);
           setOnline((now) => (now.join() === list.join() ? now : list));
         })
         .catch(() => {});
     };
     say();
-    const clock = setInterval(say, 90000);
+    const clock = setInterval(say, 45000);
     const watch = AppState.addEventListener("change", (state) => state === "active" && say());
     return () => {
       here = false;
@@ -16851,11 +16915,11 @@ function App() {
         onOpenPublicRoute={openPublicRoute}
       />
     );
-  const chooseSport = (key) => {
+  const chooseSport = (key, stay) => {
     setActiveSport(key);
     AsyncStorage.setItem("grassroots.sport", key).catch(() => {});
     setSportPickerOpen(false);
-    setTab("Home");
+    if (stay !== true) setTab("Home");
   };
   if (authSession.type === "account" && !authSession.partial && !authSession.user.agreed && saidYes !== null && saidYes !== authSession.user.id)
     return (
@@ -16878,6 +16942,17 @@ function App() {
             })
             .catch(() => toast("You were not signed out. Try again."))
         }
+      />
+    );
+  if (authSession.type === "account" && !authSession.partial && authSession.user.agreed && authSession.user.agreed !== TERMS_VERSION && saidYes !== `${authSession.user.id}:${TERMS_VERSION}`)
+    return (
+      <NewTermsScreen
+        onYes={async () => {
+          await renewAgreement();
+          setSaidYes(`${authSession.user.id}:${TERMS_VERSION}`);
+          setAuthSession((current) => (current?.type === "account" ? { ...current, user: { ...current.user, agreed: TERMS_VERSION } } : current));
+        }}
+        onLeave={() => restPush().then(clearSession).then(() => { setCloudHydratedUid(null); setAuthSession(null); setUserRole(null); setRoleData(initialRoleData); })}
       />
     );
   if (!sportReady) return null;
@@ -18046,12 +18121,50 @@ function App() {
       const now = { ...EMPTY_JOURNAL, ...(current.Journal || {}) };
       return { ...current, Journal: { ...now, ...change(now) } };
     });
+  // One to one games count only from the shared record both players agreed to.
+  const shared = matesData && matesData.uid === currentUid ? matesData : null;
+  const alone = (game) => sportInfo(game.sport).kind !== "partner";
+  const shownJournal = {
+    ...journal,
+    games: [
+      ...journal.games.filter(alone),
+      ...(shared?.history || []).map((game) => ({ id: game.id, sport: game.sport, date: game.day, result: game.result, vs: game.vs, vsUid: game.vsUid, score: game.score, upset: game.upset, sure: true })),
+    ],
+    next: journal.next.filter((plan) => !(shared?.items || []).some((item) => item.sport === plan.sport && item.day === plan.date && item.time === plan.time)),
+  };
+  const waitingForMe = shared
+    ? shared.items.filter((item) => item.next === "answer" || (item.state === "ask" && !item.mine) || (item.joined === "ask" && item.state === "yes")).length + shared.claims.filter((item) => !item.mine).length
+    : asksForMe;
+  const mates = {
+    ready: Boolean(shared),
+    items: shared?.items || [],
+    claims: shared?.claims || [],
+    history: shared?.history || [],
+    notes: shared?.notes || [],
+    handle: shared?.handle || "",
+    remind: shared?.remind ?? 15,
+    reload: loadMates,
+    seen: async () => {
+      setMatesData((now) => (now ? { ...now, notes: [] } : now));
+      await askMatch("", { do: "seen" }).catch(() => {});
+    },
+    setHandle: async (handle) => {
+      const said = await askMatch("", { do: "name", handle });
+      setMatesData((now) => (now ? { ...now, handle: said.handle } : now));
+    },
+    setRemind: async (remind) => {
+      setMatesData((now) => (now ? { ...now, remind } : now));
+      await askMatch("", { do: "prefs", remind });
+    },
+  };
   const me = {
     nick: journal.nick || (authSession.type === "account" ? authSession.user?.name : "") || "",
     guest: authSession.type === "guest",
     minor: isMinor,
     join: () => setAuthOpen(true),
-    journal,
+    journal: shownJournal,
+    practice: journal.games.filter((game) => !alone(game)),
+    setAbout: (sport, about) => editJournal((now) => ({ about: { ...(now.about || {}), [sport]: about } })),
     setNick: (nick) => editJournal(() => ({ nick: String(nick).trim().slice(0, 24) })),
     addGame: (game, planId) => {
       const id = game.id || `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -18092,8 +18205,9 @@ function App() {
     },
     newChats,
     openChats: () => openTab("Chat"),
-    asksForMe,
-    setAsksForMe,
+    mates,
+    call: canCall() && !isMinor ? (person) => setCallNow({ uid: person.uid, name: person.name }) : null,
+    openSport: () => setSportPageOpen(true),
     pictures: {
       items: pictures.sport === activeSport ? pictures.items : [],
       open: (start) => (authSession.type === "guest" ? setAuthOpen(true) : setBoard(start || {})),
@@ -18190,9 +18304,12 @@ function App() {
         onOpen={openTab}
         dots={{
           [navItems.some((item) => item[0] === "Chat") ? "Chat" : roleNow === "Coach" ? "Home" : "More"]: newChats,
-          ...(asksForMe ? { Partners: asksForMe } : {}),
+          ...(waitingForMe ? { [navItems.some((item) => item[0] === "Partners") ? "Partners" : "Home"]: waitingForMe } : {}),
         }}
       />
+      {sportPageOpen ? <SportPage key={activeSport} close={() => setSportPageOpen(false)} /> : null}
+      {callNow ? <CallScreen key={callNow.id || callNow.uid} call={callNow} close={() => setCallNow(null)} /> : null}
+      {setup && shared && !callNow ? <FirstSetup done={() => { setSetup(false); AsyncStorage.setItem(`grassroots.setup.${currentUid}`, "1").catch(() => {}); }} /> : <BadgeNews uid={shared ? currentUid : ""} />}
     </SafeAreaView>
     </SportContext.Provider>
   );
@@ -18601,6 +18718,7 @@ const InfoLine = ({ icon, children, strong }) => (
 function ClassCard({ item, currentUid, guest, onNeedAccount, onSetMembership, onSetClassOpen, onDeleteClass, onMessage, publicProfiles }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [inviting, setInviting] = useState(false);
   const sport = sportInfo(item.sport);
   const mine = item.ownerId === currentUid;
   const joined = (item.memberIds || []).includes(currentUid);
@@ -18653,7 +18771,12 @@ function ClassCard({ item, currentUid, guest, onNeedAccount, onSetMembership, on
         <View style={tr.ownerBox}>
           <AppText style={tr.ownerTitle}>{item.memberCount || 0} joined</AppText>
           {memberNames.length ? <AppText style={tr.ownerNames}>{memberNames.join(", ")}</AppText> : <AppText style={tr.ownerNames}>Share the class so people can join.</AppText>}
+          {inviting ? <RecruitSheet what={{ kind: "class", id: item.id, name: item.title }} close={() => setInviting(false)} /> : null}
           <View style={tr.actions}>
+            <Pressable style={tr.secondaryBtn} onPress={() => setInviting(true)} accessibilityRole="button">
+              <Ionicons name="person-add-outline" size={18} color={C.red} />
+              <AppText style={tr.secondaryText}>Invite players</AppText>
+            </Pressable>
             <Pressable style={tr.secondaryBtn} onPress={() => shareClassOnWhatsApp(item)} accessibilityRole="button">
               <Ionicons name="logo-whatsapp" size={18} color={C.green} />
               <AppText style={tr.secondaryText}>Share</AppText>
@@ -18882,10 +19005,11 @@ function DayChoices({ value, onChange }) {
   );
 }
 
-function PartnerCard({ post, mine, guest, onNeedAccount, onMessage, onEdit, onDared }) {
+function PartnerCard({ post, mine, guest, onNeedAccount, onMessage, onEdit }) {
   const info = sportInfo(post.sport);
-  const { me } = useContext(SportContext);
+  const { me, mates, go } = useContext(SportContext);
   const [daring, setDaring] = useState(false);
+  const open = (mates?.items || []).find((item) => item.uid === post.ownerId && item.sport === post.sport && !item.along && ["ask", "yes"].includes(item.state));
   const share = () => {
     const lines = [
       `${info.emoji} ${post.name} wants a ${info.label.toLowerCase()} partner`,
@@ -18917,10 +19041,15 @@ function PartnerCard({ post, mine, guest, onNeedAccount, onMessage, onEdit, onDa
           </Pressable>
         ) : (
           <>
-            <MotionPressable style={tr.joinBtn} onPress={() => (guest ? onNeedAccount() : me?.minor ? toast(ASK_PARENT) : setDaring(true))} accessibilityRole="button" accessibilityLabel={`Challenge ${post.name}`}>
+            {open ? (
+              <Pressable style={[tr.joinedBtn, { flexDirection: "row" }]} onPress={() => go("Partners")} accessibilityRole="button" accessibilityLabel={`Your game with ${post.name}`}>
+                <Ionicons name={open.state === "yes" ? "checkmark-circle" : "time-outline"} size={18} color={C.green} />
+                <AppText style={tr.joinedText}>{open.state === "yes" ? `Playing ${weekDay(open.day)}, ${open.time}` : open.mine ? "Challenged. Waiting" : "Challenged you. Answer"}</AppText>
+              </Pressable>
+            ) : <MotionPressable style={tr.joinBtn} onPress={() => (guest ? onNeedAccount() : me?.minor ? toast(ASK_PARENT) : setDaring(true))} accessibilityRole="button" accessibilityLabel={`Challenge ${post.name}`}>
               <Ionicons name="flash" size={18} color={C.redDark} />
               <AppText style={tr.joinText}>Challenge</AppText>
-            </MotionPressable>
+            </MotionPressable>}
             <Pressable style={tr.secondaryBtn} onPress={() => (guest ? onNeedAccount() : Promise.resolve(onMessage({ ownerId: post.ownerId, name: post.name })).catch((error) => toast(plainError(error) || "The chat did not open. Try again.")))} accessibilityRole="button" accessibilityLabel={`Message ${post.name}`}>
               <Ionicons name="chatbubble-ellipses-outline" size={18} color={C.red} />
               <AppText style={tr.secondaryText}>Message</AppText>
@@ -18932,7 +19061,7 @@ function PartnerCard({ post, mine, guest, onNeedAccount, onMessage, onEdit, onDa
           <AppText style={tr.secondaryText}>Share</AppText>
         </Pressable>
       </View>
-      {daring ? <ChallengeSheet person={{ uid: post.ownerId, name: post.name }} sport={post.sport} close={() => setDaring(false)} done={(words) => { setDaring(false); toast(words); onDared?.(); }} /> : null}
+      {daring ? <ChallengeSheet person={{ uid: post.ownerId, name: post.name, days: post.days, time: post.time, area: post.area }} sport={post.sport} close={() => setDaring(false)} done={(words) => { setDaring(false); toast(words); }} /> : null}
     </View>
   );
 }
@@ -19420,7 +19549,7 @@ function WelcomeScreen({ wide, onLookAround, onJoin, onOpenPublicRoute }) {
         <View style={wl.foot}>
           <Pressable onPress={() => onOpenPublicRoute("terms")} style={ex.linkBtn}><AppText style={ex.linkText}>Terms</AppText></Pressable>
           <Pressable onPress={() => onOpenPublicRoute("privacy")} style={ex.linkBtn}><AppText style={ex.linkText}>Privacy</AppText></Pressable>
-          <AppText style={ex.credit}>Made by Layback, a branch of Alone</AppText>
+          <AppText style={ex.credit}>Made by Layback and Alone</AppText>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -20283,19 +20412,20 @@ function OnDot({ uid }) {
 
 // What is waiting for me, first thing on Home: new chats and challenges.
 function NewForMe() {
-  const { newChats, openChats, asksForMe, go, sport } = useContext(SportContext);
+  const { newChats, openChats, mates } = useContext(SportContext);
+  const notes = (mates?.notes || []).slice(0, 2);
   const rows = [
-    asksForMe && sportInfo(sport || DEFAULT_SPORT).kind === "partner" ? ["flash", asksForMe === 1 ? "Someone is waiting for your answer" : `${asksForMe} players are waiting for your answer`, () => go("Partners")] : null,
+    ...notes.map((note) => ["notifications", note.title, () => mates.seen(), note.body]),
     newChats ? ["chatbubble", newChats === 1 ? "1 new chat" : `${newChats} new chats`, openChats] : null,
   ].filter(Boolean);
   if (!rows.length) return null;
   return (
     <View style={[my.list, { marginBottom: 12 }]}>
-      {rows.map(([icon, words, press], index) => (
-        <Pressable key={words} onPress={press} style={[my.person, { minHeight: 60 }, index > 0 && my.personLine]} accessibilityRole="button">
+      {rows.map(([icon, words, press, sub], index) => (
+        <Pressable key={`${words}${sub || ""}`} onPress={press} style={[my.person, { minHeight: 60 }, index > 0 && my.personLine]} accessibilityRole="button">
           <View><Ionicons name={icon} size={24} color={C.redDark} /><View style={my.newDot} /></View>
-          <AppText style={[my.rowTitle, { flex: 1 }]}>{words}</AppText>
-          <Ionicons name="chevron-forward" size={20} color={C.muted} />
+          <View style={{ flex: 1 }}><AppText style={my.rowTitle}>{words}</AppText>{sub ? <AppText style={my.rowSub} numberOfLines={2}>{sub}</AppText> : null}</View>
+          <Ionicons name={sub !== undefined ? "checkmark" : "chevron-forward"} size={20} color={C.muted} />
         </Pressable>
       ))}
     </View>
@@ -20426,115 +20556,11 @@ function Choices({ options, value, onChange }) {
   );
 }
 
-const DARE_TIMES = ["06:00", "07:00", "09:00", "11:00", "14:00", "16:00", "17:30", "19:00"];
 const dareDays = (count) => Array.from({ length: count }, (_, n) => { const day = new Date(); day.setDate(day.getDate() + n); return day; });
-const dareWhen = (dare) => [dateForMessage(dare.day), dare.time].filter(Boolean).join(", ");
-
-// Challenge a player: a day, a time and a place. Also used to suggest a change.
-function ChallengeSheet({ person, start, sport, close, done }) {
-  const [day, setDay] = useState(start?.day || "");
-  const [time, setTime] = useState(start?.time || "");
-  const [place, setPlace] = useState(start?.place || "");
-  const [problem, setProblem] = useState("");
-  const [busy, setBusy] = useState(false);
-  const name = callName(person.name);
-  const send = async () => {
-    if (busy) return;
-    if (!day) return setProblem("Choose a day.");
-    if (!time) return setProblem("Choose a time.");
-    if (place.trim().length < 2) return setProblem("Write where you want to play.");
-    setBusy(true);
-    try {
-      const terms = { day, time, place: place.trim() };
-      await askMatch(sport, start?.id ? { do: "answer", dare: start.id, say: "change", ...terms } : { do: "dare", who: person.uid, ...terms });
-      done(start?.id ? `Sent. ${name} can say yes or no.` : `Challenge sent to ${name}.`);
-    } catch (error) {
-      setProblem(plainError(error) || "That did not work. Try again.");
-      setBusy(false);
-    }
-  };
-  const chip = (key, on, press, label) => (
-    <Pressable key={key} onPress={() => { press(); setProblem(""); }} style={[my.dayChip, on && my.ageOn]} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on}><AppText style={[my.ageText, on && { color: C.white }]} maxSize={16}>{label}</AppText></Pressable>
-  );
-  return (
-    <BottomSheet open close={close}>
-      <AppText style={my.sheetTitle}>{start?.id ? "Suggest a change" : `Challenge ${name}`}</AppText>
-      <AppText style={my.askLabel}>Day</AppText>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-        {dareDays(14).map((date, n) => { const key = dayKey(date); return chip(key, day === key, () => setDay(key), n === 0 ? "Today" : n === 1 ? "Tomorrow" : `${WEEK_DAYS[(date.getDay() + 6) % 7]} ${date.getDate()}`); })}
-      </ScrollView>
-      <AppText style={my.askLabel}>Time</AppText>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-        {DARE_TIMES.map((value) => chip(value, time === value, () => setTime(value), value))}
-      </ScrollView>
-      <AppText style={my.askLabel}>Place</AppText>
-      <TextInput value={place} onChangeText={(text) => { setPlace(text); setProblem(""); }} maxLength={80} style={my.input} placeholder="For example, Harare Sports Club" placeholderTextColor={C.muted} accessibilityLabel="Place" />
-      {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
-      <MotionPressable style={[my.gold, busy && s.buttonDisabled]} disabled={busy} onPress={send} accessibilityRole="button"><AppText style={my.goldText}>{busy ? "Sending..." : "Send"}</AppText></MotionPressable>
-    </BottomSheet>
-  );
-}
-
-// Challenges waiting for an answer, mine to give or theirs.
-function Dares({ dares, sport, reload, onMessage }) {
-  const { me } = useContext(SportContext);
-  const [busy, setBusy] = useState("");
-  const [changing, setChanging] = useState(null);
-  if (!dares?.length) return null;
-  const answer = async (dare, say) => {
-    if (busy) return;
-    setBusy(dare.id);
-    try {
-      await askMatch(sport, { do: "answer", dare: dare.id, say });
-      if (say === "yes") me?.plan?.({ sport, date: dare.day, time: dare.time, place: dare.place });
-      toast(say === "yes" ? "Game on! It is on your Home." : say === "no" ? "You said no." : "Challenge taken back.");
-      await reload();
-    } catch (error) {
-      toast(plainError(error) || "That did not work. Try again.");
-    } finally {
-      setBusy("");
-    }
-  };
-  return (
-    <View style={{ gap: 10 }}>
-      <AppText style={my.title}>Challenges</AppText>
-      {dares.map((dare) => (
-        <View key={dare.id} style={[my.list, { padding: 16, gap: 12 }, dare.mine ? null : { borderColor: C.gold, borderWidth: 2 }]}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-            <View><Avatar name={dare.name} size={46} color={sportColor(sport)} /><OnDot uid={dare.uid} /></View>
-            <View style={{ flex: 1 }}>
-              <AppText style={my.rowTitle}>{dare.state === "yes" ? `You play ${callName(dare.name)}` : dare.mine ? `You challenged ${callName(dare.name)}` : `${callName(dare.name)} challenges you!`}</AppText>
-              <AppText style={my.swipeInfo}>{dareWhen(dare)}</AppText>
-              <AppText style={my.rowSub} numberOfLines={2}>{dare.place}</AppText>
-            </View>
-          </View>
-          {dare.state === "yes" ? (
-            <Pressable onPress={() => onMessage({ ownerId: dare.uid, name: dare.name })} style={[my.readBtn, { flex: 0 }]} accessibilityRole="button"><AppText style={my.readText} maxSize={16}>Message</AppText></Pressable>
-          ) : dare.mine ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-              <AppText style={[my.rowSub, { flex: 1 }]}>Waiting for an answer</AppText>
-              <Pressable onPress={() => answer(dare, "back")} disabled={Boolean(busy)} style={my.pillSoft} accessibilityRole="button"><AppText style={my.pillSoftText} maxSize={16}>Take back</AppText></Pressable>
-            </View>
-          ) : (
-            <>
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <Pressable onPress={() => answer(dare, "yes")} disabled={Boolean(busy)} style={[my.yesBtn, { minHeight: 54 }, busy && { opacity: 0.6 }]} accessibilityRole="button" accessibilityLabel={`Accept ${dare.name}'s challenge`}><Ionicons name="checkmark" size={22} color={C.redDark} /><AppText style={my.goldText} maxSize={18}>Accept</AppText></Pressable>
-                <Pressable onPress={() => answer(dare, "no")} disabled={Boolean(busy)} style={[my.noBtn, { minHeight: 54 }]} accessibilityRole="button" accessibilityLabel={`Say no to ${dare.name}`}><AppText style={my.noText} maxSize={17}>No</AppText></Pressable>
-              </View>
-              <Pressable onPress={() => setChanging(dare)} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>Another day or place</AppText></Pressable>
-            </>
-          )}
-        </View>
-      ))}
-      {changing ? <ChallengeSheet person={changing} start={changing} sport={sport} close={() => setChanging(null)} done={(words) => { setChanging(null); toast(words); reload(); }} /> : null}
-    </View>
-  );
-}
 
 // After a game: who won, did they pay, how were they. The other player gets the
 // same questions, and has to agree with the result before it counts.
 function ResultSheet({ match, sport, close, done }) {
-  const { me } = useContext(SportContext);
   const asks = match.asks;
   const [right, setRight] = useState(null);
   const [won, setWon] = useState("");
@@ -20549,7 +20575,7 @@ function ResultSheet({ match, sport, close, done }) {
     if (busy) return;
     if (asks && right === null) return setProblem("Say if the result is right.");
     if (!asks && !won) return setProblem("Say who won.");
-    const missed = won === "missed";
+    const missed = won === "missed" || result === "none";
     const full = !missed && right !== false;
     if (full && !stars) return setProblem(`Give ${name} stars for how they behaved.`);
     setProblem("");
@@ -20558,28 +20584,27 @@ function ResultSheet({ match, sport, close, done }) {
       const words = { who: match.uid, stars, paid: paid === "yes" ? true : paid === "no" ? false : null };
       const said = asks
         ? await askMatch(sport, { ...words, do: "agree", game: asks.game, yes: right })
-        : await askMatch(sport, missed ? { do: "played", who: match.uid, came: false } : { ...words, do: "played", won, score });
-      if (full && me?.addGame) me.addGame({ sport, result: result === "me" ? "won" : result === "them" ? "lost" : "draw", date: dayKey(new Date()), vs: match.name, score: asks ? asks.score : score });
-      done(asks ? (right ? `Your rating is ${said.rating} (${said.change >= 0 ? "+" : ""}${said.change}).` : `We told ${name} it is not right.`) : missed ? "Noted. Sorry about that." : `Sent. It counts when ${name} agrees.`);
+        : await askMatch(sport, { ...words, do: "played", dare: match.id, ...(won === "missed" ? { came: false } : { won, score }) });
+      done(asks ? (!right ? (said.shut ? "You two do not agree, so it counts for nobody." : `We told ${name} it is not right.`) : missed ? "Closed." : `Your rating is ${said.rating} (${said.change >= 0 ? "+" : ""}${said.change}).`) : `Sent. It counts when ${name} agrees.`);
     } catch (error) {
       setProblem(plainError(error) || "That did not work. Try again.");
       setBusy(false);
     }
   };
-  const more = asks ? right === true : won && won !== "missed";
+  const more = asks ? right === true && asks.won !== "none" : won && !["missed", "none"].includes(won);
   return (
     <BottomSheet open close={close}>
       <AppText style={my.sheetTitle}>{asks ? `${name} sent a result` : `You and ${name}`}</AppText>
       {asks ? (
         <>
-          <AppText style={my.askLabel}>{asks.won === "me" ? "You won" : asks.won === "them" ? `${name} won` : "Nobody won"}{asks.score ? `, ${asks.score}` : ""}. Is that right?</AppText>
+          <AppText style={my.askLabel}>{asks.won === "none" ? "You did not play" : asks.won === "me" ? "You won" : asks.won === "them" ? `${name} won` : "Nobody won"}{asks.score ? `, ${asks.score}` : ""}. Is that right?</AppText>
           <Choices options={[[true, "Yes"], [false, "No"]]} value={right} onChange={(value) => { setRight(value); setProblem(""); }} />
         </>
       ) : (
         <>
           <AppText style={my.askLabel}>Who won?</AppText>
           <Choices options={[["me", "I did"], ["them", name], ["draw", "Nobody"]]} value={won} onChange={(value) => { setWon(value); setProblem(""); }} />
-          <Pressable onPress={() => { setWon("missed"); setProblem(""); }} style={[my.readBtn, { flex: 0 }, won === "missed" && my.ageOn]} accessibilityRole="radio" aria-checked={won === "missed"}><AppText style={[my.readText, won === "missed" && { color: C.white }]} maxSize={16}>{name} did not come</AppText></Pressable>
+          <Choices options={[["none", "We did not play"], ["missed", `${name} did not come`]]} value={won} onChange={(value) => { setWon(value); setProblem(""); }} />
         </>
       )}
       {more ? (
@@ -20632,12 +20657,13 @@ function ReportSheet({ person, close, onBlock }) {
 }
 
 function FindPlayers({ onPost, onMessage }) {
-  const { sport, me, place, setAsksForMe } = useContext(SportContext);
+  const { sport, me, place, mates } = useContext(SportContext);
+  const [daring, setDaring] = useState(null);
+  const busyWith = (uid) => (mates?.items || []).find((item) => item.uid === uid && item.sport === sport && !item.along && ["ask", "yes"].includes(item.state));
   const [data, setData] = useState(null);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const [made, setMade] = useState(null);
-  const [asking, setAsking] = useState(null);
   const [bad, setBad] = useState(null);
   const near = place && !place.guess ? place : null;
   const town = near ? `${near.city}, ${near.iso || near.country}` : "";
@@ -20648,7 +20674,6 @@ function FindPlayers({ onPost, onMessage }) {
     try {
       const found = await askMatch(sport, { do: "deck", town, lat: near?.latitude, lon: near?.longitude });
       setData(found);
-      setAsksForMe?.((found.dares || []).filter((item) => !item.mine && item.state === "ask").length + found.matches.filter((item) => item.asks).length);
     } catch (error) {
       setProblem(plainError(error) || "That did not work. Try again.");
     }
@@ -20687,7 +20712,7 @@ function FindPlayers({ onPost, onMessage }) {
   const top = data?.cards?.[0];
   return (
     <View style={{ paddingHorizontal: 16, paddingTop: 6, gap: 14 }}>
-      <Dares dares={data?.dares} sport={sport} reload={load} onMessage={chat} />
+      <GamesList only={sport} />
       {problem ? (
         <Pressable onPress={load} style={[my.list, my.person]} accessibilityRole="button"><Ionicons name="refresh" size={24} color={C.redDark} /><AppText style={[my.rowSub, { flex: 1 }]}>{problem} Press to try again.</AppText></Pressable>
       ) : !data ? <ActivityIndicator color={C.redDark} style={{ marginVertical: 60 }} /> : data.needsPost ? (
@@ -20720,13 +20745,13 @@ function FindPlayers({ onPost, onMessage }) {
                   <View><Avatar name={person.name} size={46} color={sportColor(sport)} /><OnDot uid={person.uid} /></View>
                   <View style={{ flex: 1 }}>
                     <AppText style={my.rowTitle} numberOfLines={1}>{person.name}</AppText>
-                    <AppText style={my.rowSub} numberOfLines={2}>{person.waiting ? `Waiting for ${callName(person.name)} to agree` : [person.rating ? `Rating ${person.rating}` : person.level, person.played ? `played ${person.played}` : ""].filter(Boolean).join(" · ")}</AppText>
+                    <AppText style={my.rowSub} numberOfLines={2}>{[person.rating ? `Rating ${person.rating}` : person.level, person.played ? `played ${person.played}` : ""].filter(Boolean).join(" · ")}</AppText>
                   </View>
                   <Pressable onPress={() => setBad(person)} style={my.round} accessibilityRole="button" accessibilityLabel={`Report or block ${person.name}`}><Ionicons name="flag-outline" size={20} color={C.muted} /></Pressable>
                 </View>
                 <View style={{ flexDirection: "row", gap: 8 }}>
                   <Pressable onPress={() => chat(person)} style={my.readBtn} accessibilityRole="button"><AppText style={my.readText} maxSize={16}>Message</AppText></Pressable>
-                  {person.waiting ? null : <Pressable onPress={() => setAsking(person)} style={[my.readBtn, person.asks && { backgroundColor: C.gold, borderColor: C.gold }]} accessibilityRole="button"><AppText style={[my.readText, person.asks && { color: C.redDark }]} maxSize={16}>{person.asks ? "Answer result" : "We played"}</AppText></Pressable>}
+                  {busyWith(person.uid) ? null : <Pressable onPress={() => setDaring(person)} style={[my.readBtn, { backgroundColor: C.gold, borderColor: C.gold }]} accessibilityRole="button"><AppText style={[my.readText, { color: C.redDark }]} maxSize={16}>Challenge</AppText></Pressable>}
                 </View>
               </View>
             ))}
@@ -20748,7 +20773,7 @@ function FindPlayers({ onPost, onMessage }) {
         </View>
       ) : null}
       {bad ? <ReportSheet person={bad} close={() => setBad(null)} onBlock={block} /> : null}
-      {asking ? <ResultSheet match={asking} sport={sport} close={() => setAsking(null)} done={(words) => { setAsking(null); toast(words); load(); }} /> : null}
+      {daring ? <ChallengeSheet person={daring} sport={sport} close={() => setDaring(null)} done={(words) => { setDaring(null); toast(words); }} /> : null}
       <BottomSheet open={Boolean(made)} close={() => setMade(null)}>
         <View style={{ alignItems: "center", gap: 12, paddingVertical: 8 }}>
           <View style={{ flexDirection: "row" }}><Avatar name={me?.nick} size={78} color={C.redDark} /><View style={{ marginLeft: -16 }}><Avatar name={made?.name} size={78} color={sportColor(sport)} /></View></View>
@@ -20759,6 +20784,665 @@ function FindPlayers({ onPost, onMessage }) {
         <Pressable onPress={() => setMade(null)} style={my.doorSecond} accessibilityRole="button"><AppText style={my.doorSecondText}>Keep looking</AppText></Pressable>
       </BottomSheet>
     </View>
+  );
+}
+
+
+// ================================================================ agreed games
+// Everything here is one shared record on the server, so both players always see
+// the same game: asked, agreed, cancelled, played.
+const startOf = (day, time) => new Date(`${day}T${time}:00`).getTime();
+const REMINDS = [[0, "Off"], [15, "15 min"], [30, "30 min"], [60, "1 hour"]];
+const weekDay = (key) => WEEK_DAYS[(new Date(`${key}T12:00:00`).getDay() + 6) % 7];
+const failed = (error) => toast(plainError(error) || "That did not work. Try again.");
+
+// Choose a place: what you used before, what they posted, and what the map knows.
+function PlacePick({ value, onChange, first }) {
+  const { mates } = useContext(SportContext);
+  const { items } = usePlacesToPlay();
+  const words = value.trim().toLowerCase();
+  const seen = new Set();
+  const names = [first, ...(mates?.items || []).map((item) => item.place), ...items.map((item) => item.name)].filter((name) => {
+    const key = String(name || "").trim().toLowerCase();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const shown = (words && !seen.has(words) ? names.filter((name) => name.toLowerCase().includes(words)) : names).slice(0, 10);
+  return (
+    <View style={{ gap: 8 }}>
+      <TextInput value={value} onChangeText={onChange} maxLength={80} style={my.input} placeholder="Type or choose a place" placeholderTextColor={C.muted} accessibilityLabel="Place" autoCorrect={false} />
+      {shown.length ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8 }}>
+          {shown.map((name) => {
+            const on = name.toLowerCase() === words;
+            return <Pressable key={name} onPress={() => onChange(name)} style={[my.dayChip, { maxWidth: 250 }, on && my.ageOn]} accessibilityRole="radio" aria-checked={on}><AppText style={[my.ageText, on && { color: C.white }]} numberOfLines={1} maxSize={16}>{name}</AppText></Pressable>;
+          })}
+        </ScrollView>
+      ) : null}
+    </View>
+  );
+}
+
+// Challenge a player on the days they posted, or ask for another day. Also used
+// to suggest a change.
+function ChallengeSheet({ person, start, sport, close, done }) {
+  const { mates } = useContext(SportContext);
+  const usual = person.days || [];
+  const [other, setOther] = useState(Boolean(start?.day && usual.length && !usual.includes(weekDay(start.day))));
+  const open = (day, time) => startOf(day, time) > Date.now() + 10 * 60e3;
+  const times = [...new Set([...(person.time ? [person.time] : []), ...GAME_TIMES])].sort();
+  const every = dareDays(15).map(dayKey).filter((day) => times.some((time) => open(day, time))).slice(0, 14);
+  const days = other || !usual.length ? every : every.filter((day) => usual.includes(weekDay(day)));
+  const [day, setDay] = useState(start?.day && every.includes(start.day) ? start.day : days[0] || "");
+  const free = day ? times.filter((time) => open(day, time)) : [];
+  const [time, setTime] = useState(start?.time || person.time || "");
+  const [place, setPlace] = useState(start?.place || person.area || "");
+  const [taken, setTaken] = useState([]);
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  const row = useRef(null);
+  const name = callName(person.name);
+  const now = free.includes(time) ? time : "";
+  useEffect(() => {
+    setTaken([]);
+    if (!day || place.trim().length < 3) return undefined;
+    let here = true;
+    const wait = setTimeout(() => askMatch(sport, { do: "booked", day, place }).then((said) => here && setTaken(said.times || [])).catch(() => {}), 500);
+    return () => { here = false; clearTimeout(wait); };
+  }, [day, place, sport]);
+  const send = async () => {
+    if (busy) return;
+    if (!day) return setProblem("Choose a day.");
+    if (!now) return setProblem("Choose a time.");
+    if (place.trim().length < 2) return setProblem("Choose where you want to play.");
+    setBusy(true);
+    try {
+      const terms = { day, time: now, place: place.trim(), start: startOf(day, now), otherDay: other };
+      await askMatch(sport, start?.id ? { do: "answer", dare: start.id, say: "change", ...terms } : { do: "dare", who: person.uid, ...terms });
+      await mates?.reload?.();
+      done(start?.id ? `Sent. ${name} can say yes or no.` : `Challenge sent to ${name}.`);
+    } catch (error) {
+      setProblem(plainError(error) || "That did not work. Try again.");
+      setBusy(false);
+    }
+  };
+  const today = dayKey(new Date());
+  const chip = (key, on, press, label, soft) => (
+    <Pressable key={key} onPress={() => { press(); setProblem(""); }} style={[my.dayChip, on && my.ageOn]} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on} accessibilityLabel={soft ? `${label}, someone else plays here then` : label}>
+      <AppText style={[my.ageText, on && { color: C.white }]} maxSize={16}>{label}</AppText>
+      {soft ? <AppText style={[my.takenText, on && { color: C.white }]} maxSize={13}>taken</AppText> : null}
+    </Pressable>
+  );
+  return (
+    <BottomSheet open close={close}>
+      <AppText style={my.sheetTitle}>{start?.id ? "Suggest a change" : `Challenge ${name}`}</AppText>
+      <AppText style={my.askLabel}>Day</AppText>
+      {usual.length ? <AppText style={my.rowSub}>{other ? `${name} usually plays ${usual.join(", ")}. You are asking for another day.` : `${name} plays ${usual.join(", ")}.`}</AppText> : null}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+        {days.map((key) => chip(key, day === key, () => setDay(key), key === today ? "Today" : `${weekDay(key)} ${Number(key.slice(8))}`))}
+      </ScrollView>
+      {usual.length && usual.length < 7 ? <Pressable onPress={() => { const next = !other; setOther(next); if (!next && !usual.includes(weekDay(day))) setDay(every.find((key) => usual.includes(weekDay(key))) || ""); }} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>{other ? "Only their days" : "Ask for another day"}</AppText></Pressable> : null}
+      <AppText style={my.askLabel}>Time</AppText>
+      <ScrollView ref={row} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }} onContentSizeChange={(width) => row.current?.scrollTo?.({ x: now ? (width * free.indexOf(now)) / free.length - 90 : 0, animated: false })}>
+        {free.map((value) => chip(value, now === value, () => setTime(value), value, taken.includes(value)))}
+      </ScrollView>
+      <AppText style={my.askLabel}>Place</AppText>
+      <PlacePick value={place} onChange={(text) => { setPlace(text); setProblem(""); }} first={person.area} />
+      {taken.length ? <View style={my.goodRow}><Ionicons name="alert-circle-outline" size={20} color="#9A6A00" /><AppText style={[my.rowSub, { flex: 1 }]}>Other members play here that day at {taken.join(", ")}.</AppText></View> : null}
+      {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
+      <MotionPressable style={my.gold} onPress={send} accessibilityRole="button"><AppText style={my.goldText}>Send</AppText></MotionPressable>
+    </BottomSheet>
+  );
+}
+
+// Find a member by username or name.
+function PeopleSearch({ onPick, hide = [], first = [], label = "Username or name" }) {
+  const [text, setText] = useState("");
+  const [found, setFound] = useState(null);
+  useEffect(() => {
+    if (text.trim().replace(/^@/, "").length < 2) { setFound(null); return undefined; }
+    let here = true;
+    const wait = setTimeout(() => askMatch("", { do: "people", q: text }).then((said) => here && setFound(said.people)).catch(() => here && setFound([])), 300);
+    return () => { here = false; clearTimeout(wait); };
+  }, [text]);
+  const list = (found || first).filter((item) => !hide.includes(item.uid));
+  return (
+    <View style={{ gap: 10 }}>
+      <TextInput value={text} onChangeText={setText} style={my.input} placeholder={label} placeholderTextColor={C.muted} autoCapitalize="none" autoCorrect={false} maxLength={30} accessibilityLabel={label} />
+      {list.length ? (
+        <View style={my.list}>
+          {list.map((item, index) => (
+            <Pressable key={item.uid} onPress={() => onPick(item)} style={[my.person, { minHeight: 60 }, index > 0 && my.personLine]} accessibilityRole="button" accessibilityLabel={`Choose ${item.name || item.handle}`}>
+              <Avatar name={item.name || item.handle} size={40} color={C.redDark} />
+              <View style={{ flex: 1 }}>
+                <AppText style={my.rowTitle} numberOfLines={1}>{item.name || item.handle}</AppText>
+                {item.handle ? <AppText style={my.rowSub} numberOfLines={1}>@{item.handle}</AppText> : null}
+              </View>
+            </Pressable>
+          ))}
+        </View>
+      ) : found ? <AppText style={my.rowSub}>Nobody with that name yet. Ask them to join and choose a username.</AppText> : null}
+    </View>
+  );
+}
+
+function BringSheet({ game, close }) {
+  const { mates } = useContext(SportContext);
+  return (
+    <BottomSheet open close={close}>
+      <AppText style={my.sheetTitle}>Bring a friend</AppText>
+      <AppText style={my.rowSub}>Up to 4 players. With friends along, ratings do not move.</AppText>
+      <PeopleSearch
+        hide={[game.uid, ...(game.withs || []).map((item) => item.uid)]}
+        onPick={async (person) => {
+          await askMatch(game.sport, { do: "bring", dare: game.id, who: person.uid });
+          toast(`Invite sent to ${callName(person.name || person.handle)}.`);
+          await mates.reload();
+          close();
+        }}
+      />
+    </BottomSheet>
+  );
+}
+
+// One game, in whatever state it is in.
+function GameCard({ game }) {
+  const { mates, online, call } = useContext(SportContext);
+  const [sheet, setSheet] = useState("");
+  const [more, setMore] = useState(false);
+  const name = callName(game.name);
+  const ask = async (words, said) => {
+    await askMatch(game.sport, words);
+    await mates.reload();
+    if (said) toast(said);
+  };
+  const answer = (say) => ask({ do: "answer", dare: game.id, say }, say === "yes" ? "Game on! It is on both your Homes." : say === "no" ? `We told ${name}.` : "Challenge taken back.");
+  const cancel = () =>
+    Alert.alert("Cancel this game?", game.along ? "The others are told you cannot play." : `It is cancelled for everyone, and ${name} is told.`, [
+      { text: "Keep it", style: "cancel" },
+      { text: game.along ? "I cannot play" : "Cancel game", style: "destructive", onPress: () => ask(game.along ? { do: "join", dare: game.id, yes: false } : { do: "cancel", dare: game.id }, "Cancelled. Everyone was told.").catch(failed) },
+    ]);
+  const off = game.state === "off";
+  const yes = game.state === "yes";
+  const ahead = yes && !game.next && (!game.along || game.joined === "yes");
+  const mustAnswer = game.next === "answer" || (game.state === "ask" && !game.mine) || (game.along && game.joined === "ask");
+  const title = off
+    ? game.offMe ? "You cancelled this game" : game.along ? "This game was cancelled" : `${name} cancelled this game`
+    : game.along ? (game.joined === "ask" ? "You are invited to play" : game.name)
+    : yes ? (game.next === "answer" ? `${name} sent the result` : game.next === "send" ? `How was it with ${name}?` : `You play ${name}`)
+    : game.mine ? `You challenged ${name}` : `${name} challenges you!`;
+  const day = new Date(`${game.day}T12:00:00`);
+  const withs = (game.withs || []).filter((item) => item.state === "yes");
+  const button = (label, press, gold, icon) => (
+    <Pressable key={label} onPress={press} style={[my.readBtn, { flexDirection: "row", gap: 7 }, gold && { backgroundColor: C.gold, borderColor: C.gold }]} accessibilityRole="button" accessibilityLabel={`${label}, ${game.name}`}>
+      {icon ? <Ionicons name={icon} size={18} color={C.redDark} /> : null}
+      <AppText style={[my.readText, { color: C.redDark }]} maxSize={16}>{label}</AppText>
+    </Pressable>
+  );
+  const line = (icon, label, press, red) => (
+    <Pressable key={label} onPress={press} style={my.moreRow} accessibilityRole="button"><Ionicons name={icon} size={21} color={red ? C.danger : C.redDark} /><AppText style={[my.rowTitle, red && { color: C.danger }]}>{label}</AppText></Pressable>
+  );
+  return (
+    <View style={[my.list, { padding: 14, gap: 12 }, mustAnswer && { borderColor: C.gold, borderWidth: 2 }, off && { opacity: 0.75 }]}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+        <View style={[my.dateBox, { backgroundColor: off ? C.muted : sportColor(game.sport) }]}>
+          <AppText style={my.dateDay} maxSize={14}>{WEEK_DAYS[(day.getDay() + 6) % 7]}</AppText>
+          <AppText style={my.dateNumber} maxSize={26}>{day.getDate()}</AppText>
+        </View>
+        <View style={{ flex: 1 }}>
+          <AppText style={my.rowTitle}>{title}</AppText>
+          <AppText style={[my.swipeInfo, off && { textDecorationLine: "line-through" }]}>{[game.day === dayKey(new Date()) ? "Today" : "", game.time, sportInfo(game.sport).label].filter(Boolean).join(" · ")}</AppText>
+          <AppText style={my.rowSub} numberOfLines={2}>{game.place}</AppText>
+          {withs.length ? <AppText style={my.rowSub}>With {withs.map((item) => callName(item.name)).join(" and ")}</AppText> : null}
+          {game.state === "ask" && game.otherDay && !game.mine ? <AppText style={[my.rowSub, { color: "#7A5300" }]}>Not one of your usual days</AppText> : null}
+          {game.again && yes ? <AppText style={[my.rowSub, { color: "#7A5300" }]}>You did not agree on the result. One more try, or it counts for nobody.</AppText> : null}
+        </View>
+        {ahead && !game.along ? <OnDot uid={game.uid} /> : null}
+      </View>
+      {off ? null : game.along && game.joined === "ask" ? (
+        <View style={my.btnRow}>{button("I am in", () => ask({ do: "join", dare: game.id, yes: true }, "You are in."), true)}{button("No", () => ask({ do: "join", dare: game.id, yes: false }))}</View>
+      ) : game.state === "ask" ? (
+        game.mine ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <AppText style={[my.rowSub, { flex: 1 }]}>Waiting for an answer</AppText>
+            <Pressable onPress={() => answer("back")} style={my.pillSoft} accessibilityRole="button"><AppText style={my.pillSoftText} maxSize={16}>Take back</AppText></Pressable>
+          </View>
+        ) : (
+          <>
+            <View style={my.btnRow}>{button("Accept", () => answer("yes"), true, "checkmark")}{button("No", () => answer("no"))}</View>
+            <Pressable onPress={() => setSheet("change")} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>Another day, time or place</AppText></Pressable>
+          </>
+        )
+      ) : game.next === "send" ? (
+        <View style={my.btnRow}>{button("Add result", () => setSheet("result"), true)}</View>
+      ) : game.next === "answer" ? (
+        <View style={my.btnRow}>{button("Answer", () => setSheet("result"), true)}</View>
+      ) : game.next === "wait" ? (
+        <AppText style={my.rowSub}>Waiting for {name} to agree. No answer in 3 days, and it counts.</AppText>
+      ) : (
+        <>
+          <View style={my.btnRow}>
+            {game.along ? null : button("Message", () => online.message({ uid: game.uid, name: game.name }).catch(failed))}
+            {!game.along && call ? button("Call", () => call(game)) : null}
+            {button("More", () => setMore(!more), false, more ? "chevron-up" : "chevron-down")}
+          </View>
+          {more ? (
+            <View>
+              {line("alarm-outline", "Put it in my phone calendar", () => {
+                const q = { id: game.id, start: game.start, title: `${sportInfo(game.sport).label} with ${game.name}`, place: game.place, before: mates.remind || 15 };
+                return Linking.openURL(`https://alone-grassroots.pages.dev/game.ics?${Object.entries(q).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join("&")}`);
+              })}
+              {!game.along && (game.withs || []).length < 2 ? line("person-add-outline", "Bring a friend", () => setSheet("bring")) : null}
+              {line("close-circle-outline", game.along ? "I cannot play" : "Cancel the game", cancel, true)}
+            </View>
+          ) : null}
+        </>
+      )}
+      {sheet === "change" ? <ChallengeSheet person={{ uid: game.uid, name: game.name }} start={game} sport={game.sport} close={() => setSheet("")} done={(words) => { setSheet(""); toast(words); }} /> : null}
+      {sheet === "bring" ? <BringSheet game={game} close={() => setSheet("")} /> : null}
+      {sheet === "result" ? <ResultSheet match={game} sport={game.sport} close={() => setSheet("")} done={(words) => { setSheet(""); toast(words); mates.reload(); }} /> : null}
+    </View>
+  );
+}
+
+// A result someone says you two played, that was never planned here.
+function ClaimCard({ claim }) {
+  const { mates } = useContext(SportContext);
+  const [open, setOpen] = useState(false);
+  const name = callName(claim.name);
+  return (
+    <View style={[my.list, { padding: 14, gap: 10 }, !claim.mine && { borderColor: C.gold, borderWidth: 2 }]}>
+      <AppText style={my.rowTitle}>{claim.mine ? `Waiting for ${name} to agree` : `${name} says you played`}</AppText>
+      <AppText style={my.rowSub}>{[dateForMessage(claim.day), sportInfo(claim.sport).label, claim.score].filter(Boolean).join(" · ")}</AppText>
+      {claim.mine ? <AppText style={my.rowSub}>It counts only when {name} says yes.</AppText> : (
+        <Pressable onPress={() => setOpen(true)} style={[my.readBtn, { flex: 0, backgroundColor: C.gold, borderColor: C.gold }]} accessibilityRole="button"><AppText style={[my.readText, { color: C.redDark }]} maxSize={16}>Answer</AppText></Pressable>
+      )}
+      {open ? <ResultSheet match={{ ...claim, id: "", asks: { game: claim.game, won: claim.won, score: claim.score } }} sport={claim.sport} close={() => setOpen(false)} done={(words) => { setOpen(false); toast(words); mates.reload(); }} /> : null}
+    </View>
+  );
+}
+
+function GamesList({ only, most = 20, title = "Your games" }) {
+  const { mates } = useContext(SportContext);
+  const mine = (item) => !only || item.sport === only;
+  const urgent = (item) => (item.next === "answer" || item.next === "send" || (item.state === "ask" && !item.mine) || item.joined === "ask" ? 0 : 1);
+  const items = (mates?.items || []).filter(mine).sort((a, b) => urgent(a) - urgent(b) || a.start - b.start).slice(0, most);
+  const claims = (mates?.claims || []).filter(mine);
+  if (!items.length && !claims.length) return null;
+  return (
+    <View style={{ gap: 10, marginBottom: 12 }}>
+      <AppText style={my.title}>{title}</AppText>
+      {claims.map((claim) => <ClaimCard key={claim.game} claim={claim} />)}
+      {items.map((game) => <GameCard key={game.id} game={game} />)}
+    </View>
+  );
+}
+
+// ================================================================ my sport page
+function BadgeRow({ badge }) {
+  return (
+    <View style={my.badgeBox} accessible accessibilityLabel={`${badge.name}. ${badge.how}. ${badge.have ? "You have it" : `${badge.now} of ${badge.need}`}`}>
+      <View style={[my.badgeIcon, badge.have && { backgroundColor: C.gold }]}><Ionicons name={badge.have ? badge.icon : `${badge.icon}-outline`} size={26} color={badge.have ? C.redDark : C.muted} /></View>
+      <AppText style={[my.badgeName, !badge.have && { color: C.muted }]} maxSize={15} numberOfLines={2}>{badge.name}</AppText>
+      <AppText style={my.badgeHow} maxSize={13} numberOfLines={2}>{badge.have ? "Yours" : badge.need > 1 ? `${badge.now} of ${badge.need}` : badge.how}</AppText>
+    </View>
+  );
+}
+
+function HistoryRow({ game, line, sport }) {
+  return (
+    <View style={[my.person, line && my.personLine]}>
+      <View style={[my.badge, { backgroundColor: game.result ? RESULT[game.result][2] : sportColor(sport) }]}>
+        {game.result ? <AppText style={my.badgeText} maxSize={16}>{RESULT[game.result][0]}</AppText> : <Ionicons name="checkmark" size={19} color={C.white} />}
+      </View>
+      <View style={{ flex: 1 }}>
+        <AppText style={my.rowTitle} numberOfLines={1}>{[game.vs ? `v ${game.vs}` : game.result ? RESULT[game.result][1] : game.km ? `${game.km} km` : "Done", game.score].filter(Boolean).join("  ")}</AppText>
+        <AppText style={my.rowSub} numberOfLines={1}>{[dateForMessage(game.date), game.goals ? `${game.goals} ${game.goals === 1 ? "goal" : "goals"}` : "", game.place].filter(Boolean).join(" · ")}</AppText>
+      </View>
+      {game.sure ? <Ionicons name="checkmark-done-circle" size={22} color={C.green} accessibilityLabel="Both players agreed" /> : null}
+    </View>
+  );
+}
+
+function SportPage({ close }) {
+  useBackLayer(close);
+  const { sport, me, pickSport, mates } = useContext(SportContext);
+  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const info = sportInfo(sport || DEFAULT_SPORT);
+  const record = recordFor(me?.journal, info.key);
+  const badges = badgesFor(me?.journal, info.key);
+  const practice = (me?.practice || []).filter((game) => game.sport === info.key);
+  const about = me?.journal?.about?.[info.key] || {};
+  const played = SPORTS.map((item) => ({ ...item, played: recordFor(me?.journal, item.key).played })).filter((item) => item.played || item.key === info.key || me?.journal?.about?.[item.key]);
+  const numbers = countsWins(info.key)
+    ? [[record.played, "played"], [record.won, "won"], [record.streak, "in a row"], [record.weekRun, record.weekRun === 1 ? "week" : "weeks"]]
+    : [[record.played, sessionWord(info.key, record.played)], [record.thisWeek, "this week"], [record.weekRun, record.weekRun === 1 ? "week" : "weeks"]];
+  return (
+    <Modal visible animationType="slide" onRequestClose={close}>
+      <SafeAreaView style={[s.safe, { backgroundColor: C.cream }]}>
+        <View style={ex.countryTop}>
+          <Pressable onPress={close} style={ex.linkBtn} accessibilityRole="button" accessibilityLabel="Back"><Ionicons name="arrow-back" size={25} color={C.ink} /></Pressable>
+          <SportIcon sport={info.key} size={26} color={sportColor(info.key)} />
+          <View style={{ flex: 1 }}>
+            <AppText style={ex.sheetTitle}>My {info.label.toLowerCase()}</AppText>
+            {mates?.handle ? <AppText style={my.rowSub}>@{mates.handle}</AppText> : null}
+          </View>
+          <Pressable onPress={() => setAdding(true)} style={my.pillDark} accessibilityRole="button"><Ionicons name="add" size={18} color={C.white} /><AppText style={my.pillDarkText} maxSize={16}>Add</AppText></Pressable>
+        </View>
+        <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+          <View style={my.page}>
+            {played.length > 1 ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 10 }}>
+                {played.map((item) => {
+                  const on = item.key === info.key;
+                  return <Pressable key={item.key} onPress={() => (on ? null : pickSport?.(item.key, true))} style={[my.dayChip, { flexDirection: "row", gap: 7 }, on && my.ageOn]} accessibilityRole="tab" accessibilityState={{ selected: on }}><SportIcon sport={item.key} size={18} color={on ? C.white : sportColor(item.key)} /><AppText style={[my.ageText, on && { color: C.white }]} maxSize={16}>{item.label}</AppText></Pressable>;
+                })}
+              </ScrollView>
+            ) : null}
+            <View style={[my.list, { flexDirection: "row", padding: 18, marginTop: 6 }]}>
+              {numbers.map(([value, label]) => <View key={label} style={{ flex: 1 }}><AppText style={my.sportNumber} maxSize={30}>{value}</AppText><AppText style={my.rowSub} maxSize={15}>{label}</AppText></View>)}
+            </View>
+            {info.key !== DEFAULT_SPORT ? (
+              <Pressable onPress={() => setEditing(true)} style={[my.list, my.person, { marginTop: 12 }]} accessibilityRole="button">
+                <Ionicons name="person-circle-outline" size={26} color={C.redDark} />
+                <View style={{ flex: 1 }}><AppText style={my.rowTitle}>{info.label} profile</AppText><AppText style={my.rowSub} numberOfLines={1}>{Object.values(about).filter((value) => typeof value === "string" && value).join(" · ") || "Add your level and style"}</AppText></View>
+                <Ionicons name="chevron-forward" size={20} color={C.muted} />
+              </Pressable>
+            ) : null}
+            <AppText style={[my.title, { marginTop: 26, marginBottom: 10 }]}>Badges</AppText>
+            <View style={my.badgeGrid}>{badges.map((badge) => <BadgeRow key={badge.key} badge={badge} />)}</View>
+            <View style={{ marginTop: 26 }}><GamesList only={info.key} title="Now" /></View>
+            <AppText style={[my.title, { marginTop: 10, marginBottom: 10 }]}>History</AppText>
+            <View style={my.list}>
+              {record.list.map((game, index) => <HistoryRow key={game.id} game={game} line={index > 0} sport={info.key} />)}
+              {!record.list.length ? <AppText style={[my.rowSub, { padding: 18 }]}>{info.kind === "partner" ? "Games appear here when both players agree on the result." : `Nothing here yet. Add the last ${sessionWord(info.key, 1)} you ${countsWins(info.key) ? "played" : "did"}.`}</AppText> : null}
+            </View>
+            {practice.length ? (
+              <>
+                <AppText style={[my.title, { marginTop: 26 }]}>Practice</AppText>
+                <AppText style={[my.rowSub, { marginBottom: 10 }]}>Your own notes. They do not count for ratings or badges.</AppText>
+                <View style={my.list}>{practice.map((game, index) => <HistoryRow key={game.id} game={game} line={index > 0} sport={info.key} />)}</View>
+              </>
+            ) : null}
+          </View>
+        </ScrollView>
+        <AddGameSheet open={adding} close={() => setAdding(false)} />
+        {editing ? <Modal visible animationType="slide" onRequestClose={() => setEditing(false)}><SafeAreaView style={[s.safe, { backgroundColor: C.cream }]}><SportProfile close={() => setEditing(false)} /></SafeAreaView></Modal> : null}
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
+// ================================================================ a profile for each sport
+const HAND = ["Plays with", "hand", ["Right hand", "Left hand"]];
+const PROFILE_ASKS = {
+  tennis: [HAND, ["Best surface", "surface", ["Hard", "Clay", "Grass", "Any"]], ["You prefer", "style", ["Singles", "Doubles", "Both"]]],
+  netball: [["Position", "position", ["GS", "GA", "WA", "C", "WD", "GD", "GK"]]],
+  basketball: [["Position", "position", ["Point guard", "Shooting guard", "Small forward", "Power forward", "Centre"]], HAND],
+  volleyball: [["Position", "position", ["Setter", "Outside", "Opposite", "Middle", "Libero"]], HAND],
+  rugby: [["Position", "position", ["Front row", "Second row", "Back row", "Half back", "Centre", "Wing", "Full back"]]],
+  cricket: [["You are a", "position", ["Batter", "Bowler", "All-rounder", "Wicketkeeper"]], ["Bats", "hand", ["Right hand", "Left hand"]]],
+  hockey: [["Position", "position", ["Goalkeeper", "Defender", "Midfielder", "Forward"]]],
+  athletics: [["Best distance", "style", ["Sprints", "5 km", "10 km", "Half marathon", "Marathon"]]],
+  fitness: [["Your goal", "style", ["Get fit", "Get strong", "Lose weight", "Feel better"]]],
+  swimming: [["Best stroke", "style", ["Freestyle", "Breaststroke", "Backstroke", "Butterfly", "Learning"]]],
+  boxing: [["Stance", "hand", ["Orthodox", "Southpaw"]], ["You want", "style", ["Fitness", "Sparring", "Fights"]]],
+};
+function SportProfile({ close }) {
+  const { sport, me, go } = useContext(SportContext);
+  const info = sportInfo(sport || DEFAULT_SPORT);
+  const [about, setAbout] = useState(me?.journal?.about?.[info.key] || {});
+  const asks = [["Level", "level", PARTNER_LEVELS], ...(PROFILE_ASKS[info.key] || [])];
+  return (
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 40 }}>
+      <View style={[my.page, { gap: 14, paddingTop: 12 }]}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <Pressable onPress={() => close()} style={my.round} accessibilityRole="button" accessibilityLabel="Back"><Ionicons name="arrow-back" size={25} color={C.ink} /></Pressable>
+          <SportIcon sport={info.key} size={28} color={sportColor(info.key)} />
+          <AppText style={[my.sheetTitle, { flex: 1 }]}>{info.label} profile</AppText>
+        </View>
+        {asks.map(([label, key, options]) => (
+          <View key={key} style={{ gap: 8 }}>
+            <AppText style={my.askLabel}>{label}</AppText>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }} accessibilityRole="radiogroup">
+              {options.map((option) => {
+                const on = about[key] === option;
+                return <Pressable key={option} onPress={() => setAbout({ ...about, [key]: on ? "" : option })} style={[my.dayChip, on && my.ageOn]} accessibilityRole="radio" aria-checked={on}><AppText style={[my.ageText, on && { color: C.white }]} maxSize={16}>{option}</AppText></Pressable>;
+              })}
+            </View>
+          </View>
+        ))}
+        <TextInput value={about.club || ""} onChangeText={(club) => setAbout({ ...about, club })} maxLength={60} style={my.input} placeholder="Club or place you play (optional)" placeholderTextColor={C.muted} accessibilityLabel="Club or place you play" />
+        <View style={my.goodRow}><Ionicons name="lock-closed" size={18} color={C.green} /><AppText style={my.rowSub}>Only you see this page.</AppText></View>
+        <MotionPressable style={my.gold} onPress={() => { me.setAbout(info.key, about); toast("Saved."); close(); }} accessibilityRole="button"><AppText style={my.goldText}>Save</AppText></MotionPressable>
+        {info.kind === "partner" ? <Pressable onPress={() => { close(); go("Partners"); }} style={my.doorSecond} accessibilityRole="button"><AppText style={my.doorSecondText}>Change what players see</AppText></Pressable> : null}
+      </View>
+    </ScrollView>
+  );
+}
+
+// ================================================================ usernames, first setup
+const handleFrom = (name) => `${String(name || "player").toLowerCase().normalize("NFD").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 14) || "player"}`;
+function HandleField({ value, onChange }) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <AppText style={[my.askLabel, { fontSize: 22 }]}>@</AppText>
+      <TextInput value={value} onChangeText={(text) => onChange(text.toLowerCase().replace(/[^a-z0-9_.]/g, "").slice(0, 20))} style={[my.input, { flex: 1 }]} autoCapitalize="none" autoCorrect={false} placeholder="username" placeholderTextColor={C.muted} accessibilityLabel="Username" />
+    </View>
+  );
+}
+function HandleSheet({ close }) {
+  const { mates, me } = useContext(SportContext);
+  const [text, setText] = useState(mates?.handle || handleFrom(me?.nick));
+  const [problem, setProblem] = useState("");
+  const save = async () => {
+    try {
+      await mates.setHandle(text);
+      toast(`You are @${text}.`);
+      close();
+    } catch (error) {
+      setProblem(plainError(error) || "That did not work. Try again.");
+    }
+  };
+  return (
+    <BottomSheet open close={close}>
+      <AppText style={my.sheetTitle}>Your username</AppText>
+      <AppText style={my.rowSub}>Friends find you with this. Nobody else can have the same one.</AppText>
+      <HandleField value={text} onChange={(next) => { setText(next); setProblem(""); }} />
+      {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
+      <MotionPressable style={my.gold} onPress={save} accessibilityRole="button"><AppText style={my.goldText}>Save</AppText></MotionPressable>
+    </BottomSheet>
+  );
+}
+function RemindRow() {
+  const { mates } = useContext(SportContext);
+  if (!mates?.ready) return null;
+  return (
+    <View style={[my.alert, { flexDirection: "column", alignItems: "stretch" }]}>
+      <View style={my.goodRow}><Ionicons name="alarm-outline" size={26} color={C.redDark} /><AppText style={my.rowTitle}>Remind me before a game</AppText></View>
+      <Choices options={REMINDS} value={mates.remind} onChange={(remind) => mates.setRemind(remind).catch(failed)} />
+    </View>
+  );
+}
+// Once, after joining: a username, alerts, reminders, and whether you show online.
+function FirstSetup({ done }) {
+  const { mates, me } = useContext(SportContext);
+  const [text, setText] = useState(mates.handle || handleFrom(me?.nick));
+  const [problem, setProblem] = useState("");
+  const save = async () => {
+    if (text !== mates.handle) {
+      try {
+        await mates.setHandle(text);
+      } catch (error) {
+        return setProblem(plainError(error) || "That did not work. Try again.");
+      }
+    }
+    done();
+  };
+  return (
+    <Modal visible animationType="slide" onRequestClose={done}>
+      <SafeAreaView style={[s.safe, { backgroundColor: C.cream }]}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 40 }}>
+          <View style={[my.page, { gap: 12, paddingTop: 26 }]}>
+            <AppText style={[my.sheetTitle, { fontSize: 30 }]}>Set it up your way</AppText>
+            <AppText style={my.rowSub}>You can change all of this later in Me.</AppText>
+            <AppText style={[my.askLabel, { marginTop: 10 }]}>Choose a username</AppText>
+            <HandleField value={text} onChange={(next) => { setText(next); setProblem(""); }} />
+            {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
+            <AlertRow />
+            <RemindRow />
+            {me?.minor ? null : <OnlineSwitch />}
+            <MotionPressable style={[my.gold, { marginTop: 12 }]} onPress={save} accessibilityRole="button"><AppText style={my.goldText}>Done</AppText></MotionPressable>
+            <Pressable onPress={done} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>Later</AppText></Pressable>
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    </Modal>
+  );
+}
+// A new badge is shown once, the next time the app is open.
+function BadgeNews({ uid }) {
+  const { me, mates } = useContext(SportContext);
+  const [show, setShow] = useState(null);
+  const have = mates?.ready ? SPORTS.flatMap((item) => badgesFor(me?.journal, item.key).filter((badge) => badge.have).map((badge) => ({ ...badge, sport: item.key, id: `${item.key}:${badge.key}` }))) : null;
+  const ids = have ? have.map((badge) => badge.id).join() : "";
+  useEffect(() => {
+    if (!have || !uid) return;
+    const key = `grassroots.badges.${uid}`;
+    AsyncStorage.getItem(key).then((old) => {
+      const seen = old === null ? null : old.split(",");
+      if (seen === null || have.some((badge) => !seen.includes(badge.id))) AsyncStorage.setItem(key, [...new Set([...(seen || []), ...have.map((badge) => badge.id)])].join()).catch(() => {});
+      const fresh = seen ? have.find((badge) => !seen.includes(badge.id)) : null;
+      if (fresh) setShow(fresh);
+    }).catch(() => {});
+  }, [ids, uid]);
+  return (
+    <BottomSheet open={Boolean(show)} close={() => setShow(null)}>
+      <View style={{ alignItems: "center", gap: 10, paddingVertical: 10 }}>
+        <View style={[my.badgeIcon, { width: 104, height: 104, borderRadius: 52, backgroundColor: C.gold }]}><Ionicons name={show?.icon || "trophy"} size={54} color={C.redDark} /></View>
+        <AppText style={[my.sheetTitle, { fontSize: 30 }]}>{show?.name}</AppText>
+        <AppText style={my.swipeInfo}>New badge in {show ? sportInfo(show.sport).label.toLowerCase() : ""}</AppText>
+      </View>
+      <MotionPressable style={my.gold} onPress={() => setShow(null)} accessibilityRole="button"><AppText style={my.goldText}>Yes!</AppText></MotionPressable>
+    </BottomSheet>
+  );
+}
+
+// ================================================================ coaches bring people in
+function RecruitSheet({ what, close }) {
+  const [sent, setSent] = useState([]);
+  return (
+    <BottomSheet open close={close}>
+      <AppText style={my.sheetTitle}>Invite players</AppText>
+      <AppText style={my.rowSub}>To {what.name}. They choose whether to join.</AppText>
+      <PeopleSearch
+        hide={sent}
+        onPick={async (person) => {
+          await askMatch("", { do: "recruit", who: person.uid, kind: what.kind, id: what.id });
+          setSent([...sent, person.uid]);
+          toast(`Invite sent to ${callName(person.name || person.handle)}.`);
+        }}
+      />
+    </BottomSheet>
+  );
+}
+
+// ================================================================ voice calls (a first try)
+function CallScreen({ call, close }) {
+  const [state, setState] = useState(call.id ? "ringing" : "starting");
+  const [name, setName] = useState(call.name || "");
+  const [words, setWords] = useState("");
+  const [muted, setMuted] = useState(false);
+  const [talked, setTalked] = useState(0);
+  const line = useRef(null);
+  const id = useRef(call.id || "");
+  const over = useRef(false);
+  const end = (why = "") => {
+    if (over.current) return;
+    over.current = true;
+    if (id.current) callPhone({ do: "end", id: id.current }).catch(() => {});
+    line.current?.close();
+    if (!why) return close();
+    setWords(why);
+    setState("over");
+  };
+  const hear = (now) => {
+    if (now === "connected") setState("on");
+    if (now === "failed") end("The two networks could not connect. Try on Wi-Fi, or send a message.");
+  };
+  useEffect(() => {
+    let alive = true;
+    const run = async () => {
+      if (call.id) {
+        const said = await callPhone({ do: "look", id: call.id });
+        if (alive) setName(said.name);
+        return;
+      }
+      line.current = await makeLine(hear);
+      if (!alive) return line.current.close();
+      const said = await callPhone({ do: "start", who: call.uid, offer: await line.current.offer() });
+      id.current = said.id;
+      if (!alive) return;
+      setState("calling");
+      setWords(said.rings ? "Ringing" : "Their phone alerts are off. They see the call only if Grassroots is open.");
+    };
+    run().catch((error) => { if (alive) { over.current = true; line.current?.close(); setWords(plainError(error) || "The call did not start."); setState("over"); } });
+    const began = Date.now();
+    let answered = false;
+    const watch = setInterval(async () => {
+      if (over.current || !id.current) return;
+      const said = await callPhone({ do: "look", id: id.current }).catch((error) => (/ended/.test(error.message) ? { state: "end" } : null));
+      if (!said || over.current) return;
+      if (said.state === "end") return end(answered || call.id ? "The call ended." : "No answer.");
+      if (!call.id && said.state === "on" && said.answer && !answered) {
+        answered = true;
+        setWords("");
+        setState("joining");
+        line.current.accept(said.answer).catch(() => end("The call did not connect."));
+      }
+      if (!call.id && !answered && Date.now() - began > 58000) end("No answer.");
+    }, 2000);
+    return () => { alive = false; clearInterval(watch); if (!over.current) end(); };
+  }, []);
+  useEffect(() => {
+    if (state !== "on") return undefined;
+    const clock = setInterval(() => setTalked((n) => n + 1), 1000);
+    return () => clearInterval(clock);
+  }, [state]);
+  const answer = async () => {
+    try {
+      const said = await callPhone({ do: "look", id: call.id });
+      setState("joining");
+      line.current = await makeLine(hear);
+      await callPhone({ do: "answer", id: call.id, answer: await line.current.answer(said.offer) });
+    } catch (error) {
+      end(plainError(error) || "The call did not connect.");
+    }
+  };
+  const said = { starting: "Starting", calling: words || "Ringing", ringing: "is calling you", joining: "Connecting", on: `${Math.floor(talked / 60)}:${String(talked % 60).padStart(2, "0")}`, over: words }[state];
+  const round = (icon, label, color, press) => (
+    <Pressable onPress={press} style={{ alignItems: "center", gap: 8 }} accessibilityRole="button" accessibilityLabel={label}>
+      <View style={[my.callBtn, { backgroundColor: color }]}><Ionicons name={icon} size={30} color={C.white} /></View>
+      <AppText style={my.viewerText} maxSize={16}>{label}</AppText>
+    </Pressable>
+  );
+  return (
+    <Modal visible animationType="fade" onRequestClose={() => end()}>
+      <SafeAreaView style={[my.viewer, { alignItems: "center", justifyContent: "space-between", paddingVertical: 60 }]}>
+        <View style={{ alignItems: "center", gap: 14, paddingHorizontal: 30 }}>
+          <Avatar name={name} size={120} color={C.red} />
+          <AppText style={[my.viewerTitle, { fontSize: 30 }]}>{name}</AppText>
+          <AppText style={[my.viewerText, { textAlign: "center" }]} accessibilityLiveRegion="polite">{said}</AppText>
+        </View>
+        <View style={{ flexDirection: "row", gap: 48 }}>
+          {state === "ringing" ? <>{round("close", "No", "#C02637", () => end())}{round("call", "Answer", "#1C8A4C", answer)}</>
+            : state === "over" ? round("close", "Close", "#44506A", close)
+            : <>{round(muted ? "mic-off" : "mic", muted ? "Unmute" : "Mute", "#44506A", () => { line.current?.mute(!muted); setMuted(!muted); })}{round("call", "End", "#C02637", () => end())}</>}
+        </View>
+      </SafeAreaView>
+    </Modal>
   );
 }
 
@@ -20810,6 +21494,15 @@ function PicturesScreen({ match, adding, first, close }) {
   const [problem, setProblem] = useState("");
   const [open, setOpen] = useState(first || null);
   const [add, setAdd] = useState(Boolean(adding && canAdd));
+  // the phone's pictures open straight away; choosing one goes to the caption
+  const startAdd = async () => {
+    try {
+      const picture = await pickPicture();
+      if (picture) setAdd(picture);
+    } catch (error) {
+      toast(plainError(error) || "That picture did not open. Choose another one.");
+    }
+  };
   useBackLayer(open ? () => setOpen(null) : add ? () => setAdd(false) : close);
   const matchId = match?.id || "";
   const load = useCallback(async (before) => {
@@ -20852,7 +21545,7 @@ function PicturesScreen({ match, adding, first, close }) {
           <AppText style={ex.sheetTitle}>Pictures</AppText>
           <AppText style={my.rowSub} numberOfLines={1}>{match ? match.title : sportInfo(sport).label}</AppText>
         </View>
-        {canAdd ? <Pressable onPress={() => setAdd(true)} style={my.pillDark} accessibilityRole="button"><Ionicons name="camera" size={18} color={C.white} /><AppText style={my.pillDarkText} maxSize={16}>Add</AppText></Pressable> : null}
+        {canAdd ? <Pressable onPress={startAdd} style={my.pillDark} accessibilityRole="button"><Ionicons name="camera" size={18} color={C.white} /><AppText style={my.pillDarkText} maxSize={16}>Add</AppText></Pressable> : null}
       </View>
       <ScrollView contentContainerStyle={{ paddingBottom: 32 }}>
         <View style={[my.page, { paddingTop: 8 }]}>
@@ -20869,7 +21562,7 @@ function PicturesScreen({ match, adding, first, close }) {
             {(items || []).map((item) => (
               <Pressable key={item.id} onPress={() => setOpen(item)} style={{ width: cell, gap: 5, marginBottom: 8 }} accessibilityRole="button" accessibilityLabel={`Open picture. ${item.title || item.name}`}>
                 <View style={[my.picBox, { width: cell, height: cell }]}><Image source={{ uri: pictureUri(item.id) }} style={my.picFill} resizeMode="cover" /></View>
-                <AppText style={my.picName} numberOfLines={1}>{item.title || item.name}</AppText>
+                <AppText style={my.picName} numberOfLines={1}>{item.note || item.title || item.name}</AppText>
                 {pictureDay(item) ? <AppText style={my.rowSub} numberOfLines={1}>{pictureDay(item)}</AppText> : null}
               </Pressable>
             ))}
@@ -20897,6 +21590,7 @@ function PicturesScreen({ match, adding, first, close }) {
       {add ? (
         <AddPictureSheet
           match={match}
+          start={add}
           close={() => setAdd(false)}
           done={(picture, teamsOnly) => {
             setAdd(false);
@@ -20909,64 +21603,74 @@ function PicturesScreen({ match, adding, first, close }) {
   );
 }
 
-function AddPictureSheet({ match, close, done }) {
+const pickPicture = async () => {
+  const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1 });
+  return result.canceled ? null : shrink(result.assets[0].uri);
+};
+
+// The picture fills the screen, a caption sits under it, one round button sends.
+function AddPictureSheet({ match, start, close, done }) {
   const { sport } = useContext(SportContext);
-  const [picture, setPicture] = useState(null);
-  const [title, setTitle] = useState("");
+  const [picture, setPicture] = useState(start?.uri ? start : null);
   const [note, setNote] = useState("");
   const [agreed, setAgreed] = useState(false);
-  const [busy, setBusy] = useState("");
+  const [opening, setOpening] = useState(false);
   const [problem, setProblem] = useState("");
   const choose = async () => {
     setProblem("");
+    setOpening(true);
     try {
-      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1 });
-      if (result.canceled) return;
-      setBusy("open");
-      setPicture(await shrink(result.assets[0].uri));
+      const next = await pickPicture();
+      if (next) setPicture(next);
     } catch (error) {
-      setProblem(error.message || "That picture did not open. Choose another one.");
+      setProblem(plainError(error) || "That picture did not open. Choose another one.");
     } finally {
-      setBusy("");
+      setOpening(false);
     }
   };
   const post = async () => {
-    if (busy) return;
-    if (!picture) return setProblem("Choose a picture first.");
-    if (!agreed) return setProblem("Tick the box to say the people in it said yes.");
+    if (!agreed) return setProblem("Tick the box first: did the people in it say yes?");
     setProblem("");
-    setBusy("send");
     try {
-      const made = await addPicture(picture.blob, { sport, match: match?.id || "", title, note, day: match ? "" : dayKey(new Date()), w: picture.w, h: picture.h, agreed });
+      const made = await addPicture(picture.blob, { sport, match: match?.id || "", title: "", note, day: match ? "" : dayKey(new Date()), w: picture.w, h: picture.h, agreed });
       done(made.picture, made.teamsOnly);
     } catch (error) {
       setProblem(plainError(error) || "That did not work. Try again.");
-      setBusy("");
     }
   };
   return (
-    <BottomSheet open close={close}>
-      <AppText style={my.sheetTitle}>Add a picture</AppText>
-      {match ? <AppText style={my.rowSub}>{match.title}</AppText> : null}
-      <Pressable onPress={choose} disabled={Boolean(busy)} style={[my.picPick, picture && { aspectRatio: Math.max(0.8, Math.min(1.9, picture.w / picture.h)), minHeight: 0, maxHeight: 220 }]} accessibilityRole="button" accessibilityLabel={picture ? "Choose another picture" : "Choose a picture"}>
-        {busy === "open" ? <ActivityIndicator color={C.redDark} /> : picture ? <Image source={{ uri: picture.uri }} style={my.picFill} resizeMode="contain" /> : (
-          <>
-            <Ionicons name="camera" size={34} color={C.redDark} />
-            <AppText style={my.rowTitle}>Choose a picture</AppText>
-          </>
-        )}
-      </Pressable>
-      {!match ? <TextInput value={title} onChangeText={setTitle} maxLength={60} style={my.input} placeholder="Who played? (optional)" placeholderTextColor={C.muted} accessibilityLabel="Who played" /> : null}
-      <TextInput value={note} onChangeText={setNote} maxLength={120} style={my.input} placeholder="Say something (optional)" placeholderTextColor={C.muted} accessibilityLabel="Say something" />
-      <Pressable onPress={() => { setAgreed(!agreed); setProblem(""); }} style={my.tick} accessibilityRole="checkbox" accessibilityState={{ checked: agreed }} aria-checked={agreed}>
-        <Ionicons name={agreed ? "checkbox" : "square-outline"} size={28} color={agreed ? C.green : C.muted} />
-        <AppText style={my.tickText}>The people in it said yes. For anyone under 18, a parent said yes.</AppText>
-      </Pressable>
-      {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
-      <MotionPressable style={[my.gold, busy && s.buttonDisabled]} disabled={Boolean(busy)} onPress={post} accessibilityRole="button">
-        <AppText style={my.goldText}>{busy === "send" ? "Sending..." : "Put it on the board"}</AppText>
-      </MotionPressable>
-    </BottomSheet>
+    <Modal visible animationType="slide" onRequestClose={close}>
+      <SafeAreaView style={my.viewer}>
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={KEYBOARD_MOVES}>
+          <View style={my.viewerTop}>
+            <Pressable onPress={close} style={my.viewerBtn} accessibilityRole="button" accessibilityLabel="Close"><Ionicons name="close" size={26} color={C.white} /></Pressable>
+            <AppText style={[my.viewerText, { flex: 1, textAlign: "center" }]} numberOfLines={1}>{match ? match.title : sportInfo(sport).label}</AppText>
+            {picture ? <Pressable onPress={choose} style={my.viewerBtn} accessibilityRole="button" accessibilityLabel="Choose another picture"><Ionicons name="images-outline" size={23} color={C.white} /></Pressable> : <View style={{ width: 48 }} />}
+          </View>
+          {opening ? <View style={{ flex: 1, justifyContent: "center" }}><ActivityIndicator color={C.white} size="large" /></View> : picture ? (
+            <Image source={{ uri: picture.uri }} style={{ flex: 1, width: "100%", minHeight: 120 }} resizeMode="contain" accessibilityLabel="The picture you chose" />
+          ) : (
+            <Pressable onPress={choose} style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 14 }} accessibilityRole="button">
+              <View style={[my.callBtn, { backgroundColor: C.gold }]}><Ionicons name="camera" size={34} color={C.redDark} /></View>
+              <AppText style={my.viewerTitle}>Choose a picture</AppText>
+            </Pressable>
+          )}
+          {problem ? <AppText style={[my.viewerText, { color: "#FFB4B4", paddingHorizontal: 20, paddingVertical: 8 }]} accessibilityRole="alert">{problem}</AppText> : null}
+          {picture ? (
+            <>
+              <Pressable onPress={() => { setAgreed(!agreed); setProblem(""); }} style={[my.tick, { paddingHorizontal: 18, paddingVertical: 6 }]} accessibilityRole="checkbox" accessibilityState={{ checked: agreed }} aria-checked={agreed}>
+                <Ionicons name={agreed ? "checkbox" : "square-outline"} size={28} color={agreed ? "#4CD08A" : C.white} />
+                <AppText style={[my.tickText, { color: C.white }]}>The people in it said yes. For anyone under 18, a parent said yes.</AppText>
+              </Pressable>
+              <View style={my.capBar}>
+                <TextInput value={note} onChangeText={setNote} maxLength={120} multiline style={my.capInput} placeholder="Add a caption..." placeholderTextColor="#B9C2D4" accessibilityLabel="Caption" />
+                <Pressable onPress={post} style={my.capSend} accessibilityRole="button" accessibilityLabel="Send picture"><Ionicons name="send" size={23} color={C.redDark} /></Pressable>
+              </View>
+            </>
+          ) : null}
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </Modal>
   );
 }
 
@@ -21038,13 +21742,21 @@ function NameSheet({ open, close }) {
   );
 }
 
-// Three taps: how it went, against who, save.
+// A whole page: how it went, against who, save. Against a member, it counts only
+// when they agree. Against anyone else it is a private practice note.
 function AddGameSheet({ open, close, start }) {
-  const { me, sport } = useContext(SportContext);
-  return open ? <AddGameForm me={me} sport={sport} close={close} start={start} /> : null;
+  const { me, sport, mates } = useContext(SportContext);
+  return open ? <Modal visible animationType="slide" onRequestClose={close}><AddGameForm me={me} mates={mates} sport={sport || DEFAULT_SPORT} close={close} start={start} /></Modal> : null;
 }
-function AddGameForm({ me, sport, close, start }) {
+function AddGameForm({ me, mates, sport, close, start }) {
+  useBackLayer(close);
   const wins = countsWins(sport);
+  const person = sportInfo(sport).kind === "partner";
+  const [who, setWho] = useState(null);
+  const [outside, setOutside] = useState(Boolean(me?.guest || me?.minor));
+  const [stars, setStars] = useState(0);
+  const [problem, setProblem] = useState("");
+  const past = Object.values(Object.fromEntries([...(mates?.history || []).map((game) => ({ uid: game.vsUid, name: game.vs, sport: game.sport }))].filter((item) => item.sport === sport).map((item) => [item.uid, item]))).slice(0, 5);
   const [result, setResult] = useState("");
   const [vs, setVs] = useState("");
   const [score, setScore] = useState("");
@@ -21056,8 +21768,20 @@ function AddGameForm({ me, sport, close, start }) {
     return dayKey(date);
   });
   const [date, setDate] = useState(start?.date && days.includes(start.date) ? start.date : days[0]);
-  const ready = !wins || Boolean(result);
-  const save = () => {
+  const ready = (!wins || Boolean(result)) && (!person || outside || Boolean(who));
+  const save = async () => {
+    if (person && !outside) {
+      if (!stars) return setProblem(`Give ${callName(who.name || who.handle)} stars for how they behaved.`);
+      try {
+        await askMatch(sport, { do: "claim", who: who.uid, day: date, won: result === "won" ? "me" : result === "lost" ? "them" : "draw", score: score.trim(), stars });
+        await mates.reload();
+        close();
+        toast(`Sent to ${callName(who.name || who.handle)}. It counts when they agree.`);
+      } catch (error) {
+        setProblem(plainError(error) || "That did not work. Try again.");
+      }
+      return;
+    }
     const game = {
       sport, date, result: wins ? result : "",
       vs: vs.trim().slice(0, 40), score: score.trim().slice(0, 24),
@@ -21067,7 +21791,7 @@ function AddGameForm({ me, sport, close, start }) {
     };
     const saved = me.addGame(game, start?.id);
     close();
-    toast(result === "won" ? "Well played. Added to your record." : "Added to your record.", { label: "Undo", run: () => me.removeGame(saved) });
+    toast(person ? "Saved in Practice. It does not count for ratings." : result === "won" ? "Well played. Added to your record." : "Added to your record.", { label: "Undo", run: () => me.removeGame(saved) });
   };
   const chip = (key, label, on, press) => (
     <Pressable key={key} onPress={press} style={[ex.chip, on && ex.chipOn]} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on}>
@@ -21077,8 +21801,28 @@ function AddGameForm({ me, sport, close, start }) {
   const strip = (children) => <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>{children}</ScrollView>;
   const results = ["won", ...(canDraw(sport) ? ["draw"] : []), "lost"];
   return (
-    <BottomSheet open close={close}>
-      <AppText style={my.sheetTitle}>{wins ? "How did it go?" : `Add a ${sessionWord(sport, 1)}`}</AppText>
+    <SafeAreaView style={[s.safe, { backgroundColor: C.cream }]}>
+      <View style={ex.countryTop}>
+        <Pressable onPress={close} style={ex.linkBtn} accessibilityRole="button" accessibilityLabel="Back"><Ionicons name="arrow-back" size={25} color={C.ink} /></Pressable>
+        <SportIcon sport={sport} size={24} color={sportColor(sport)} />
+        <AppText style={ex.sheetTitle}>{wins ? "Add a game" : `Add a ${sessionWord(sport, 1)}`}</AppText>
+      </View>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 40 }}>
+      <View style={[my.page, { gap: 14, paddingTop: 8 }]}>
+      {person ? (
+        <>
+          <AppText style={my.askLabel}>Who did you play?</AppText>
+          {me?.guest || me?.minor ? null : <Choices options={[[false, "Someone on Grassroots"], [true, "Someone else"]]} value={outside} onChange={(value) => { setOutside(value); setProblem(""); }} />}
+          {outside ? <AppText style={my.rowSub}>This is a private practice note. It does not change ratings or badges.</AppText> : who ? (
+            <View style={[my.list, my.person]}>
+              <Avatar name={who.name || who.handle} size={44} color={sportColor(sport)} />
+              <View style={{ flex: 1 }}><AppText style={my.rowTitle}>{who.name || who.handle}</AppText>{who.handle ? <AppText style={my.rowSub}>@{who.handle}</AppText> : null}</View>
+              <Pressable onPress={() => setWho(null)} style={my.pillSoft} accessibilityRole="button"><AppText style={my.pillSoftText} maxSize={16}>Change</AppText></Pressable>
+            </View>
+          ) : <PeopleSearch first={past} onPick={setWho} />}
+        </>
+      ) : null}
+      {wins ? <AppText style={my.askLabel}>How did it go?</AppText> : null}
       {wins ? (
         <View style={my.results}>
           {results.map((key) => {
@@ -21095,7 +21839,7 @@ function AddGameForm({ me, sport, close, start }) {
       ) : null}
       {wins ? (
         <View style={{ flexDirection: "row", gap: 10 }}>
-          <TextInput value={vs} onChangeText={setVs} style={[my.input, { flex: 1.5 }]} placeholder="Against who?" placeholderTextColor={C.muted} maxLength={40} accessibilityLabel="Against who" />
+          {person && !outside ? null : <TextInput value={vs} onChangeText={setVs} style={[my.input, { flex: 1.5 }]} placeholder="Against who?" placeholderTextColor={C.muted} maxLength={40} accessibilityLabel="Against who" />}
           <TextInput value={score} onChangeText={setScore} style={[my.input, { flex: 1 }]} placeholder={sport === "tennis" ? "6-4 6-3" : "Score"} placeholderTextColor={C.muted} maxLength={24} accessibilityLabel="Score" />
         </View>
       ) : null}
@@ -21115,10 +21859,21 @@ function AddGameForm({ me, sport, close, start }) {
         </View>
       ) : null}
       {strip(days.map((day, i) => chip(day, i === 0 ? "Today" : i === 1 ? "Yesterday" : dayLabel(day, true), date === day, () => setDate(day))))}
+      {person && !outside && who ? (
+        <>
+          <AppText style={my.askLabel}>How did {callName(who.name || who.handle)} behave?</AppText>
+          <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+            {[1, 2, 3, 4, 5].map((n) => <Pressable key={n} onPress={() => { setStars(n); setProblem(""); }} style={my.star} accessibilityRole="button" accessibilityLabel={`${n} ${n === 1 ? "star" : "stars"}`}><Ionicons name={n <= stars ? "star" : "star-outline"} size={36} color={n <= stars ? "#C98A00" : C.muted} /></Pressable>)}
+          </View>
+        </>
+      ) : null}
+      {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
       <MotionPressable style={[my.gold, !ready && s.buttonDisabled]} disabled={!ready} onPress={save} accessibilityRole="button">
-        <AppText style={my.goldText}>{ready ? "Save" : "Choose how it went"}</AppText>
+        <AppText style={my.goldText}>{!ready ? (person && !outside && !who ? "Choose who you played" : "Choose how it went") : person && !outside ? "Send to them" : "Save"}</AppText>
       </MotionPressable>
-    </BottomSheet>
+      </View>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
@@ -21194,6 +21949,25 @@ function RecordCard({ sport, team, teamPlace, action }) {
   );
 }
 
+// How many weeks in a row, and the newest badge. Opens your sport page.
+function StreakRow({ sport }) {
+  const { me, openSport } = useContext(SportContext);
+  const { weekRun } = recordFor(me?.journal, sport);
+  const badges = badgesFor(me?.journal, sport);
+  const have = badges.filter((badge) => badge.have);
+  const next = badges.find((badge) => !badge.have);
+  return (
+    <Pressable onPress={openSport} style={[my.list, my.person, { marginTop: 12, minHeight: 60 }]} accessibilityRole="button">
+      <Ionicons name="flame" size={26} color={weekRun ? "#D9480F" : C.muted} />
+      <View style={{ flex: 1 }}>
+        <AppText style={my.rowTitle}>{weekRun ? `${weekRun} ${weekRun === 1 ? "week" : "weeks"} in a row` : "Start a streak this week"}</AppText>
+        <AppText style={my.rowSub} numberOfLines={1}>{have.length ? `${have.length} ${have.length === 1 ? "badge" : "badges"}` : "No badges yet"}{next ? ` · next: ${next.name}` : ""}</AppText>
+      </View>
+      <Ionicons name="chevron-forward" size={20} color={C.muted} />
+    </Pressable>
+  );
+}
+
 function QuickRow({ items }) {
   return (
     <View style={my.quick}>
@@ -21257,8 +22031,10 @@ function NextUp({ sport, teamMatch, meets = [], post, onAdd }) {
           <Ionicons name="logo-whatsapp" size={22} color={C.green} />
         </Pressable>
         <Pressable style={my.round} accessibilityRole="button" accessibilityLabel="Remove this game" onPress={() => {
-          me.unplan(next.id);
-          toast("Game removed.", { label: "Undo", run: () => me.plan(next) });
+          Alert.alert("Take this off your Home?", "This does not cancel it. Friends you sent it to still have it, so tell them if you are not going.", [
+            { text: "Keep it", style: "cancel" },
+            { text: "Take it off", style: "destructive", onPress: () => { me.unplan(next.id); toast("Off your Home. The game itself is not cancelled.", { label: "Undo", run: () => me.plan(next) }); } },
+          ]);
         }}>
           <Ionicons name="close" size={21} color={C.muted} />
         </Pressable>
@@ -21364,8 +22140,10 @@ function MyHome({ team, teamPlace, teamMatch, action, quick = [], meets, post, n
         </View>
         {notice}
         <NewForMe />
+        <GamesList most={4} title="Your games" />
         <OnlineNow />
         <RecordCard sport={info.key} team={team} teamPlace={teamPlace} action={action} />
+        {me?.guest ? null : <StreakRow sport={info.key} />}
         <QuickRow items={[...quick, ["add-circle-outline", countsWins(info.key) ? "Add a result" : `Add a ${sessionWord(info.key, 1)}`, () => add()], ["location-outline", info.kind === "partner" ? "Courts" : "Places", openPlaces]].slice(0, 4)} />
         <NextUp sport={info.key} teamMatch={teamMatch} meets={meets} post={post} onAdd={add} />
         <PicturesStrip />
@@ -21384,16 +22162,20 @@ function MyHome({ team, teamPlace, teamMatch, action, quick = [], meets, post, n
   );
 }
 
+// Written in two halves so robots that collect addresses do not find it.
+const HELP_AT = ["nhamo.innotaku", "gmail.com"].join("@");
+
 // The top of the Me tab: you, your sports, your games.
 function MeTop() {
-  const { sport, me, pickSport } = useContext(SportContext);
+  const { sport, me, pickSport, mates, openSport } = useContext(SportContext);
   const [naming, setNaming] = useState(false);
+  const [handling, setHandling] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [all, setAll] = useState(false);
   const info = sportInfo(sport || DEFAULT_SPORT);
   const record = recordFor(me?.journal, info.key);
   const played = SPORTS.map((item) => ({ ...item, played: recordFor(me?.journal, item.key).played })).filter((item) => item.played || item.key === info.key);
-  const shown = record.list.slice(0, all ? 100 : 4);
+  const shown = record.list.slice(0, 3);
+  const have = badgesFor(me?.journal, info.key).filter((badge) => badge.have);
   return (
     <View style={my.page}>
       <View style={my.meTop}>
@@ -21401,6 +22183,7 @@ function MeTop() {
         <View style={{ flex: 1 }}>
           <AppText style={my.meName} numberOfLines={2} maxSize={32}>{me?.nick || "Your name"}</AppText>
           <Pressable onPress={() => setNaming(true)} style={my.edit} accessibilityRole="button"><AppText style={ex.linkText}>{me?.nick ? "Change name" : "Add your name"}</AppText></Pressable>
+          {me?.guest || !mates?.ready ? null : <Pressable onPress={() => setHandling(true)} style={my.edit} accessibilityRole="button"><AppText style={ex.linkText}>{mates.handle ? `@${mates.handle}` : "Choose a username"}</AppText></Pressable>}
         </View>
       </View>
       {me?.guest ? (
@@ -21408,7 +22191,7 @@ function MeTop() {
           <Ionicons name="person-add" size={20} color={C.redDark} />
           <AppText style={my.goldText} maxSize={18}>Join free to keep this</AppText>
         </MotionPressable>
-      ) : <><AlertRow />{me?.minor ? null : <OnlineSwitch />}</>}
+      ) : <><AlertRow /><RemindRow />{me?.minor ? null : <OnlineSwitch />}</>}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={my.bleed} contentContainerStyle={my.sports}>
         {played.map((item) => {
           const on = item.key === info.key;
@@ -21422,28 +22205,21 @@ function MeTop() {
         })}
       </ScrollView>
       <View style={my.nearRow}>
-        <AppText style={[my.title, { flex: 1 }]}>My {info.label.toLowerCase()}</AppText>
+        <Pressable onPress={openSport} style={my.nearPress} accessibilityRole="button"><AppText style={my.title}>My {info.label.toLowerCase()}</AppText><Ionicons name="chevron-forward" size={20} color={C.redDark} /></Pressable>
         <Pressable onPress={() => setAdding(true)} style={my.pillDark} accessibilityRole="button"><Ionicons name="add" size={18} color={C.white} /><AppText style={my.pillDarkText} maxSize={16}>Add</AppText></Pressable>
       </View>
-      <View style={my.list}>
-        {shown.map((game, index) => (
-          <View key={game.id} style={[my.person, index > 0 && my.personLine]}>
-            <View style={[my.badge, { backgroundColor: game.result ? RESULT[game.result][2] : sportColor(info.key) }]}>
-              {game.result ? <AppText style={my.badgeText} maxSize={16}>{RESULT[game.result][0]}</AppText> : <Ionicons name="checkmark" size={19} color={C.white} />}
-            </View>
-            <View style={{ flex: 1 }}>
-              <AppText style={my.rowTitle} numberOfLines={1}>{[game.vs ? `v ${game.vs}` : game.result ? RESULT[game.result][1] : game.km ? `${game.km} km` : "Done", game.score].filter(Boolean).join("  ")}</AppText>
-              <AppText style={my.rowSub} numberOfLines={1}>{[dateForMessage(game.date), game.goals ? `${game.goals} ${game.goals === 1 ? "goal" : "goals"}` : "", game.place].filter(Boolean).join(" · ")}</AppText>
-            </View>
-            <Pressable style={my.round} accessibilityRole="button" accessibilityLabel="Remove this game" onPress={() => {
-              me.removeGame(game.id);
-              toast("Removed from your record.", { label: "Undo", run: () => me.addGame(game) });
-            }}><Ionicons name="close" size={20} color={C.muted} /></Pressable>
-          </View>
-        ))}
-        {!shown.length ? <AppText style={[my.rowSub, { padding: 18 }]}>Nothing here yet. Add the last {sessionWord(info.key, 1)} you {countsWins(info.key) ? "played" : "did"}.</AppText> : null}
-      </View>
-      {record.list.length > 4 ? <Pressable onPress={() => setAll(!all)} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>{all ? "Show fewer" : `See all ${record.list.length}`}</AppText></Pressable> : null}
+      {have.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingBottom: 12 }}>{have.map((badge) => <BadgeRow key={badge.key} badge={badge} />)}</ScrollView> : null}
+      <Pressable onPress={openSport} style={my.list} accessibilityRole="button" accessibilityLabel={`Open my ${info.label.toLowerCase()}`}>
+        {shown.map((game, index) => <HistoryRow key={game.id} game={game} line={index > 0} sport={info.key} />)}
+        {!shown.length ? <AppText style={[my.rowSub, { padding: 18 }]}>Nothing here yet. Your games, badges and streaks live here.</AppText> : null}
+        <View style={[my.person, { minHeight: 52 }, my.personLine]}><AppText style={[ex.linkText, { flex: 1 }]}>See everything</AppText><Ionicons name="chevron-forward" size={20} color={C.red} /></View>
+      </Pressable>
+      <Pressable onPress={() => Linking.openURL(`mailto:${HELP_AT}?subject=Grassroots%20help`).catch(() => {})} style={[my.list, my.person, { marginTop: 12, minHeight: 60 }]} accessibilityRole="button">
+        <Ionicons name="help-buoy-outline" size={24} color={C.redDark} />
+        <AppText style={[my.rowTitle, { flex: 1 }]}>Contact Grassroots</AppText>
+        <Ionicons name="chevron-forward" size={20} color={C.muted} />
+      </Pressable>
+      {handling ? <HandleSheet close={() => setHandling(false)} /> : null}
       <NameSheet key={`name-${naming}`} open={naming} close={() => setNaming(false)} />
       <AddGameSheet open={adding} close={() => setAdding(false)} />
     </View>
@@ -21476,8 +22252,8 @@ function AlertRow({ home }) {
     }
   };
   const words = {
-    off: "Your phone rings when a team challenges you.",
-    on: "This phone rings when you are challenged.",
+    off: "Your phone rings for challenges, messages and games.",
+    on: "This phone rings for challenges, messages and games.",
     blocked: "Blocked. Open your browser's site settings and allow notifications.",
     install: "On iPhone: press Share, then Add to Home Screen. Open Grassroots from there.",
   }[state];
@@ -21586,6 +22362,18 @@ const my = StyleSheet.create({
   yesBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, minHeight: 60, borderRadius: 30, backgroundColor: C.gold },
   star: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
   dayChip: { minHeight: 48, minWidth: 64, paddingHorizontal: 14, borderRadius: 18, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.white, alignItems: "center", justifyContent: "center" },
+  takenText: { fontSize: 12, fontFamily: F.semibold, color: "#9A6A00" },
+  btnRow: { flexDirection: "row", gap: 8 },
+  moreRow: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingHorizontal: 6 },
+  badgeGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  badgeBox: { width: "31%", minWidth: 96, minHeight: 128, padding: 10, borderRadius: 22, borderWidth: 1, borderColor: C.line, backgroundColor: C.white, alignItems: "center", gap: 5 },
+  badgeIcon: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center", backgroundColor: "#EEF0F4" },
+  badgeName: { fontSize: 14, lineHeight: 17, fontFamily: F.bold, color: C.ink, textAlign: "center" },
+  badgeHow: { fontSize: 13, lineHeight: 16, fontFamily: F.medium, color: C.muted, textAlign: "center" },
+  callBtn: { width: 76, height: 76, borderRadius: 38, alignItems: "center", justifyContent: "center" },
+  capBar: { flexDirection: "row", alignItems: "flex-end", gap: 10, paddingHorizontal: 12, paddingBottom: 14 },
+  capInput: { flex: 1, minHeight: 52, maxHeight: 120, minWidth: 0, paddingHorizontal: 18, paddingVertical: 14, borderRadius: 26, backgroundColor: "#1C2940", color: C.white, fontSize: 17, fontFamily: F.regular },
+  capSend: { width: 54, height: 54, borderRadius: 27, alignItems: "center", justifyContent: "center", backgroundColor: C.gold },
   doorSecond: { minHeight: 52, marginTop: 12, borderRadius: 26, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.white, alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },
   doorNote: { marginTop: 14, textAlign: "center", fontSize: 14, lineHeight: 20, color: C.muted, fontFamily: F.semibold },
   doorSecondText: { fontSize: 17, fontFamily: F.bold, color: C.redDark },

@@ -21,7 +21,8 @@ const LB_SOFT = "#7F93C9";
 
 export const GRASSROOTS_END = 5.0;
 export const LAYBACK_START = 5.5;
-export const INTRO_END = 8.0;
+export const ALONE_START = 7.9;
+export const INTRO_END = 10.2;
 export const PAPER_COLOR = PAPER;
 
 // ---------------------------------------------------------------- maths
@@ -99,7 +100,7 @@ const LEG = 152;
 const TORSO = 235;
 const ARM = 118;
 const POSE = {
-  tee: { lean: 0, head: 0, a1: -99, a2: -97, b1: 99, b2: 97, l1: 0, l2: 0, r1: 0, r2: 0, split: 44, foot: 0, hip: 300, tee: 1 },
+  tee: { lean: 0, head: 0, a1: -99, a2: -97, b1: 99, b2: 97, l1: 0, l2: 0, r1: 0, r2: 0, split: 27, foot: 0, hip: 300, tee: 1 },
   windup: { lean: 6, head: 6, a1: 78, a2: 118, b1: -88, b2: -70, l1: -62, l2: -132, r1: 16, r2: 2, split: 16, foot: 1, hip: 295, tee: 0 },
   kick: { lean: -20, head: 4, a1: -82, a2: -110, b1: 66, b2: 96, l1: 66, l2: 78, r1: -10, r2: -20, split: 12, foot: 1, hip: 298, tee: 0 },
   follow: { lean: -10, head: 4, a1: -60, a2: -80, b1: 40, b2: 80, l1: 96, l2: 100, r1: -4, r2: -16, split: 12, foot: 1, hip: 302, tee: 0 },
@@ -142,7 +143,7 @@ const blend = (a, b, k) => {
 // base = where the feet meet the ground; rot spins about the hip
 function drawPlayer(ink, p, { x, y, rot = 0, sx = 1, sy = 1, arm = 1 }) {
   const hy = p.hip;
-  const tee = clamp(p.tee || 0); // thickens into letter weight as he becomes the t
+  const tee = clamp(p.tee || 0); // settles into a slim t
   const c = cos(rad(-rot));
   const s = sin(rad(-rot));
   const fn = (px, py) => {
@@ -157,22 +158,22 @@ function drawPlayer(ink, p, { x, y, rot = 0, sx = 1, sy = 1, arm = 1 }) {
     const h = [side * p.split, hy];
     const k = down(h[0], h[1], t1, LEG);
     const f = down(k[0], k[1], t2, LEG);
-    ink.limb(h[0], h[1], 60, k[0], k[1], mix(53, 56, tee), fn);
-    ink.limb(k[0], k[1], mix(53, 56, tee), f[0], f[1], mix(48, 58, tee), fn);
+    ink.limb(h[0], h[1], mix(60, 42, tee), k[0], k[1], mix(53, 38, tee), fn);
+    ink.limb(k[0], k[1], mix(53, 38, tee), f[0], f[1], mix(48, 36, tee), fn);
     if (p.foot > 0.05) {
       const toe = down(f[0], f[1], t2 + 78, 62 * p.foot);
       ink.limb(f[0], f[1], 46, toe[0], toe[1], 36, fn);
     }
   }
-  ink.limb(0, hy, mix(92, 104, tee), nx, ny - mix(20, 58, tee), mix(92, 104, tee), fn);
+  ink.limb(0, hy, mix(92, 66, tee), nx, ny - mix(20, 40, tee), mix(92, 74, tee), fn);
   const shx = nx * 0.92;
   const shy = hy + (ny - hy) * 0.92;
   const hands = [];
   for (const [a1, a2] of [[p.a1, p.a2], [p.b1, p.b2]]) {
     const e = down(shx, shy, a1, ARM * arm);
     const h = down(e[0], e[1], a2, ARM * arm);
-    ink.limb(shx, shy, mix(62, 70, tee), e[0], e[1], mix(57, 68, tee), fn);
-    ink.limb(e[0], e[1], mix(57, 68, tee), h[0], h[1], mix(52, 66, tee), fn);
+    ink.limb(shx, shy, mix(62, 48, tee), e[0], e[1], mix(57, 44, tee), fn);
+    ink.limb(e[0], e[1], mix(57, 44, tee), h[0], h[1], mix(52, 40, tee), fn);
     hands.push([h[0], h[1], a2]);
   }
   const ha = rad(p.lean + p.head);
@@ -843,11 +844,56 @@ export function laybackLayers(t, vw, vh, ink = "#FFFFFF", head = LB_SKY, small =
   }
   if (u > 0.3) face.ellipse(p[0], p[1], r * (1 + sq * 0.7), r * (1 - sq));
   smallText(soft, "made by", (LB_WORD - 40) / 2, 1180, 300, 22, u, 1.25, 0.03);
-  smallText(soft, "a branch of Alone", (LB_WORD - 40) / 2, -690, 290, 18, u, 1.55, 0.02);
   return [
     { d: soft.d, fill: small },
     { d: body.d, fill: ink },
     { d: face.d, fill: head },
+  ];
+}
+// ---------------------------------------------------------------- Alone
+// "Made by", a ring with seven white dots and one gold one, and the word: the
+// same ending as the other Layback apps.
+const AL_NAVY = "#121829";
+const AL_GOLD = "#F39C12";
+const AL_WIDE = [..."alone"].reduce((x, ch) => x + GLYPHS.big[ch].a, 0);
+export function aloneLayers(t, vw, vh) {
+  const u = t - ALONE_START;
+  const view = lens(0, 0, 3300, vw, vh);
+  const white = pen(view);
+  const gold = pen(view);
+  const hole = pen(view);
+  const soft = pen(view);
+  const ringIn = clamp(pop(u, 0.12, 1.9, 7), 0, 1.2);
+  if (ringIn > 0.01) {
+    white.ellipse(0, 330, 118 * ringIn, 118 * ringIn);
+    hole.ellipse(0, 330, 72 * ringIn, 72 * ringIn);
+  }
+  // the gold one goes round once and stops at the top
+  const go = inOut(seg(u, 0.55, 1.35));
+  for (let i = 0; i < 8; i++) {
+    const a = rad(90 - i * 45);
+    const p = clamp(pop(u, 0.2 + i * 0.035, 2.2, 8), 0, 1.3);
+    if (p < 0.02) continue;
+    if (i === 0) {
+      const g = rad(90 - 360 * go);
+      gold.ellipse(cos(g) * 345 * p, 330 + sin(g) * 345 * p, 66, 66);
+    } else white.ellipse(cos(a) * 345 * p, 330 + sin(a) * 345 * p, 36, 36);
+  }
+  const k = 0.44;
+  let x = (-AL_WIDE * k) / 2;
+  [..."alone"].forEach((ch, i) => {
+    const g = GLYPHS.big[ch];
+    const p = clamp(pop(u, 0.5 + i * 0.05, 2, 8), 0, 1.2);
+    const ox = x;
+    if (p > 0.01) (i < 2 ? white : gold).outline(g.c, (px, py) => [ox + px * k, -620 + py * k * p]);
+    x += g.a * k;
+  });
+  smallText(soft, "made by", 0, 960, 230, 24, u, 0.05, 0.03);
+  return [
+    { d: soft.d, fill: "#B8BFCE" },
+    { d: white.d, fill: "#FFFFFF" },
+    { d: hole.d, fill: AL_NAVY },
+    { d: gold.d, fill: AL_GOLD },
   ];
 }
 // [when, which letter of "ayback"]
@@ -940,9 +986,9 @@ export function markLayers(vw, vh, ink = PAPER, cut = INK) {
   const gold = pen(view);
   const patch = pen(view);
   drawPlayer(body, { ...POSE.tee, a1: -112, a2: -138, b1: 112, b2: 138 }, { x: TX, y: 0 });
-  for (const [x, y, w] of [[0, -400, 100], [-270, -330, 60], [270, -330, 60], [-500, -150, 60], [500, -150, 60]]) {
+  for (const [x, y, w] of [[0, -400, 70], [-270, -330, 44], [270, -330, 44], [-500, -150, 44], [500, -150, 44]]) {
     const side = Math.sign(x);
-    const c = [[TX + side * 38, 60], [TX + side * 60, -110], [TX + x * 0.75, y * 0.35], [TX + x, y]];
+    const c = [[TX + side * 20, 40], [TX + side * 40, -110], [TX + x * 0.75, y * 0.35], [TX + x, y]];
     strand(body, c, w, 20, 1);
     body.ellipse(TX + x, y, 20, 20);
   }
@@ -1626,6 +1672,7 @@ for (const scene of Object.values(SCENES)) scene.camera = [...scene.shots, ...EN
 
 // ---------------------------------------------------------------- one frame
 export function introFrame(t, vw, vh, sport = "football") {
+  if (t >= ALONE_START) return { bg: AL_NAVY, dark: true, layers: aloneLayers(t, vw, vh) };
   if (t >= LAYBACK_START) return { bg: LB_NAVY, dark: true, layers: laybackLayers(t, vw, vh) };
   const scene = SCENES[sport];
   const shape = SHAPES[sport] || "football";

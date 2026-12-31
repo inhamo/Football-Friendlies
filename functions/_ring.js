@@ -39,3 +39,12 @@ export async function ring(db, uids, note) {
   }));
   return sent.reduce((a, b) => a + b, 0);
 }
+
+// The same words kept inside the app too, for people whose phone does not ring.
+export async function note(db, uids, words) {
+  if (!uids.length) return 0;
+  const now = Date.now();
+  const { title = "", body = "", open = "Home", tag = "" } = words;
+  await db.batch(uids.map((uid) => db.prepare("INSERT INTO notes (id, uid, title, body, open, at, seen) VALUES (?1,?2,?3,?4,?5,?6,0) ON CONFLICT(id) DO UPDATE SET title = ?3, body = ?4, open = ?5, at = ?6, seen = 0").bind(`${uid}:${tag || now}`, uid, title, body, open, now)));
+  return ring(db, uids, words);
+}

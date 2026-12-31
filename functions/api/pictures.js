@@ -13,18 +13,30 @@ const bare = (id) => /^[a-f0-9]{32}$/.test(id || "");
 const SPORT = /^[a-z_]{2,30}$/;
 const youth = (team) => /^U\d/i.test(String(team?.ageGroup || "").trim()) || /youth|junior|under/i.test(String(team?.ageGroup || ""));
 
-// A plain JPEG, with no hidden notes such as where it was taken.
+// Only a real JPEG goes in, and never the notes phones hide inside one, such as
+// where it was taken. iPhones add them to every picture, so they are cut out here.
 export function plainJpeg(data) {
-  if (data.length < 200 || data[0] !== 0xff || data[1] !== 0xd8) return false;
+  if (data.length < 200 || data[0] !== 0xff || data[1] !== 0xd8) return null;
+  const parts = [data.subarray(0, 2)];
   let at = 2;
   while (at + 4 < data.length) {
-    if (data[at] !== 0xff) return false;
+    if (data[at] !== 0xff) return null;
     const mark = data[at + 1];
-    if (mark === 0xda) return true;
-    if (mark === 0xe1 || mark === 0xfe || mark === 0xed) return false;
-    at += 2 + data[at + 2] * 256 + data[at + 3];
+    if (mark === 0xff) { at += 1; continue; }
+    if (mark === 0xda) {
+      parts.push(data.subarray(at));
+      const out = new Uint8Array(parts.reduce((all, part) => all + part.length, 0));
+      let put = 0;
+      for (const part of parts) { out.set(part, put); put += part.length; }
+      return out;
+    }
+    const size = 2 + data[at + 2] * 256 + data[at + 3];
+    if (size < 4) return null;
+    // keep what draws the picture (tables, sizes, JFIF, colour); drop the rest
+    if (!(mark >= 0xe1 && mark <= 0xef && mark !== 0xe2 && mark !== 0xee) && mark !== 0xfe) parts.push(data.subarray(at, at + size));
+    at += size;
   }
-  return false;
+  return null;
 }
 
 export function onRequest({ request, env }) {
@@ -68,9 +80,10 @@ export function onRequest({ request, env }) {
       if (words.agreed !== true) throw new Refuse("Ask the people in the picture first.", 400);
       if (!SPORT.test(words.sport || "")) throw new Refuse("Unknown sport.", 400);
       if (hasBadWords(`${words.title} ${words.note}`)) throw new Refuse("Please take out the rude word.", 400);
-      const data = new Uint8Array(await request.arrayBuffer());
-      if (data.length > MOST) throw new Refuse("That picture is too big.", 413);
-      if (!plainJpeg(data)) throw new Refuse("That file is not a picture we can use.", 400);
+      const sent = new Uint8Array(await request.arrayBuffer());
+      if (sent.length > MOST) throw new Refuse("That picture is too big.", 413);
+      const data = plainJpeg(sent);
+      if (!data) throw new Refuse("That picture did not open. Choose another one.", 400);
       const counts = await db.prepare("SELECT (SELECT COUNT(*) FROM pictures) AS everyone, (SELECT COUNT(*) FROM pictures WHERE uid = ?1 AND at > ?2) AS today, (SELECT COUNT(*) FROM pictures WHERE uid = ?1 AND down = 1) AS down").bind(uid, now - DAY).first();
       if (counts.down >= 3) throw new Refuse("Your pictures were reported. You cannot add more until they are checked.");
       if (counts.today >= 12) throw new Refuse("That is enough for today. Add more tomorrow.", 429);

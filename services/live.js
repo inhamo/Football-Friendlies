@@ -22,7 +22,7 @@ async function call(path, { method = "POST", headers = {}, body } = {}) {
 
 export async function sayHere(hide) {
   const said = await call("/api/here", { body: JSON.stringify(hide ? { hide: true } : {}) });
-  return { online: said.online || [], asks: said.asks || 0 };
+  return { online: said.online || [], asks: said.asks || 0, news: said.news || 0, call: said.call || null };
 }
 
 export const pictureUri = (id) => `${BASE}/api/pictures?id=${id}`;
@@ -37,4 +37,5 @@ export const forgetPictures = () => call("/api/pictures", { body: JSON.stringify
 
 // Matching players one to one (functions/api/match.js).
 export const askMatch = (sport, ask) => call("/api/match", { body: JSON.stringify({ sport, ...ask }) });
+export const callPhone = (ask) => call("/api/call", { body: JSON.stringify(ask) });
 export const forgetMatches = () => call("/api/match", { body: JSON.stringify({ do: "forget" }) });

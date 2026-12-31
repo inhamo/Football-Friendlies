@@ -26,6 +26,7 @@ import {
   setDoc,
   where,
 } from "firebase/firestore";
+import { stolenPassword } from "./passwordSafety";
 import {
   firebaseAuth,
   firebaseConfigured,
@@ -148,9 +149,9 @@ function guestSession(user, role) {
   };
 }
 
-// The Terms and Privacy Policy a person said yes to, kept as a record. People are
-// asked once. When the Terms change they get a short note, never the questions.
-export const TERMS_VERSION = "2026-12-31";
+// The Terms and Privacy Policy a person said yes to, kept as a record. When they
+// change, members tick once for the new ones; age and birth date are not asked again.
+export const TERMS_VERSION = "2026-12-31b";
 // Under-18s are asked again after a year, because their age and their parent's
 // answer can change.
 function stillAgreed(agreed) {
@@ -223,6 +224,7 @@ export async function createAccount({
   agreed,
 }) {
   if (!firebaseConfigured) throw new Error(FIREBASE_CONFIGURATION_ERROR);
+  if (await stolenPassword(password)) throw new Error("That password was stolen from another website, so people can guess it. Choose a different one.");
   try {
     const normalizedPhone = normalizePhone(phoneNumber);
     const authEmail = resolvePasswordAuthEmail(normalizedPhone || email);
@@ -494,4 +496,10 @@ export async function saveAgreement(answer) {
   if (!user || user.isAnonymous) throw new Error("Sign in first.");
   await inTime(setDoc(doc(firestore, "users", user.uid), { agreed: agreement(answer), ...personal(answer), updatedAt: serverTimestamp() }, { merge: true }), 15000);
   return { agreed: TERMS_VERSION, ageBand: answer.age };
+}
+
+export async function renewAgreement() {
+  const user = firebaseAuth?.currentUser;
+  if (!user) throw new Error("Sign in first.");
+  await inTime(setDoc(doc(firestore, "users", user.uid), { agreed: { version: TERMS_VERSION, at: serverTimestamp() }, updatedAt: serverTimestamp() }, { merge: true }), 12000);
 }
