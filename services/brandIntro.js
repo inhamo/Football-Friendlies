@@ -228,6 +228,10 @@ const TOP = 935; // baseline of "grass"; "roots" stands on 0
 const XH = 561; // height of the small letters
 const R = 292; // the ball as an o
 const r0 = 165; // the ball in play
+// Balls next to a football, as in real life; the three small ones are drawn a
+// touch bigger than true (a tennis ball is 0.3 of a football) so they are seen.
+const SIZES = { basketball: 1.09, volleyball: 0.95, rugby: 1.05, tennis: 0.36, cricket: 0.37, hockey: 0.37 };
+const ballSize = (shape) => SIZES[shape] || 1;
 const TOPROW = [["g", 0], ["r", 672], ["a", 1096], ["s", 1766], ["s", 2324]];
 const BALL = [1430, 288];
 const TX = 1962; // the t stands here
@@ -960,9 +964,19 @@ export function loaderLayers(sport, t, size, ink = INK) {
     const k = (t * 1.45) % 1;
     const lift = 4 * k * (1 - k);
     const squash = k < 0.1 ? 1 - k / 0.1 : k > 0.93 ? (k - 0.93) / 0.07 : 0;
-    const r = 235;
-    dark.ellipse(0, -14, 190 * (1 - 0.55 * lift), 20 * (1 - 0.4 * lift));
-    drawSport(SHAPES[sport] || "football", gold, mark, 0, r * (1 - 0.22 * squash) + 440 * lift, r, -t * 3.4, 1 + 0.18 * squash, 1 - 0.22 * squash, t);
+    const shape = SHAPES[sport] || "football";
+    const r = 225 * ballSize(shape);
+    const kit = { tennis: ["racket", 225, 0.5], cricket: ["bat", 235, 0.75], hockey: ["stick", 300, 0.9] }[shape];
+    let floor = 0;
+    if (kit) {
+      // a small ball is kept up on its own racket, bat or stick, so its size reads
+      const [tool, middle, flat] = kit;
+      const big = tool === "stick" ? 1.45 : 1.9;
+      const nudge = 34 * (1 - lift) ** 3;
+      floor = (tool === "racket" ? 150 : tool === "bat" ? 205 : 270) + nudge;
+      drawTool(tool, dark, gold, { hands: [null, [0, 0, 82]], fn: (u, v) => [(u - middle) * big + (tool === "stick" ? 0 : 60), 150 + nudge + v * big * flat] });
+    } else dark.ellipse(0, -14, 190 * (1 - 0.55 * lift), 20 * (1 - 0.4 * lift));
+    drawSport(shape, gold, mark, 0, floor + r * (1 - 0.22 * squash) + 440 * lift, r, -t * 3.4, 1 + 0.18 * squash, 1 - 0.22 * squash, t);
   }
   return [
     { d: dark.d, fill: ink },
@@ -1238,11 +1252,11 @@ const SCENES = {
     },
     ball(t) {
       if (t < 0.2) return [-440, G + 400 + 60 * t];
-      const path = [[0.2, -440, G + 420], [0.74, -400, G + 1130, 330], [1.02, 2590, ROOF + r0, 60], [1.2, 3000, ROOF + 520, 60], [1.62, -190, G + 500, 330], [2.0, GAP, ROOF + 420 + r0, 240]];
+      const path = [[0.2, -440, G + 420], [0.74, -400, G + 1130, 330], [1.02, 2590, ROOF + r0 * SIZES.tennis, 60], [1.2, 3000, ROOF + 520, 60], [1.62, -190, G + 500, 330], [2.0, GAP, ROOF + 420 + r0 * SIZES.tennis, 240]];
       if (t < 2.0) return flight(t, path);
       // wobbles on the tape
-      if (t < 2.4) return [GAP + 60 * sin((t - 2) * 16) * (1 - seg(t, 2, 2.4) * 0.6), ROOF + 420 + r0 + 90 * abs(sin(seg(t, 2, 2.2) * PI)) * (t < 2.2 ? 1 : 0)];
-      return dropIn(t, 2.4, GAP, ROOF + 420 + r0);
+      if (t < 2.4) return [GAP + 60 * sin((t - 2) * 16) * (1 - seg(t, 2, 2.4) * 0.6), ROOF + 420 + r0 * SIZES.tennis + 90 * abs(sin(seg(t, 2, 2.2) * PI)) * (t < 2.2 ? 1 : 0)];
+      return dropIn(t, 2.4, GAP, ROOF + 420 + r0 * SIZES.tennis);
     },
     kit(t, p) {
       const g = pop(t, 0.8, 1.9, 7);
@@ -1283,7 +1297,7 @@ const SCENES = {
     },
     ball(t) {
       if (t < 0.84) return handOf(this.man(t), 1);
-      return t < 2.42 ? flight(t, [[0.84, ...handOf(this.man(0.84), 1)], [1.1, 1500, ROOF + r0, 40], [1.34, 2920, ROOF + 300, 90], [2.42, GAP, G + 1760, 760]]) : dropIn(t, 2.42, GAP, G + 1760);
+      return t < 2.42 ? flight(t, [[0.84, ...handOf(this.man(0.84), 1)], [1.1, 1500, ROOF + r0 * SIZES.cricket, 40], [1.34, 2920, ROOF + 300, 90], [2.42, GAP, G + 1760, 760]]) : dropIn(t, 2.42, GAP, G + 1760);
     },
     kit(t, p) {
       const g = pop(t, 0.7, 2, 7);
@@ -1376,7 +1390,7 @@ const SCENES = {
       return { x: mix(-900, -330, inOut(k)), y: G, pose: keys(t, [[1.1, { ...POSE.drive, b1: 120, b2: 140, a1: 100, a2: 120 }], [1.4, READY], [1.62, knees], [2.26, knees]]) };
     },
     ball(t) {
-      const y = G + r0 * 0.8;
+      const y = G + r0 * SIZES.hockey;
       if (t < 0.9) return [mix(-1620, -250, seg(t, 0, 0.72)) + 70 * sin(t * 24) * (1 - seg(t, 0.6, 0.72)), y];
       if (t < 1.46) return [mix(-250, 3040, seg(t, 0.9, 1.46)), y];
       if (t < 2.42) return arc(t, [1.46, 3040, y], [2.42, GAP, G + 1650], 700);
@@ -1703,7 +1717,7 @@ export function introFrame(t, vw, vh, sport = "football") {
 
   // ball
   const [bx, by] = t >= T_SLAM ? BALL : scene ? scene.ball(t) : ballAt(t);
-  const small = r0 * (scene?.size || 1);
+  const small = r0 * (scene?.size || ballSize(shape));
   const grown = t < T_SLAM ? small : small + (R - small) * pop(t, T_SLAM + 0.02, 2.2, 7);
   let bsx = t < T_SLAM && scene?.thin ? scene.thin(t) : 1;
   let bsy = 1;
