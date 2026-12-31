@@ -65,6 +65,7 @@ export function onRequest({ request, env }) {
         db.prepare("DELETE FROM marks WHERE a = ?1 OR b = ?1").bind(uid),
         db.prepare("DELETE FROM games WHERE a = ?1 OR b = ?1").bind(uid),
         db.prepare("DELETE FROM pairs WHERE a = ?1 OR b = ?1").bind(uid),
+        db.prepare("DELETE FROM dares WHERE a = ?1 OR b = ?1").bind(uid),
       ]);
       return json({ ok: true });
     }
@@ -85,10 +86,13 @@ export function onRequest({ request, env }) {
     if (ask.do === "deck") {
       const profile = await record(project, token, `users/${uid}`);
       if (profile.agreed?.age !== "18+") throw new Refuse("Player matching is for members who are 18 or over.");
+      const today = new Date(now - DAY / 2).toISOString().slice(0, 10);
+      const dares = (await all("SELECT * FROM dares WHERE sport = ?1 AND (a = ?2 OR b = ?2) AND state IN ('ask','yes') AND day >= ?3 ORDER BY state, day LIMIT 20", sport, uid, today))
+        .map((d) => ({ id: d.id, mine: d.a === uid, uid: d.a === uid ? d.b : d.a, name: d.a === uid ? d.b_name : d.a_name, day: d.day, time: d.time, place: d.place, state: d.state }));
       const post = await record(project, token, `partnerPosts/${uid}_${sport}`).catch(() => null);
       if (!post) {
         await run("UPDATE players SET live = 0 WHERE uid = ? AND sport = ?", uid, sport);
-        return json({ needsPost: true, cards: [], matches: [], table: [] });
+        return json({ needsPost: true, dares, cards: [], matches: [], table: [] });
       }
       // about five kilometres, never the exact spot
       const spot = (x, most) => (Number.isFinite(x) && Math.abs(x) <= most ? Math.round(x * 20) / 20 : null);
@@ -155,7 +159,74 @@ export function onRequest({ request, env }) {
         return { ...card(byId[id]), played: bonds[id]?.played || 0, asks: wait && wait.b === uid ? { game: wait.id, won: wait.result === uid ? "me" : wait.result === "draw" ? "draw" : "them", score: wait.score } : null, waiting: Boolean(wait && wait.a === uid) };
       });
       const table = people.filter((p) => p.games >= NEED && p.live).sort((a, b) => b.elo - a.elo).slice(0, 10).map((p, i) => ({ place: i + 1, uid: p.uid, name: p.name, rating: Math.round(p.elo), games: p.games, me: p.uid === uid }));
-      return json({ cards, matches, table, me: { rating: Math.round(me.elo), games: me.games } });
+      return json({ dares, cards, matches, table, me: { rating: Math.round(me.elo), games: me.games } });
+    }
+
+    // ---- challenges: ask, answer, suggest a change
+    const terms = () => {
+      const day = clean(ask.day, 10);
+      const at = Date.parse(`${day}T12:00:00Z`);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !(at > now - DAY) || at > now + 60 * DAY) throw new Refuse("Choose a day in the next two months.", 400);
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(ask.time || "")) throw new Refuse("Choose a time.", 400);
+      const place = clean(ask.place, 80);
+      if (place.length < 2) throw new Refuse("Write where you want to play.", 400);
+      if (hasBadWords(place)) throw new Refuse("Please take out the rude word.", 400);
+      return { day, time: ask.time, place };
+    };
+    const grown = async () => {
+      const profile = await record(project, token, `users/${uid}`);
+      if (profile.agreed?.age !== "18+") throw new Refuse("Player matching is for members who are 18 or over.");
+      return clean(profile.displayName, 40) || "A player";
+    };
+    const blocked = (other) => one("SELECT 1 AS x FROM swipes WHERE sport = ?1 AND yes = -1 AND ((a = ?2 AND b = ?3) OR (a = ?3 AND b = ?2))", sport, uid, other);
+    const say = (t) => `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(`${t.day}T12:00:00Z`).getUTCDay()]} ${Number(t.day.slice(8))}, ${t.time}, ${t.place}`;
+    const rally = (id) => [...crypto.getRandomValues(new Uint8Array(id))].map((x) => x.toString(16).padStart(2, "0")).join("");
+    if (ask.do === "dare") {
+      needThem();
+      const t = terms();
+      const name = await grown();
+      const post = await record(project, token, `partnerPosts/${them}_${sport}`).catch(() => null);
+      if (!post || (await blocked(them))) throw new Refuse("That player is not taking challenges now.", 404);
+      const waiting = await one("SELECT 1 AS x FROM dares WHERE sport = ?1 AND state = 'ask' AND day >= ?4 AND ((a = ?2 AND b = ?3) OR (a = ?3 AND b = ?2))", sport, uid, them, new Date(now - DAY).toISOString().slice(0, 10));
+      if (waiting) throw new Refuse("There is already a challenge between you two. Answer that one first.", 409);
+      const today = await one("SELECT COUNT(*) AS n FROM dares WHERE a = ? AND at > ?", uid, now - DAY);
+      if (today.n >= 10) throw new Refuse("That is enough challenges for today.", 429);
+      const id = rally(12);
+      await run("INSERT INTO dares (id, sport, a, b, a_name, b_name, day, time, place, at) VALUES (?,?,?,?,?,?,?,?,?,?)", id, sport, uid, them, name, clean(post.name, 40) || "A player", t.day, t.time, t.place, now);
+      await tell(them, { title: `${name} challenged you!`, body: `${say(t)}. Do you accept?`, tag: `dare-${id}` });
+      return json({ ok: true });
+    }
+    if (ask.do === "answer") {
+      const dare = ID.test(ask.dare || "") && (await one("SELECT * FROM dares WHERE id = ? AND sport = ? AND state = 'ask' AND (a = ? OR b = ?)", ask.dare, sport, uid, uid));
+      if (!dare) throw new Refuse("That challenge was already answered.", 409);
+      const other = dare.a === uid ? dare.b : dare.a;
+      if (dare.a === uid) {
+        if (ask.say !== "back") throw new Refuse("The other player has to answer.");
+        await run("UPDATE dares SET state = 'back' WHERE id = ? AND state = 'ask'", dare.id);
+        return json({ ok: true });
+      }
+      if (ask.say === "no") {
+        await run("UPDATE dares SET state = 'no' WHERE id = ? AND state = 'ask'", dare.id);
+        await tell(other, { title: `${dare.b_name} cannot play this time`, body: "Try another day or another player.", tag: `dare-${dare.id}` });
+        return json({ ok: true });
+      }
+      await grown();
+      if (await blocked(other)) throw new Refuse("That player is not taking challenges now.", 404);
+      if (ask.say === "change") {
+        const t = terms();
+        // whoever suggests the change is now the one asking
+        const swapped = await run("UPDATE dares SET a = ?1, b = ?2, a_name = ?3, b_name = ?4, day = ?5, time = ?6, place = ?7, at = ?8 WHERE id = ?9 AND state = 'ask' AND b = ?1", uid, other, dare.b_name, dare.a_name, t.day, t.time, t.place, now, dare.id);
+        if (!swapped.meta.changes) throw new Refuse("That challenge was already answered.", 409);
+        await tell(other, { title: `${dare.b_name} suggested a change`, body: `${say(t)}. Is that good?`, tag: `dare-${dare.id}` });
+        return json({ ok: true });
+      }
+      if (ask.say !== "yes") throw new Refuse("Unknown.", 400);
+      const done = await run("UPDATE dares SET state = 'yes' WHERE id = ? AND state = 'ask' AND b = ?", dare.id, uid);
+      if (!done.meta.changes) throw new Refuse("That challenge was already answered.", 409);
+      // now they can chat, send a result and rate each other
+      await run("INSERT INTO pairs (id, sport, a, b, at) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET open = 1, at = ?5", pairId(sport, uid, other), sport, uid, other, now);
+      await tell(other, { title: `${dare.b_name} said yes. Game on!`, body: say(dare), tag: `dare-${dare.id}` });
+      return json({ ok: true });
     }
 
     const self = await mine();

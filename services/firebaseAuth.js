@@ -118,6 +118,7 @@ async function writeUserProfile(user, values = {}) {
       updatedAt: serverTimestamp(),
       ...(values.createdAt ? { createdAt: values.createdAt } : {}),
       ...(values.agreed ? { agreed: values.agreed } : {}),
+      ...(values.personal || {}),
     },
     { merge: true },
   );
@@ -149,7 +150,7 @@ function guestSession(user, role) {
 
 // The Terms and Privacy Policy a person said yes to, kept as a record. People are
 // asked once. When the Terms change they get a short note, never the questions.
-export const TERMS_VERSION = "2026-12-30b";
+export const TERMS_VERSION = "2026-12-31";
 // Under-18s are asked again after a year, because their age and their parent's
 // answer can change.
 function stillAgreed(agreed) {
@@ -157,6 +158,8 @@ function stillAgreed(agreed) {
   const at = agreed.at?.toMillis?.();
   return agreed.age === "18+" || !at || Date.now() - at < 366 * 86400000;
 }
+// Private to the person: these live only in their own record.
+const personal = ({ birth, gender }) => ({ ...(birth ? { birth } : {}), ...(gender ? { gender } : {}) });
 const agreement = ({ age, parent }) => ({ version: TERMS_VERSION, age, parent: age === "18+" ? false : Boolean(parent), at: serverTimestamp() });
 
 function accountSession(user, profile) {
@@ -250,6 +253,7 @@ export async function createAccount({
         roles: [role],
         createdAt: serverTimestamp(),
         agreed: yes,
+        personal: agreed ? personal(agreed) : {},
       });
       profile = (await readUserProfile(result.user.uid)) || profile;
     } catch {
@@ -488,6 +492,6 @@ export async function deleteAccount() {
 export async function saveAgreement(answer) {
   const user = firebaseAuth?.currentUser;
   if (!user || user.isAnonymous) throw new Error("Sign in first.");
-  await inTime(setDoc(doc(firestore, "users", user.uid), { agreed: agreement(answer), updatedAt: serverTimestamp() }, { merge: true }), 15000);
+  await inTime(setDoc(doc(firestore, "users", user.uid), { agreed: agreement(answer), ...personal(answer), updatedAt: serverTimestamp() }, { merge: true }), 15000);
   return { agreed: TERMS_VERSION, ageBand: answer.age };
 }

@@ -11,3 +11,6 @@ CREATE INDEX IF NOT EXISTS games_a ON games (a, sport, at);
 CREATE INDEX IF NOT EXISTS games_b ON games (b, sport, at);
 CREATE TABLE IF NOT EXISTS marks (game TEXT NOT NULL, sport TEXT NOT NULL, a TEXT NOT NULL, b TEXT NOT NULL, stars INTEGER, paid INTEGER, came INTEGER, at INTEGER NOT NULL, PRIMARY KEY (game, a));
 CREATE INDEX IF NOT EXISTS marks_b ON marks (b, sport);
+CREATE TABLE IF NOT EXISTS dares (id TEXT PRIMARY KEY, sport TEXT NOT NULL, a TEXT NOT NULL, b TEXT NOT NULL, a_name TEXT NOT NULL, b_name TEXT NOT NULL, day TEXT NOT NULL, time TEXT NOT NULL, place TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'ask', at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS dares_a ON dares (a, state, day);
+CREATE INDEX IF NOT EXISTS dares_b ON dares (b, state, day);

@@ -16,6 +16,8 @@ export function onRequest({ request, env }) {
     if (ask.hide) await db.prepare("DELETE FROM here WHERE uid = ?").bind(uid).run();
     else await db.prepare("INSERT INTO here (uid, at) VALUES (?1, ?2) ON CONFLICT(uid) DO UPDATE SET at = ?2").bind(uid, now).run();
     const list = (await db.prepare("SELECT uid FROM here WHERE at > ? AND uid <> ? ORDER BY at DESC LIMIT 300").bind(now - WINDOW, uid).all()).results;
-    return json({ online: list.map((row) => row.uid) });
+    // challenges and results that are waiting for this person's answer
+    const asks = await db.prepare("SELECT (SELECT COUNT(*) FROM dares WHERE b = ?1 AND state = 'ask' AND day >= ?2) + (SELECT COUNT(*) FROM games WHERE b = ?1 AND state = 'waiting') AS n").bind(uid, new Date(now - 864e5).toISOString().slice(0, 10)).first("n").catch(() => 0);
+    return json({ online: list.map((row) => row.uid), asks });
   });
 }

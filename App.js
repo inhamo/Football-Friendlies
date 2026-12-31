@@ -550,7 +550,7 @@ const PRIVACY_SECTIONS = [
   {
     title: "Information we collect",
     body: [
-      "Account information may include your name, phone number or email address, authentication details and selected roles. We also keep your age group, whether a parent or guardian said yes if you are under 18, and when you agreed to the Terms and this policy.",
+      "Account information may include your name, phone number or email address, authentication details and selected roles. We also keep your date of birth and gender (only you can see your date of birth), whether a parent or guardian said yes if you are under 18, and when you agreed to the Terms and this policy.",
       "Sports information may include the games and sessions you write down for yourself, which only you can see, and a team, position, age group, availability, area, venue, fixtures, results, statistics, photographs, video, referee information and profile details you choose to provide.",
       "If you use player matching, we keep who you said yes or no to, results, ratings, and what players say about each other's behaviour, paying and turning up. Your yes or no is private until both say yes. Your place is kept only to about five kilometres.",
       "Service information may include messages, reports, confirmations, device or browser information, approximate usage events and information stored on your device. Precise device location is requested only when a feature needs it and your device grants permission.",
@@ -13095,17 +13095,67 @@ const RETIRED_ROLES = ["Sponsor", "Scout"];
 
 // ---- Saying yes to the Terms and the Privacy Policy ----
 const ASK_PARENT = "This is for members who are 18 or over. Ask a parent or your team coach to do it.";
-const NO_ANSWER = { yes: false, age: "", parent: false };
-const answerProblem = (answer) =>
-  !answer.age
-    ? "Choose your age."
-    : answer.age === "under13"
+const NO_ANSWER = { yes: false, birth: { d: "", m: "", y: "" }, gender: "", parent: false };
+// "2008-03-09" from the three boxes, or "" when it is not a real past date.
+const birthDate = ({ d, m, y }) => {
+  if (!/^\d{1,2}$/.test(d) || !/^\d{1,2}$/.test(m) || !/^\d{4}$/.test(y)) return "";
+  const date = new Date(Date.UTC(Number(y), Number(m) - 1, Number(d)));
+  const real = date.getUTCDate() === Number(d) && date.getUTCMonth() === Number(m) - 1;
+  return real && Number(y) >= new Date().getFullYear() - 100 && date < new Date() ? date.toISOString().slice(0, 10) : "";
+};
+const yearsOld = (birth) => {
+  const [y, m, d] = birth.split("-").map(Number);
+  const now = new Date();
+  return now.getFullYear() - y - (now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d) ? 1 : 0);
+};
+const ageOf = (answer) => {
+  const birth = birthDate(answer.birth);
+  const years = birth ? yearsOld(birth) : null;
+  return years === null ? "" : years < 13 ? "under13" : years < 18 ? "13-17" : "18+";
+};
+const answerProblem = (answer) => {
+  const age = ageOf(answer);
+  return !age
+    ? "Check your date of birth. For example: 9, 3, 2001."
+    : age === "under13"
       ? "You must be 13 or older. Ask a parent to join and run the account for you."
-      : answer.age === "13-17" && !answer.parent
-        ? "Ask your parent or guardian first, then tick their box."
-        : !answer.yes
-          ? "Tick the box to agree."
-          : "";
+      : !answer.gender
+        ? "Choose male, female or skip."
+        : age === "13-17" && !answer.parent
+          ? "Ask your parent or guardian first, then tick their box."
+          : !answer.yes
+            ? "Tick the box to agree."
+            : "";
+};
+const answerToSave = (answer) => ({ age: ageOf(answer), parent: answer.parent, birth: birthDate(answer.birth), gender: answer.gender === "skip" ? "" : answer.gender });
+
+function BirthBoxes({ birth, change }) {
+  const month = useRef(null);
+  const year = useRef(null);
+  const box = (key, label, most, ref, next) => (
+    <View style={{ flex: key === "y" ? 1.5 : 1, gap: 4 }}>
+      <TextInput
+        ref={ref}
+        value={birth[key]}
+        onChangeText={(text) => {
+          const value = text.replace(/\D/g, "").slice(0, most);
+          change({ ...birth, [key]: value });
+          if (value.length === most) next?.current?.focus();
+        }}
+        keyboardType="number-pad"
+        inputMode="numeric"
+        maxLength={most}
+        placeholder={key === "y" ? "2001" : key === "d" ? "9" : "3"}
+        placeholderTextColor="#7A8291"
+        accessibilityLabel={label}
+        style={[my.input, { textAlign: "center", fontSize: 19 }]}
+      />
+      <AppText style={[my.rowSub, { textAlign: "center" }]}>{label}</AppText>
+    </View>
+  );
+  return <View style={{ flexDirection: "row", gap: 8 }}>{box("d", "Day", 2, null, month)}{box("m", "Month", 2, month, year)}{box("y", "Year", 4, year)}</View>;
+}
+const GENDERS = [["male", "Male"], ["female", "Female"], ["skip", "Skip"]];
 
 function AgreeTick({ on, press, children }) {
   return (
@@ -13119,21 +13169,16 @@ function AgreeTick({ on, press, children }) {
 function AgreeBox({ answer, change }) {
   const [reading, setReading] = useState("");
   const set = (part) => change({ ...answer, ...part });
+  const age = ageOf(answer);
   return (
     <View style={{ gap: 10, marginTop: 20 }}>
-      <AppText style={my.askLabel}>How old are you?</AppText>
-      <View style={{ flexDirection: "row", gap: 8 }} accessibilityRole="radiogroup">
-        {[["under13", "Under 13"], ["13-17", "13 to 17"], ["18+", "18 or over"]].map(([key, label]) => {
-          const on = answer.age === key;
-          return (
-            <Pressable key={key} onPress={() => set({ age: key, parent: false })} style={[my.ageBtn, on && my.ageOn]} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on}>
-              <AppText style={[my.ageText, on && { color: C.white }]} maxSize={16}>{label}</AppText>
-            </Pressable>
-          );
-        })}
-      </View>
-      {answer.age === "under13" ? <AppText style={my.ageNote}>Ask a parent to join and run the account for you.</AppText> : null}
-      {answer.age === "13-17" ? <AgreeTick on={answer.parent} press={() => set({ parent: !answer.parent })}>My parent or guardian said yes.</AgreeTick> : null}
+      <AppText style={my.askLabel}>When were you born?</AppText>
+      <BirthBoxes birth={answer.birth} change={(birth) => set({ birth, parent: false })} />
+      <AppText style={my.askLabel}>Are you male or female?</AppText>
+      <Choices options={GENDERS} value={answer.gender} onChange={(gender) => set({ gender })} />
+      <View style={my.goodRow}><Ionicons name="lock-closed" size={18} color={C.green} /><AppText style={my.rowSub}>Only you can see your birth date.</AppText></View>
+      {age === "under13" ? <AppText style={my.ageNote}>Ask a parent to join and run the account for you.</AppText> : null}
+      {age === "13-17" ? <AgreeTick on={answer.parent} press={() => set({ parent: !answer.parent })}>My parent or guardian said yes.</AgreeTick> : null}
       <AgreeTick on={answer.yes} press={() => set({ yes: !answer.yes })}>I agree to the Terms and the Privacy Policy.</AgreeTick>
       <View style={{ flexDirection: "row", gap: 8 }}>
         {[["terms", "Read Terms"], ["privacy", "Read Privacy"]].map(([kind, label]) => (
@@ -13163,7 +13208,7 @@ function AgreeScreen({ name, onAgreed, onLeave }) {
     setProblem("");
     setBusy(true);
     try {
-      onAgreed(await saveAgreement(answer));
+      onAgreed(await saveAgreement(answerToSave(answer)));
     } catch (error) {
       setProblem(error?.message === "slow" ? "The connection is slow. Try again." : plainError(error) || "Your answer did not save. Try again.");
       setBusy(false);
@@ -13270,7 +13315,7 @@ function AuthGateway({
     setBusy(true);
     try {
       onAuthenticated(
-        await createAccount({ name, email: byPhone ? "" : email, phoneNumber: fullPhone, password, role: "Player", agreed: answer }),
+        await createAccount({ name, email: byPhone ? "" : email, phoneNumber: fullPhone, password, role: "Player", agreed: answerToSave(answer) }),
       );
     } catch (problem) {
       if (problem.taken) {
@@ -15946,6 +15991,7 @@ function App() {
   const [pictures, setPictures] = useState({ sport: "", items: [] });
   const [online, setOnline] = useState([]);
   const [hideOnline, setHideOnline] = useState(null);
+  const [asksForMe, setAsksForMe] = useState(0); // challenges and results waiting for my answer
   // The phone remembers the yes too, so a slow connection never asks again.
   const [saidYes, setSaidYes] = useState(null);
   useEffect(() => {
@@ -16651,8 +16697,9 @@ function App() {
     const say = () => {
       if (AppState.currentState && AppState.currentState !== "active") return;
       sayHere(hideOnline || isMinor)
-        .then((list) => {
+        .then(({ online: list, asks }) => {
           if (!here) return;
+          setAsksForMe(asks);
           ONLINE_NOW = new Set(list);
           setOnline((now) => (now.join() === list.join() ? now : list));
         })
@@ -18020,6 +18067,7 @@ function App() {
     unplan: (id) => editJournal((now) => ({ next: now.next.filter((item) => item.id !== id), gone: [...now.gone, id].slice(-300) })),
   };
   // People the app already shows somewhere. Children are never listed.
+  const newChats = conversations.filter((item) => !item.archived && conversationIsUnread(item, currentUid)).length;
   const facesFound = new Map();
   const face = (uid, name, sub) => uid && name && uid !== currentUid && !facesFound.has(uid) && facesFound.set(uid, { uid, name, sub });
   const children = new Set(publicProfiles.filter(isChildProfile).map((item) => item.ownerId));
@@ -18042,6 +18090,10 @@ function App() {
       },
       message: (person) => startDirectChat({ ownerId: person.uid, name: person.name }),
     },
+    newChats,
+    openChats: () => openTab("Chat"),
+    asksForMe,
+    setAsksForMe,
     pictures: {
       items: pictures.sport === activeSport ? pictures.items : [],
       open: (start) => (authSession.type === "guest" ? setAuthOpen(true) : setBoard(start || {})),
@@ -18132,7 +18184,15 @@ function App() {
       </RoleBarContext.Provider>
       </DeleteTeamContext.Provider>
       </DeleteAccountContext.Provider>
-      <Dock items={navItems} tab={tab} onOpen={openTab} />
+      <Dock
+        items={navItems}
+        tab={tab}
+        onOpen={openTab}
+        dots={{
+          [navItems.some((item) => item[0] === "Chat") ? "Chat" : roleNow === "Coach" ? "Home" : "More"]: newChats,
+          ...(asksForMe ? { Partners: asksForMe } : {}),
+        }}
+      />
     </SafeAreaView>
     </SportContext.Provider>
   );
@@ -18822,8 +18882,10 @@ function DayChoices({ value, onChange }) {
   );
 }
 
-function PartnerCard({ post, mine, guest, onNeedAccount, onMessage, onEdit }) {
+function PartnerCard({ post, mine, guest, onNeedAccount, onMessage, onEdit, onDared }) {
   const info = sportInfo(post.sport);
+  const { me } = useContext(SportContext);
+  const [daring, setDaring] = useState(false);
   const share = () => {
     const lines = [
       `${info.emoji} ${post.name} wants a ${info.label.toLowerCase()} partner`,
@@ -18854,16 +18916,23 @@ function PartnerCard({ post, mine, guest, onNeedAccount, onMessage, onEdit }) {
             <AppText style={tr.secondaryText}>Edit or remove</AppText>
           </Pressable>
         ) : (
-          <MotionPressable style={tr.joinBtn} onPress={() => (guest ? onNeedAccount() : onMessage({ ownerId: post.ownerId, name: post.name }))} accessibilityRole="button">
-            <Ionicons name="chatbubble-ellipses" size={18} color={C.redDark} />
-            <AppText style={tr.joinText}>ASK TO PLAY</AppText>
-          </MotionPressable>
+          <>
+            <MotionPressable style={tr.joinBtn} onPress={() => (guest ? onNeedAccount() : me?.minor ? toast(ASK_PARENT) : setDaring(true))} accessibilityRole="button" accessibilityLabel={`Challenge ${post.name}`}>
+              <Ionicons name="flash" size={18} color={C.redDark} />
+              <AppText style={tr.joinText}>Challenge</AppText>
+            </MotionPressable>
+            <Pressable style={tr.secondaryBtn} onPress={() => (guest ? onNeedAccount() : Promise.resolve(onMessage({ ownerId: post.ownerId, name: post.name })).catch((error) => toast(plainError(error) || "The chat did not open. Try again.")))} accessibilityRole="button" accessibilityLabel={`Message ${post.name}`}>
+              <Ionicons name="chatbubble-ellipses-outline" size={18} color={C.red} />
+              <AppText style={tr.secondaryText}>Message</AppText>
+            </Pressable>
+          </>
         )}
         <Pressable style={tr.secondaryBtn} onPress={share} accessibilityRole="button">
           <Ionicons name="logo-whatsapp" size={18} color={C.green} />
           <AppText style={tr.secondaryText}>Share</AppText>
         </Pressable>
       </View>
+      {daring ? <ChallengeSheet person={{ uid: post.ownerId, name: post.name }} sport={post.sport} close={() => setDaring(false)} done={(words) => { setDaring(false); toast(words); onDared?.(); }} /> : null}
     </View>
   );
 }
@@ -19361,7 +19430,7 @@ function WelcomeScreen({ wide, onLookAround, onJoin, onOpenPublicRoute }) {
 // ---- Explore: the first page for anyone without a team ----
 // The tab bar: a white pill that floats. Where you are, the pill takes the
 // colour of your sport and opens up; every other tab keeps its word.
-function Dock({ items, tab, onOpen }) {
+function Dock({ items, tab, onOpen, dots = {} }) {
   const { sport } = useContext(SportContext);
   const reducedMotion = useReducedMotionPreference();
   const [width, setWidth] = useState(0);
@@ -19393,8 +19462,11 @@ function Dock({ items, tab, onOpen }) {
           const active = item[0] === tab;
           const name = item[2] || item[0];
           return (
-            <Pressable key={item[0]} onPress={() => onOpen(item[0])} style={[dk.item, { width: active ? open : other }, active && wide && dk.itemOpen]} accessibilityRole="tab" accessibilityLabel={name} accessibilityState={{ selected: active }} aria-selected={active}>
-              <Ionicons name={active ? item[1].replace("-outline", "") : item[1]} size={23} color={active ? C.white : C.redDark} />
+            <Pressable key={item[0]} onPress={() => onOpen(item[0])} style={[dk.item, { width: active ? open : other }, active && wide && dk.itemOpen]} accessibilityRole="tab" accessibilityLabel={name} accessibilityHint={dots[item[0]] ? `${dots[item[0]]} new` : undefined} accessibilityState={{ selected: active }} aria-selected={active}>
+              <View>
+                <Ionicons name={active ? item[1].replace("-outline", "") : item[1]} size={23} color={active ? C.white : C.redDark} />
+                {dots[item[0]] ? <View style={[dk.dot, active && { right: undefined, left: -10 }]}><AppText style={dk.dotText} maxSize={11}>{dots[item[0]] > 9 ? "9+" : dots[item[0]]}</AppText></View> : null}
+              </View>
               <AppText maxSize={active && wide ? 16 : 12} numberOfLines={1} style={[dk.text, active && dk.textOn]}>{name}</AppText>
             </Pressable>
           );
@@ -19408,6 +19480,8 @@ const dk = StyleSheet.create({
   bar: { flexDirection: "row", width: "100%", maxWidth: 560, alignSelf: "center", height: 70, padding: 7, borderRadius: 35, backgroundColor: C.white, shadowColor: C.shell, shadowOpacity: 0.16, shadowRadius: 18, shadowOffset: { width: 0, height: 6 }, elevation: 10 },
   pill: { position: "absolute", left: 7, top: 7, bottom: 7, borderRadius: 28 },
   item: { height: 56, alignItems: "center", justifyContent: "center", gap: 3 },
+  dot: { position: "absolute", right: -11, top: -6, minWidth: 19, height: 19, borderRadius: 10, paddingHorizontal: 4, alignItems: "center", justifyContent: "center", backgroundColor: "#D11B2E", borderWidth: 2, borderColor: C.white },
+  dotText: { color: C.white, fontSize: 10, lineHeight: 13, fontFamily: F.black },
   itemOpen: { flexDirection: "row", gap: 7 },
   text: { fontSize: 14, color: C.redDark, fontFamily: F.semibold, letterSpacing: -0.2 },
   textOn: { color: C.white, fontFamily: F.black },
@@ -20207,6 +20281,27 @@ function OnDot({ uid }) {
   return uid && online?.has(uid) ? <View style={my.onDot} accessible accessibilityLabel="Online now" /> : null;
 }
 
+// What is waiting for me, first thing on Home: new chats and challenges.
+function NewForMe() {
+  const { newChats, openChats, asksForMe, go, sport } = useContext(SportContext);
+  const rows = [
+    asksForMe && sportInfo(sport || DEFAULT_SPORT).kind === "partner" ? ["flash", asksForMe === 1 ? "Someone is waiting for your answer" : `${asksForMe} players are waiting for your answer`, () => go("Partners")] : null,
+    newChats ? ["chatbubble", newChats === 1 ? "1 new chat" : `${newChats} new chats`, openChats] : null,
+  ].filter(Boolean);
+  if (!rows.length) return null;
+  return (
+    <View style={[my.list, { marginBottom: 12 }]}>
+      {rows.map(([icon, words, press], index) => (
+        <Pressable key={words} onPress={press} style={[my.person, { minHeight: 60 }, index > 0 && my.personLine]} accessibilityRole="button">
+          <View><Ionicons name={icon} size={24} color={C.redDark} /><View style={my.newDot} /></View>
+          <AppText style={[my.rowTitle, { flex: 1 }]}>{words}</AppText>
+          <Ionicons name="chevron-forward" size={20} color={C.muted} />
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
 function OnlineNow() {
   const { online, me } = useContext(SportContext);
   const [open, setOpen] = useState(false);
@@ -20331,6 +20426,111 @@ function Choices({ options, value, onChange }) {
   );
 }
 
+const DARE_TIMES = ["06:00", "07:00", "09:00", "11:00", "14:00", "16:00", "17:30", "19:00"];
+const dareDays = (count) => Array.from({ length: count }, (_, n) => { const day = new Date(); day.setDate(day.getDate() + n); return day; });
+const dareWhen = (dare) => [dateForMessage(dare.day), dare.time].filter(Boolean).join(", ");
+
+// Challenge a player: a day, a time and a place. Also used to suggest a change.
+function ChallengeSheet({ person, start, sport, close, done }) {
+  const [day, setDay] = useState(start?.day || "");
+  const [time, setTime] = useState(start?.time || "");
+  const [place, setPlace] = useState(start?.place || "");
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  const name = callName(person.name);
+  const send = async () => {
+    if (busy) return;
+    if (!day) return setProblem("Choose a day.");
+    if (!time) return setProblem("Choose a time.");
+    if (place.trim().length < 2) return setProblem("Write where you want to play.");
+    setBusy(true);
+    try {
+      const terms = { day, time, place: place.trim() };
+      await askMatch(sport, start?.id ? { do: "answer", dare: start.id, say: "change", ...terms } : { do: "dare", who: person.uid, ...terms });
+      done(start?.id ? `Sent. ${name} can say yes or no.` : `Challenge sent to ${name}.`);
+    } catch (error) {
+      setProblem(plainError(error) || "That did not work. Try again.");
+      setBusy(false);
+    }
+  };
+  const chip = (key, on, press, label) => (
+    <Pressable key={key} onPress={() => { press(); setProblem(""); }} style={[my.dayChip, on && my.ageOn]} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on}><AppText style={[my.ageText, on && { color: C.white }]} maxSize={16}>{label}</AppText></Pressable>
+  );
+  return (
+    <BottomSheet open close={close}>
+      <AppText style={my.sheetTitle}>{start?.id ? "Suggest a change" : `Challenge ${name}`}</AppText>
+      <AppText style={my.askLabel}>Day</AppText>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+        {dareDays(14).map((date, n) => { const key = dayKey(date); return chip(key, day === key, () => setDay(key), n === 0 ? "Today" : n === 1 ? "Tomorrow" : `${WEEK_DAYS[(date.getDay() + 6) % 7]} ${date.getDate()}`); })}
+      </ScrollView>
+      <AppText style={my.askLabel}>Time</AppText>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+        {DARE_TIMES.map((value) => chip(value, time === value, () => setTime(value), value))}
+      </ScrollView>
+      <AppText style={my.askLabel}>Place</AppText>
+      <TextInput value={place} onChangeText={(text) => { setPlace(text); setProblem(""); }} maxLength={80} style={my.input} placeholder="For example, Harare Sports Club" placeholderTextColor={C.muted} accessibilityLabel="Place" />
+      {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
+      <MotionPressable style={[my.gold, busy && s.buttonDisabled]} disabled={busy} onPress={send} accessibilityRole="button"><AppText style={my.goldText}>{busy ? "Sending..." : "Send"}</AppText></MotionPressable>
+    </BottomSheet>
+  );
+}
+
+// Challenges waiting for an answer, mine to give or theirs.
+function Dares({ dares, sport, reload, onMessage }) {
+  const { me } = useContext(SportContext);
+  const [busy, setBusy] = useState("");
+  const [changing, setChanging] = useState(null);
+  if (!dares?.length) return null;
+  const answer = async (dare, say) => {
+    if (busy) return;
+    setBusy(dare.id);
+    try {
+      await askMatch(sport, { do: "answer", dare: dare.id, say });
+      if (say === "yes") me?.plan?.({ sport, date: dare.day, time: dare.time, place: dare.place });
+      toast(say === "yes" ? "Game on! It is on your Home." : say === "no" ? "You said no." : "Challenge taken back.");
+      await reload();
+    } catch (error) {
+      toast(plainError(error) || "That did not work. Try again.");
+    } finally {
+      setBusy("");
+    }
+  };
+  return (
+    <View style={{ gap: 10 }}>
+      <AppText style={my.title}>Challenges</AppText>
+      {dares.map((dare) => (
+        <View key={dare.id} style={[my.list, { padding: 16, gap: 12 }, dare.mine ? null : { borderColor: C.gold, borderWidth: 2 }]}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+            <View><Avatar name={dare.name} size={46} color={sportColor(sport)} /><OnDot uid={dare.uid} /></View>
+            <View style={{ flex: 1 }}>
+              <AppText style={my.rowTitle}>{dare.state === "yes" ? `You play ${callName(dare.name)}` : dare.mine ? `You challenged ${callName(dare.name)}` : `${callName(dare.name)} challenges you!`}</AppText>
+              <AppText style={my.swipeInfo}>{dareWhen(dare)}</AppText>
+              <AppText style={my.rowSub} numberOfLines={2}>{dare.place}</AppText>
+            </View>
+          </View>
+          {dare.state === "yes" ? (
+            <Pressable onPress={() => onMessage({ ownerId: dare.uid, name: dare.name })} style={[my.readBtn, { flex: 0 }]} accessibilityRole="button"><AppText style={my.readText} maxSize={16}>Message</AppText></Pressable>
+          ) : dare.mine ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <AppText style={[my.rowSub, { flex: 1 }]}>Waiting for an answer</AppText>
+              <Pressable onPress={() => answer(dare, "back")} disabled={Boolean(busy)} style={my.pillSoft} accessibilityRole="button"><AppText style={my.pillSoftText} maxSize={16}>Take back</AppText></Pressable>
+            </View>
+          ) : (
+            <>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <Pressable onPress={() => answer(dare, "yes")} disabled={Boolean(busy)} style={[my.yesBtn, { minHeight: 54 }, busy && { opacity: 0.6 }]} accessibilityRole="button" accessibilityLabel={`Accept ${dare.name}'s challenge`}><Ionicons name="checkmark" size={22} color={C.redDark} /><AppText style={my.goldText} maxSize={18}>Accept</AppText></Pressable>
+                <Pressable onPress={() => answer(dare, "no")} disabled={Boolean(busy)} style={[my.noBtn, { minHeight: 54 }]} accessibilityRole="button" accessibilityLabel={`Say no to ${dare.name}`}><AppText style={my.noText} maxSize={17}>No</AppText></Pressable>
+              </View>
+              <Pressable onPress={() => setChanging(dare)} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>Another day or place</AppText></Pressable>
+            </>
+          )}
+        </View>
+      ))}
+      {changing ? <ChallengeSheet person={changing} start={changing} sport={sport} close={() => setChanging(null)} done={(words) => { setChanging(null); toast(words); reload(); }} /> : null}
+    </View>
+  );
+}
+
 // After a game: who won, did they pay, how were they. The other player gets the
 // same questions, and has to agree with the result before it counts.
 function ResultSheet({ match, sport, close, done }) {
@@ -20432,7 +20632,7 @@ function ReportSheet({ person, close, onBlock }) {
 }
 
 function FindPlayers({ onPost, onMessage }) {
-  const { sport, me, place } = useContext(SportContext);
+  const { sport, me, place, setAsksForMe } = useContext(SportContext);
   const [data, setData] = useState(null);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
@@ -20446,7 +20646,9 @@ function FindPlayers({ onPost, onMessage }) {
     if (off) return;
     setProblem("");
     try {
-      setData(await askMatch(sport, { do: "deck", town, lat: near?.latitude, lon: near?.longitude }));
+      const found = await askMatch(sport, { do: "deck", town, lat: near?.latitude, lon: near?.longitude });
+      setData(found);
+      setAsksForMe?.((found.dares || []).filter((item) => !item.mine && item.state === "ask").length + found.matches.filter((item) => item.asks).length);
     } catch (error) {
       setProblem(plainError(error) || "That did not work. Try again.");
     }
@@ -20472,7 +20674,7 @@ function FindPlayers({ onPost, onMessage }) {
   };
   const chat = async (person) => {
     try {
-      await onMessage({ ownerId: person.uid, name: person.name });
+      await onMessage({ ownerId: person.uid || person.ownerId, name: person.name });
       setMade(null);
     } catch (error) {
       toast(plainError(error) || "That did not work. Try again.");
@@ -20485,6 +20687,7 @@ function FindPlayers({ onPost, onMessage }) {
   const top = data?.cards?.[0];
   return (
     <View style={{ paddingHorizontal: 16, paddingTop: 6, gap: 14 }}>
+      <Dares dares={data?.dares} sport={sport} reload={load} onMessage={chat} />
       {problem ? (
         <Pressable onPress={load} style={[my.list, my.person]} accessibilityRole="button"><Ionicons name="refresh" size={24} color={C.redDark} /><AppText style={[my.rowSub, { flex: 1 }]}>{problem} Press to try again.</AppText></Pressable>
       ) : !data ? <ActivityIndicator color={C.redDark} style={{ marginVertical: 60 }} /> : data.needsPost ? (
@@ -21160,6 +21363,7 @@ function MyHome({ team, teamPlace, teamMatch, action, quick = [], meets, post, n
           ) : null}
         </View>
         {notice}
+        <NewForMe />
         <OnlineNow />
         <RecordCard sport={info.key} team={team} teamPlace={teamPlace} action={action} />
         <QuickRow items={[...quick, ["add-circle-outline", countsWins(info.key) ? "Add a result" : `Add a ${sessionWord(info.key, 1)}`, () => add()], ["location-outline", info.kind === "partner" ? "Courts" : "Places", openPlaces]].slice(0, 4)} />
@@ -21334,6 +21538,7 @@ const my = StyleSheet.create({
   dot: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
   dotOpen: { borderWidth: 2, borderColor: "rgba(255,255,255,0.45)", borderStyle: "dashed" },
   dotText: { fontSize: 14, fontFamily: F.black },
+  newDot: { position: "absolute", right: -4, top: -3, width: 13, height: 13, borderRadius: 7, backgroundColor: "#D11B2E", borderWidth: 2, borderColor: C.white },
   onDot: { position: "absolute", right: -1, bottom: -1, width: 15, height: 15, borderRadius: 8, backgroundColor: "#1FA35B", borderWidth: 2.5, borderColor: C.white },
   onSpot: { width: 11, height: 11, borderRadius: 6, backgroundColor: "#1FA35B" },
   onPill: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44, marginTop: -8, marginBottom: 10, paddingHorizontal: 14, borderRadius: 22, backgroundColor: C.white, borderWidth: 1, borderColor: C.line },
@@ -21380,6 +21585,7 @@ const my = StyleSheet.create({
   noText: { fontSize: 17, fontFamily: F.bold, color: C.ink },
   yesBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, minHeight: 60, borderRadius: 30, backgroundColor: C.gold },
   star: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
+  dayChip: { minHeight: 48, minWidth: 64, paddingHorizontal: 14, borderRadius: 18, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.white, alignItems: "center", justifyContent: "center" },
   doorSecond: { minHeight: 52, marginTop: 12, borderRadius: 26, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.white, alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },
   doorNote: { marginTop: 14, textAlign: "center", fontSize: 14, lineHeight: 20, color: C.muted, fontFamily: F.semibold },
   doorSecondText: { fontSize: 17, fontFamily: F.bold, color: C.redDark },

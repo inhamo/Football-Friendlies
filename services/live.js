@@ -20,7 +20,10 @@ async function call(path, { method = "POST", headers = {}, body } = {}) {
   return said;
 }
 
-export const sayHere = async (hide) => (await call("/api/here", { body: JSON.stringify(hide ? { hide: true } : {}) })).online || [];
+export async function sayHere(hide) {
+  const said = await call("/api/here", { body: JSON.stringify(hide ? { hide: true } : {}) });
+  return { online: said.online || [], asks: said.asks || 0 };
+}
 
 export const pictureUri = (id) => `${BASE}/api/pictures?id=${id}`;
 export async function loadPictures({ sport = "", match = "", before = "" } = {}) {
