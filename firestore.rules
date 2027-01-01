@@ -946,6 +946,8 @@ service cloud.firestore {
     match /opportunityResponses/{responseId} {
       allow create: if signedIn()
         && request.resource.data.ownerId == request.auth.uid && fieldsAtMost(20);
+      // the app first looks whether you answered before: a missing one is no secret
+      allow get: if signedIn() && resource == null;
       allow read, delete: if isOwner(resource.data.ownerId)
         || resource.data.opportunityOwnerId == request.auth.uid;
       allow update: if (isOwner(resource.data.ownerId)

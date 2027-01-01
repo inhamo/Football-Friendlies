@@ -2200,24 +2200,13 @@ export const confirmMatchResultRecord = once(async function confirmMatchResultRe
         },
       );
   });
-  const chats = await getDocs(
-    query(
-      collection(firestore, COLLECTIONS.conversations),
-      where("matchId", "==", matchId),
-    ),
-  );
-  if (!chats.empty) {
-    const batch = writeBatch(firestore);
-    chats.docs.forEach((chat) =>
-      batch.update(chat.ref, {
-        archived: true,
-        active: false,
-        closedAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      }),
-    );
-    await batch.commit();
-  }
+  // the game is over, so its chat closes; the result already counts either way
+  await updateDoc(doc(firestore, COLLECTIONS.conversations, `match_${matchId}`), {
+    archived: true,
+    active: false,
+    closedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }).catch(() => {});
 });
 
 const cancellationNotice = (match) => {
