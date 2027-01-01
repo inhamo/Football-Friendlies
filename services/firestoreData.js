@@ -69,8 +69,7 @@ const records = (snapshot) =>
 // A private chat is named after the other person, on both phones.
 let myName = "";
 export const iAm = (name) => { myName = String(name || "").trim().slice(0, 40); };
-// Both names live in the title, one per line, in the order of participantIds:
-// the security rules have no room for another field.
+// Both names live in the title, one per line, in the order of participantIds.
 const pairNames = (chat) => (String(chat.title || "").includes("\n") ? String(chat.title).split("\n") : null);
 export function chatFor(uid, chat) {
   if (chat?.scope !== "direct") return chat;
