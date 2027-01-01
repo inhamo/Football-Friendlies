@@ -66,6 +66,30 @@ const requireFirebase = () => {
 };
 const records = (snapshot) =>
   snapshot.docs.map((item) => ({ ...item.data(), id: item.id }));
+// A private chat is named after the other person, on both phones.
+let myName = "";
+export const iAm = (name) => { myName = String(name || "").trim().slice(0, 40); };
+// Both names live in the title, one per line, in the order of participantIds.
+const pairNames = (chat) => (String(chat.title || "").includes("\n") ? String(chat.title).split("\n") : null);
+export function chatFor(uid, chat) {
+  if (chat?.scope !== "direct") return chat;
+  const other = (chat.participantIds || [])[0] === uid ? 1 : 0;
+  const names = pairNames(chat);
+  const mine = [myName, firebaseAuth?.currentUser?.displayName].filter(Boolean);
+  const title = names ? names[other] : mine.includes(chat.title) ? "" : chat.title;
+  return { ...chat, title: title || "Private chat" };
+}
+const oneLine = (name) => String(name || "").replace(/\s+/g, " ").trim().slice(0, 40);
+async function keepMyName(reference, chat, uid, name) {
+  const clean = oneLine(name);
+  if (chat.scope !== "direct" || !clean) return;
+  const me = (chat.participantIds || [])[0] === uid ? 0 : 1;
+  const names = pairNames(chat) || ["", ""];
+  if (names[me] === clean) return;
+  if (!pairNames(chat) && chat.title !== clean) names[1 - me] = oneLine(chat.title);
+  names[me] = clean;
+  await updateDoc(reference, { title: names.join("\n") }).catch((error) => console.warn("name not kept", error?.message));
+}
 const unique = (values) => [...new Set(values.filter(Boolean))];
 const footballCategory = (record = {}) =>
   record.teamCategory || record.competitionCategory || "Mixed/Open";
@@ -1583,7 +1607,7 @@ export async function ensurePlayerConversation(team, profile) {
   return { id, scope: "player", participantIds };
 }
 
-export async function ensureDirectConversation(actorId, target) {
+export async function ensureDirectConversation(actorId, target, actorName = "") {
   requireFirebase();
   if (!actorId || !target?.ownerId)
     throw new Error("Choose someone to contact.");
@@ -1602,11 +1626,19 @@ export async function ensureDirectConversation(actorId, target) {
   const conversationPair = [actorId, target.ownerId].sort();
   const participantIds = unique([...conversationPair, youth ? guardianId : ""]);
   const id = `direct_${conversationPair.join("_")}`;
+  const reference = doc(firestore, COLLECTIONS.conversations, id);
+  // already there: open it, and only write what is missing
+  const have = (await getDoc(reference).catch(() => null))?.data();
+  if (have) {
+    if (have.archived || have.active === false) await updateDoc(reference, { archived: false, active: true, closedAt: null, updatedAt: serverTimestamp() });
+    await keepMyName(reference, have, actorId, actorName || myName);
+    return { id, scope: "direct", participantIds };
+  }
   await setDoc(
-    doc(firestore, COLLECTIONS.conversations, id),
+    reference,
     {
       scope: "direct",
-      title: target.name || target.organization || "Private conversation",
+      title: conversationPair.map((uid) => oneLine(uid === actorId ? actorName || myName : target.name || target.organization)).join("\n"),
       participantIds,
       youthParticipantIds: youth ? [target.ownerId] : [],
       guardianIncluded: !youth || Boolean(guardianId),
@@ -1629,7 +1661,7 @@ export async function loadConversations(uid) {
         where("participantIds", "array-contains", uid),
       ),
     ),
-  );
+  ).map((chat) => chatFor(uid, chat));
 }
 
 export function subscribeConversations(uid, onChange, onError = () => {}) {
@@ -1639,7 +1671,7 @@ export function subscribeConversations(uid, onChange, onError = () => {}) {
       collection(firestore, COLLECTIONS.conversations),
       where("participantIds", "array-contains", uid),
     ),
-    (snapshot) => onChange(records(snapshot)),
+    (snapshot) => onChange(records(snapshot).map((chat) => chatFor(uid, chat))),
     onError,
   );
 }
@@ -1702,6 +1734,8 @@ export const sendConversationMessage = once(async function sendConversationMessa
     updatedAt: serverTimestamp(),
   });
   await batch.commit();
+  // on its own, so a message never waits for it or fails with it
+  await keepMyName(conversationRef, conversation, senderId, myName);
   tellPhones("message", id);
   return messageRef;
 });
