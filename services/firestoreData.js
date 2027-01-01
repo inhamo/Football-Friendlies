@@ -509,7 +509,7 @@ export const createOpportunityRecord = once(async function createOpportunityReco
       responseCount: 0,
       youthTrial: values.youthTrial === true,
       requiresGuardian:
-        values.youthTrial === true || values.ageGroup?.startsWith("U"),
+        values.youthTrial === true || Boolean(values.ageGroup?.startsWith("U")),
       expiresAt: expiryFor(values.date),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),

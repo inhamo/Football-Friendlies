@@ -81,6 +81,7 @@ test("teams, players, a friendly from challenge to ranking", async () => {
   now("ann"); const c = await app.createTeamChallenge("ann", t1, t2, { day: day(6), time: "15:00", venue: "Stodart" });
   now("bob"); const changed = await app.negotiateTeamChallenge(c, "bob", t2, t1, { day: day(7), time: "15:00", venue: "Stodart" });
   now("ann"); let { match } = await app.acceptTeamChallenge(changed, "ann", t1, t2);
+  await app.ensureCaptainConversation(t1, t2, match.id, c.id);
   assert.ok(await read(`conversations/match_${match.id}`), "the match chat opens");
   const fresh = async () => { match = { ...(await read(`matches/${match.id}`)), id: match.id }; return match; };
   await app.requestMatchReschedule(match, t1.id, "ann", day(8), "16:00", "Rain"); now("bob"); await app.respondMatchReschedule(await fresh(), t2.id, "bob", true);
