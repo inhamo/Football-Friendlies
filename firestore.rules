@@ -9,7 +9,9 @@ service cloud.firestore {
     }
     function signedIn() {
       return looking()
-        && request.auth.token.get("firebase", {}).get("sign_in_provider", "") != "anonymous";
+        // somebody who just joined may still carry the visitor mark, but has an email
+        && (request.auth.token.get("firebase", {}).get("sign_in_provider", "") != "anonymous"
+          || request.auth.token.get("email", "") != "");
     }
 
     function isOwner(uid) {
@@ -263,7 +265,7 @@ service cloud.firestore {
       allow read: if looking();
       allow create: if signedIn()
         && request.resource.data.ownerId == request.auth.uid
-        && profileId.matches("^" + request.auth.uid + "_[a-z]{2,20}$")
+        && (profileId == request.auth.uid || profileId.matches("^" + request.auth.uid + "_[a-z]{2,20}$"))
         && profileTextOk()
         && !request.resource.data.keys().hasAny([
           "phone",

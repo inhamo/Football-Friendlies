@@ -59,6 +59,7 @@ export const COLLECTIONS = Object.freeze({
   appSettings: "appSettings",
 });
 
+// Every save goes through here. Visitors may look at everything, and save nothing.
 const requireFirebase = () => {
   if (!firebaseConfigured) throw new Error(FIREBASE_CONFIGURATION_ERROR);
   if (firebaseAuth?.currentUser?.isAnonymous) throw new Error("Join free first.");
@@ -2644,7 +2645,7 @@ export const saveTrainerProfile = once(async function saveTrainerProfile(ownerId
 });
 
 export async function loadTrainers() {
-  requireFirebase();
+  if (!firebaseConfigured) throw new Error(FIREBASE_CONFIGURATION_ERROR);
   return recentRecords("trainers");
 }
 
@@ -2688,7 +2689,7 @@ export const createClassRecord = once(async function createClassRecord(ownerId, 
 });
 
 export async function loadClasses() {
-  requireFirebase();
+  if (!firebaseConfigured) throw new Error(FIREBASE_CONFIGURATION_ERROR);
   return recentRecords("classes");
 }
 
@@ -2765,7 +2766,7 @@ export const savePartnerPost = once(async function savePartnerPost(ownerId, valu
 });
 
 export async function loadPartnerPosts() {
-  requireFirebase();
+  if (!firebaseConfigured) throw new Error(FIREBASE_CONFIGURATION_ERROR);
   return recentRecords("partnerPosts");
 }
 
@@ -2809,7 +2810,7 @@ export const createGroupRecord = once(async function createGroupRecord(ownerId, 
 });
 
 export async function loadGroups() {
-  requireFirebase();
+  if (!firebaseConfigured) throw new Error(FIREBASE_CONFIGURATION_ERROR);
   return recentRecords("groups");
 }
 

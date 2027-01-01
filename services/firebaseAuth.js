@@ -122,6 +122,7 @@ async function writeUserProfile(user, values = {}) {
     },
     { merge: true },
   );
+  if (user.isAnonymous) return; // a visitor has nothing to show others
   await setDoc(
     doc(firestore, "publicProfiles", user.uid),
     {
@@ -237,6 +238,8 @@ export async function createAccount({
           authEmail,
           password,
         );
+    // the phone stops being a visitor at once, not in an hour
+    if (currentUser?.isAnonymous) await result.user.getIdToken(true).catch(() => {});
     await updateProfile(result.user, { displayName: name.trim() });
     let profile = {
       displayName: name.trim(),
@@ -422,6 +425,7 @@ export async function signInWithProvider(kind, role, idToken = "") {
     if (current?.isAnonymous) {
       try {
         result = await linkWithCredential(current, credential);
+        await result.user.getIdToken(true).catch(() => {});
       } catch (error) {
         if (error?.code !== "auth/credential-already-in-use") throw error;
         result = await signInWithCredential(firebaseAuth, credential);
