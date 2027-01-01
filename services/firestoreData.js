@@ -1712,10 +1712,12 @@ export const sendConversationMessage = once(async function sendConversationMessa
     lastMessageSenderId: senderId,
     lastMessageAt: serverTimestamp(),
     readBy: [senderId],
-    ...(conversation.scope === "direct" && myName ? { [`names.${senderId}`]: myName } : {}),
     updatedAt: serverTimestamp(),
   });
   await batch.commit();
+  // on its own, so a message never waits for it or fails with it
+  if (conversation.scope === "direct" && myName && conversation.names?.[senderId] !== myName)
+    await updateDoc(conversationRef, { [`names.${senderId}`]: myName }).catch((error) => console.warn("name not kept", error?.message));
   tellPhones("message", id);
   return messageRef;
 });
