@@ -81,5 +81,12 @@ export function onPushOpen(go) {
   navigator.serviceWorker?.addEventListener("message", hear);
   return () => navigator.serviceWorker?.removeEventListener("message", hear);
 }
+// An alert reached this phone while the app is open: fetch the news now.
+export function onPushNews(go) {
+  if (typeof window === "undefined") return () => {};
+  const hear = (event) => event.data?.news && go();
+  navigator.serviceWorker?.addEventListener("message", hear);
+  return () => navigator.serviceWorker?.removeEventListener("message", hear);
+}
 // This visit started by pressing a ringing call.
 export const openedForCall = typeof window !== "undefined" && /^(Call|Answer):/.test(new URL(window.location.href).searchParams.get("open") || "");

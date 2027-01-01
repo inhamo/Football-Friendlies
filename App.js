@@ -27,7 +27,7 @@ import createIconSet from "@expo/vector-icons/createIconSet";
 import { Asset } from "expo-asset";
 import { useFonts } from "expo-font";
 import AsyncStorage from "./services/storage";
-import { forgetPush, keepPush, onPushOpen, openedForCall, pushState, restPush, turnOffPush, turnOnPush } from "./services/push";
+import { forgetPush, keepPush, onPushNews, onPushOpen, openedForCall, pushState, restPush, turnOffPush, turnOnPush } from "./services/push";
 import { addPicture, askMatch, callPhone, forgetMatches, forgetPictures, loadPictures, pictureUri, removePicture, reportPicture, sayHere } from "./services/live";
 import { canAddPictures, shrink } from "./services/shrink";
 import BrandOpening from "./components/BrandOpening";
@@ -16819,8 +16819,11 @@ function App() {
       return undefined;
     }
     let here = true;
+    let last = 0;
+    let rings = false;
     const say = () => {
       if (AppState.currentState && AppState.currentState !== "active") return;
+      last = Date.now();
       sayHere(hideOnline || isMinor)
         .then(({ online: list, asks, news, call, callable: can }) => {
           if (!here) return;
@@ -16828,6 +16831,8 @@ function App() {
           setAsksForMe(asks);
           const fresh = `${asks}:${news}`;
           if (newsSeen.current !== fresh) loadMates();
+          const [oldAsks, oldNews] = newsSeen.current.split(":").map(Number);
+          if (newsSeen.current && !rings && (asks > oldAsks || news > oldNews)) toast(asks > oldAsks ? "Someone is waiting for your answer. See Home." : "Something new for you. See Home.");
           newsSeen.current = fresh;
           if (call) setCallNow((now) => now || { id: call.id, name: call.name });
           ONLINE_NOW = new Set(list);
@@ -16836,11 +16841,21 @@ function App() {
         .catch(() => {});
     };
     say();
-    const clock = setInterval(say, 45000);
+    // News comes at once by alert. Phones with alerts off ask every 10 seconds
+    // while somebody is using the app, and every 45 when it only lies open.
+    const check = () => pushState().then((now) => { rings = now === "on"; }).catch(() => {});
+    check();
+    const clock = setInterval(() => {
+      if (Date.now() - last < (rings || !inUse() ? 44000 : 9000)) return;
+      say();
+      check();
+    }, 5000);
+    const quiet = onPushNews(say);
     const watch = AppState.addEventListener("change", (state) => state === "active" && say());
     return () => {
       here = false;
       clearInterval(clock);
+      quiet();
       watch.remove();
     };
   }, [alertUid, hideOnline, isMinor]);

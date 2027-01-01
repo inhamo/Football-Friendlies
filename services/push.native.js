@@ -8,6 +8,7 @@ export const keepPush = async () => {};
 export const restPush = async () => {};
 export const forgetPush = async () => {};
 export const onPushOpen = () => () => {};
+export const onPushNews = () => () => {};
 export async function tellPhones(kind, id) {
   try {
     const token = await firebaseAuth?.currentUser?.getIdToken();

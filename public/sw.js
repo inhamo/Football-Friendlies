@@ -10,6 +10,8 @@ self.addEventListener("push", (event) => {
   // an open app rings by itself; a closed one shows the notification
   if (String(note.open || "").startsWith("Call:"))
     event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((pages) => pages.forEach((page) => page.postMessage({ open: note.open }))));
+  // tell an open app at once, so a challenge is on the screen the moment it is sent
+  else event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((pages) => pages.forEach((page) => page.postMessage({ news: true }))));
   const calling = String(note.open || "").startsWith("Call:");
   const show = () =>
     self.registration.showNotification(note.title || "Grassroots", {
