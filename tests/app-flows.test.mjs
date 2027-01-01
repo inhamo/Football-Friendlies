@@ -132,20 +132,20 @@ test("coaches, classes, partners, groups, places, posts, chats and reports", asy
   now("bob");
   for (const yes of [true, false]) { await app.setClassMembership(lesson.id, "bob", yes); await app.setGroupMembership(group.id, "bob", yes); }
   await app.confirmCommunityGround(ground.id, "bob"); await app.respondToOpportunity(post, "bob", "Player", "Is it free?"); await app.respondToOpportunity(post, "bob", "Player", "Hello?"); await app.reportOpportunity(post, "bob", "Spam");
-  const chat = await app.ensureDirectConversation("bob", { ownerId: "ann", name: "Ann" }); await app.sendConversationMessage(chat.id, "bob", "Saturday?");
-  now("ann"); await app.ensureDirectConversation("ann", { ownerId: "bob", name: "Bob" }); await app.sendConversationMessage(chat.id, "ann", "Yes");
+  const chat = await app.ensureDirectConversation("bob", { ownerId: "ann", name: "Ann" }).catch((e) => { console.log("DIAG1 ensureDirectConversation"); throw e; }); await app.sendConversationMessage(chat.id, "bob", "Saturday?").catch((e) => { console.log("DIAG2 sendConversationMessage"); throw e; });
+  now("ann"); await app.ensureDirectConversation("ann", { ownerId: "bob", name: "Bob" }).catch((e) => { console.log("DIAG3 ensureDirectConversation"); throw e; }); await app.sendConversationMessage(chat.id, "ann", "Yes").catch((e) => { console.log("DIAG4 sendConversationMessage"); throw e; });
   // each person sees the other's name, also in a chat made before names were kept
   now("cy9"); await joins("cy9"); await joins("dee9");
-  app.iAm("Inno"); const old = await app.ensureDirectConversation("cy9", { ownerId: "dee9", name: "Dee" }); app.iAm("");
-  const titled = async (uid) => { now(uid); return (await app.loadConversations(uid)).find((item) => item.id === old.id).title; };
+  app.iAm("Inno"); const old = await app.ensureDirectConversation("cy9", { ownerId: "dee9", name: "Dee" }).catch((e) => { console.log("DIAG5 ensureDirectConversation"); throw e; }); app.iAm("");
+  const titled = async (uid) => { now(uid); return (await app.loadConversations(uid).catch((e) => { console.log("DIAG6 loadConversations"); throw e; })).find((item) => item.id === old.id).title; };
   assert.equal(await titled("cy9"), "Dee"); assert.equal(await titled("dee9"), "Inno");
   await behind((db) => setDoc(doc(db, "conversations", old.id), { title: "Dee" }, { merge: true }));
   app.iAm("Dee"); assert.equal(await titled("dee9"), "Private chat");
-  app.iAm("Inno"); now("cy9"); await app.sendConversationMessage(old.id, "cy9", "Hello");
+  app.iAm("Inno"); now("cy9"); await app.sendConversationMessage(old.id, "cy9", "Hello").catch((e) => { console.log("DIAG7 sendConversationMessage"); throw e; });
   app.iAm("Dee"); assert.equal(await titled("dee9"), "Inno"); app.iAm("");
-  await app.setConversationControl(chat.id, "ann", "mute", true); await app.setConversationControl(chat.id, "ann", "block", true); await app.setConversationControl(chat.id, "ann", "block", false);
-  await app.reportConversation(chat.id, "ann", "Rude"); await app.reportPerson("ann", { uid: "bob", name: "Bob" }, "x"); await app.createSafeguardingReport("ann", null, { category: "x", urgency: "Soon", details: "y" });
-  await app.updateClassStatus(lesson.id, "closed"); await app.updateOpportunityStatus(post.id, "closed");
-  await app.deleteClassRecord(lesson.id); await app.deleteGroupRecord(group.id); await app.deletePartnerPost("ann", "boxing"); await app.deleteTrainerProfile("ann");
+  await app.setConversationControl(chat.id, "ann", "mute", true).catch((e) => { console.log("DIAG8 setConversationControl"); throw e; }); await app.setConversationControl(chat.id, "ann", "block", true).catch((e) => { console.log("DIAG9 setConversationControl"); throw e; }); await app.setConversationControl(chat.id, "ann", "block", false).catch((e) => { console.log("DIAG10 setConversationControl"); throw e; });
+  await app.reportConversation(chat.id, "ann", "Rude").catch((e) => { console.log("DIAG11 reportConversation"); throw e; }); await app.reportPerson("ann", { uid: "bob", name: "Bob" }, "x").catch((e) => { console.log("DIAG12 reportPerson"); throw e; }); await app.createSafeguardingReport("ann", null, { category: "x", urgency: "Soon", details: "y" }).catch((e) => { console.log("DIAG13 createSafeguardingReport"); throw e; });
+  await app.updateClassStatus(lesson.id, "closed").catch((e) => { console.log("DIAG14 updateClassStatus"); throw e; }); await app.updateOpportunityStatus(post.id, "closed").catch((e) => { console.log("DIAG15 updateOpportunityStatus"); throw e; });
+  await app.deleteClassRecord(lesson.id).catch((e) => { console.log("DIAG16 deleteClassRecord"); throw e; }); await app.deleteGroupRecord(group.id).catch((e) => { console.log("DIAG17 deleteGroupRecord"); throw e; }); await app.deletePartnerPost("ann", "boxing").catch((e) => { console.log("DIAG18 deletePartnerPost"); throw e; }); await app.deleteTrainerProfile("ann").catch((e) => { console.log("DIAG19 deleteTrainerProfile"); throw e; });
   now("bob"); await assertFails(app.ensureDirectConversation("bob", { ownerId: "kid", name: "Kid" }));
 });
