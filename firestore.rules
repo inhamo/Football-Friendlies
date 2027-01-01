@@ -599,12 +599,19 @@ service cloud.firestore {
       function directOk() {
         let who = request.resource.data.participantIds;
         return conversationId == "direct_" + who[0] + "_" + who[1]
-          && who[0] != who[1]
+          // always in the same order, or a swapped name would be a second chat
+          && who[0] < who[1]
           && (who.size() == 2
             ? grown(who[0]) && grown(who[1])
             : who.size() == 3 && !(who[2] in [who[0], who[1]]) && grown(who[2])
               && (grown(who[0]) || guardianOf(who[0]) == who[2])
               && (grown(who[1]) || guardianOf(who[1]) == who[2]));
+      }
+      // A block in their private chat holds here too.
+      function blockedPair(a, b) {
+        let id = a < b ? "direct_" + a + "_" + b : "direct_" + b + "_" + a;
+        return exists(/databases/$(database)/documents/conversations/$(id))
+          && get(/databases/$(database)/documents/conversations/$(id)).data.get("blockedBy", []).size() > 0;
       }
       // A team's own people and one player. The same rule for young players.
       function playerRoomOk() {
@@ -615,6 +622,7 @@ service cloud.firestore {
           && teamData(data.teamId).get("adminIds", []).concat([teamData(data.teamId).ownerId, data.playerId, guardian])
             .toSet().hasAll(data.participantIds)
           && grown(request.auth.uid)
+          && !blockedPair(request.auth.uid, data.playerId)
           && (grown(data.playerId)
             || (guardian in data.participantIds && guardian != request.auth.uid && guardian != data.playerId && grown(guardian)));
       }
@@ -874,7 +882,7 @@ service cloud.firestore {
             "Match cancelled with responsibility recorded", "Cancellation not agreed", "Competition invitation"
           ] || request.resource.data.title in ["Player request", "Coach request", "Referee request", "Organizer request", "Organiser request", "Team request", "Supporter request"])
         && request.resource.data.body is string
-        && !request.resource.data.body.lower().matches("(?s).*(http|www[.]|[.]com|[.]co[.]|wa[.]me|bit[.]ly).*");
+        && !request.resource.data.body.lower().matches("(?s).*(http|www[.]|wa[.]me|t[.]me|bit[.]ly|[.](com|co|net|org|info|xyz|zw|site|app|dev|link|top|online)([^a-z]|$)).*");
     }
 
     match /communityGrounds/{groundId} {

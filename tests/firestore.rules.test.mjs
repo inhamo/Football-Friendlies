@@ -598,6 +598,16 @@ describe("attacks found in the January review", () => {
     await assertFails(setDoc(doc(coach(), "matchRequests/join_t1_player"), join("player")));
     await assertFails(setDoc(doc(coach(), "matchRequests/join_t1_player"), join("coach")));
   });
+  test("a blocked person cannot open a second chat", async () => {
+    const two = (who) => room({ participantIds: who });
+    await seed("conversations/direct_coach_other", { ...two(["coach", "other"]), blockedBy: ["other"] });
+    await assertFails(setDoc(doc(coach(), "conversations/direct_other_coach"), two(["other", "coach"])));
+    await seed("teams/t1", team());
+    const back = playerRoom({ teamId: "t1", playerId: "other", participantIds: ["coach", "other"] });
+    await assertFails(setDoc(doc(coach(), "conversations/player_t1_other"), back));
+    await seed("conversations/direct_coach_other", two(["coach", "other"]));
+    await assertSucceeds(setDoc(doc(coach(), "conversations/player_t1_other"), back));
+  });
   test("visitors can look but not write", async () => {
     await seed("teams/t1", team());
     await assertSucceeds(getDoc(doc(visitor(), "teams/t1")));

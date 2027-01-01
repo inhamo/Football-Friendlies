@@ -3,7 +3,7 @@
 // Nobody can make a phone ring with words of their own: the caller only names a
 // challenge or a chat. This function reads the real record from Firestore with
 // the caller's own sign-in, checks they are part of it, and writes the words.
-import { Refuse, clean, json, record, staff, whoIs, slow } from "../_lib";
+import { Refuse, clean, json, member, record, staff, slow } from "../_lib";
 import { keys, ring } from "../_ring";
 
 const PUSH_HOSTS = /(^|\.)(fcm\.googleapis\.com|push\.services\.mozilla\.com|push\.apple\.com|notify\.windows\.com)$/;
@@ -67,8 +67,7 @@ export async function onRequest({ request, env }) {
     if (!db || !project) throw new Refuse("Alerts are not set up yet.", 503);
     if (request.method === "GET") return json({ key: (await keys(db)).open });
     if (request.method !== "POST") throw new Refuse("Not allowed.", 405);
-    const token = (request.headers.get("authorization") || "").replace(/^Bearer /, "");
-    const uid = (await whoIs(token, project)).sub;
+    const { token, uid } = await member(request, env);
     await slow(env, uid, "push", 60);
     const text = await request.text();
     if (text.length > 4000) throw new Refuse("Too long.", 413);
