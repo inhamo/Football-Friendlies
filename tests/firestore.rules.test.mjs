@@ -34,7 +34,12 @@ before(async () => {
   });
 });
 after(async () => env?.cleanup());
-beforeEach(async () => env.clearFirestore());
+const adult = { agreed: { version: "x", age: "18+", at: new Date() } };
+const young = { agreed: { version: "x", age: "13-17", at: new Date() } };
+beforeEach(async () => {
+  await env.clearFirestore();
+  for (const uid of ["coach", "other", "third", "friend", "player", "stranger"]) await seed(`users/${uid}`, adult);
+});
 
 const seed = (path, data) =>
   env.withSecurityRulesDisabled((context) =>
@@ -77,15 +82,15 @@ describe("public profiles", () => {
     ...overrides,
   });
   test("own profile can be created", async () => {
-    await assertSucceeds(setDoc(doc(coach(), "publicProfiles/p1"), profile()));
+    await assertSucceeds(setDoc(doc(coach(), "publicProfiles/coach_player"), profile()));
   });
   test("phone numbers can never be stored publicly", async () => {
     await assertFails(
-      setDoc(doc(coach(), "publicProfiles/p1"), profile({ phone: "+263770000000" })),
+      setDoc(doc(coach(), "publicProfiles/coach_player"), profile({ phone: "+263770000000" })),
     );
   });
   test("bio over 1000 characters is rejected", async () => {
-    await assertFails(setDoc(doc(coach(), "publicProfiles/p1"), profile({ bio: long(1001) })));
+    await assertFails(setDoc(doc(coach(), "publicProfiles/coach_player"), profile({ bio: long(1001) })));
   });
 });
 
@@ -381,7 +386,7 @@ describe("attacks on matches and rankings", () => {
   const ask = (more = {}) => ({ type: "team_challenge", status: "pending", ownerId: "coach", recipientUserIds: ["other"], senderTeamId: "t1", senderTeamName: "Mbare Lions", recipientTeamId: "t2", recipientTeamName: "Avondale", terms: { day: "2027-01-09" }, ...more });
   const game = (more = {}) => ({ challengeId: "c1", createdBy: "other", participantUserIds: ["coach", "other"], participantTeamIds: ["t1", "t2"], homeTeamId: "t1", awayTeamId: "t2", homeTeamName: "Mbare Lions", awayTeamName: "Avondale", status: "confirmed", ...more });
   const pending = (more = {}) => game({ status: "result_pending", result: { homeScore: 2, awayScore: 1 }, resultSubmittedBy: "coach", resultSubmittedByTeamId: "t1", resultConfirmationTeamId: "t2", ...more });
-  const stats = (more = {}) => ({ players: 0, matches: 0, points: 0, goalsFor: 0, goalsAgainst: 0, rankingScore: 0, tournamentsWon: 0, ...more });
+  const stats = (more = {}) => ({ players: 0, matches: 0, wins: 0, losses: 0, points: 0, goalsFor: 0, goalsAgainst: 0, rankingScore: 0, tournamentsWon: 0, ...more });
   beforeEach(async () => {
     await seed("teams/t1", team({ stats: stats() }));
     await seed("teams/t2", team({ id: "t2", name: "Avondale", ownerId: "other", adminIds: ["other"], memberIds: ["other"], stats: stats() }));
@@ -442,8 +447,8 @@ describe("attacks on matches and rankings", () => {
     ["teams/t2", { stats: away, statsByCompetition: { friendlies: { points: 0 } }, lastStatsMatchId: "match_c1" }, "update"],
     ["matches/match_c1", { status: "completed", statsApplied: true, resultConfirmedBy: "other", ...match }, "update"],
   ];
-  const won = stats({ matches: 1, points: 3, goalsFor: 2, goalsAgainst: 1, rankingScore: 3 });
-  const lost = stats({ matches: 1, goalsFor: 1, goalsAgainst: 2 });
+  const won = stats({ matches: 1, wins: 1, points: 3, goalsFor: 2, goalsAgainst: 1, rankingScore: 3 });
+  const lost = stats({ matches: 1, losses: 1, goalsFor: 1, goalsAgainst: 2 });
   test("confirming moves both teams by exactly what the result is worth", async () => {
     await seed("matches/match_c1", pending());
     await assertFails(batchOf(coach(), settle(won, lost)));
@@ -511,7 +516,7 @@ describe("attacks on chats and children", () => {
     await assertFails(updateDoc(doc(as("other"), "users/other"), { agreed: { version: "x", age: "18+", at: new Date() } }));
     await assertSucceeds(updateDoc(doc(as("other"), "users/other"), { displayName: "Tino" }));
     await seed("users/other", { agreed: { version: "x", age: "13-17", at: new Date(Date.now() - 400 * 864e5) } });
-    await assertSucceeds(updateDoc(doc(as("other"), "users/other"), { agreed: { version: "x", age: "18+", at: new Date() } }));
+    await assertSucceeds(updateDoc(doc(as("other"), "users/other"), { agreed: { version: "x", age: "18+", at: serverTimestamp() } }));
   });
   test("a young member cannot post for strangers", async () => {
     await seed("users/other", { agreed: { version: "x", age: "13-17", at: new Date() } });
@@ -531,7 +536,129 @@ describe("attacks on chats and children", () => {
     await assertFails(getDocs(collection(coach(), "matchRequests")));
   });
   test("my own post cannot be handed to someone else", async () => {
-    await seed("publicProfiles/p1", { ownerId: "coach", name: "Tendai" });
-    await assertFails(updateDoc(doc(coach(), "publicProfiles/p1"), { ownerId: "other", bio: "I cheat" }));
+    await seed("publicProfiles/coach_player", { ownerId: "coach", name: "Tendai" });
+    await assertFails(updateDoc(doc(coach(), "publicProfiles/coach_player"), { ownerId: "other", bio: "I cheat" }));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Second look (1 January 2027): each of these worked before the rules changed.
+// ---------------------------------------------------------------------------
+describe("attacks found in the January review", () => {
+  const as = (uid) => env.authenticatedContext(uid).firestore();
+  const visitor = () => env.authenticatedContext("visitor", { firebase: { sign_in_provider: "anonymous" } }).firestore();
+  const all = async (db, writes) => {
+    const { writeBatch } = await import("firebase/firestore");
+    const batch = writeBatch(db);
+    writes.forEach(([path, data, how]) => (how === "update" ? batch.update(doc(db, path), data) : batch.set(doc(db, path), data)));
+    return batch.commit();
+  };
+  const room = (more = {}) => ({ scope: "direct", title: "Chat", participantIds: ["child", "stranger"], youthParticipantIds: [], guardianIncluded: true, archived: false, ...more });
+  const playerRoom = (more = {}) => room({ scope: "player", teamId: "bad", playerId: "child", participantIds: ["stranger", "child"], ...more });
+  const badTeam = (more = {}) => team({ id: "bad", name: "Fake FC", ownerId: "stranger", adminIds: ["stranger"], memberIds: ["stranger"], ...more });
+  const join = (uid, teamId = "t1", to = ["coach"]) => ({ type: "team_join", status: "pending", ownerId: uid, teamId, recipientUserIds: to, playerProfileId: "" });
+
+  test("CHILD: a stranger with a made-up team cannot chat to a child alone", async () => {
+    await seed("users/child", young);
+    await seed("teams/bad", badTeam());
+    await assertFails(setDoc(doc(as("stranger"), "conversations/player_bad_child"), playerRoom()));
+    await assertFails(setDoc(doc(as("stranger"), "conversations/player_bad_x"), playerRoom({ playerId: "stranger" })));
+  });
+  test("CHILD: a second account of the stranger is not a guardian", async () => {
+    await seed("users/child", young);
+    await seed("publicProfiles/child_player", { ownerId: "child", guardianAccountId: "friend" });
+    const id = "conversations/direct_child_stranger";
+    await assertFails(setDoc(doc(as("stranger"), id), room({ participantIds: ["child", "stranger", "third"] })));
+    await assertSucceeds(setDoc(doc(as("stranger"), id), room({ participantIds: ["child", "stranger", "friend"] })));
+  });
+  test("CHILD: nobody can put a child, or anyone, in a team they did not ask to join", async () => {
+    await seed("users/child", young);
+    await assertFails(setDoc(doc(as("stranger"), "teams/bad"), badTeam({ memberIds: ["stranger", "child"] })));
+    await seed("teams/bad", badTeam());
+    await assertFails(updateDoc(doc(as("stranger"), "teams/bad"), { memberIds: ["stranger", "child"] }));
+    await assertFails(updateDoc(doc(as("stranger"), "teams/bad"), { captainIds: ["child"] }));
+    await assertFails(setDoc(doc(as("stranger"), "playerAssignments/child"), { userId: "child", teamId: "bad" }));
+  });
+  test("a player who asked can be added, and can leave", async () => {
+    const { deleteDoc } = await import("firebase/firestore");
+    await seed("teams/t1", team());
+    await assertSucceeds(setDoc(doc(as("player"), "matchRequests/join_t1_player"), join("player")));
+    await assertSucceeds(all(coach(), [
+      ["playerAssignments/player", { userId: "player", teamId: "t1" }],
+      ["teamMembers/t1_player", { userId: "player", teamId: "t1", role: "Player", status: "active" }],
+      ["teams/t1", { memberIds: ["coach", "player"] }, "update"],
+    ]));
+    await assertSucceeds(updateDoc(doc(coach(), "teams/t1"), { captainIds: ["player"] }));
+    await assertSucceeds(setDoc(doc(coach(), "conversations/player_t1_player"), playerRoom({ teamId: "t1", playerId: "player", participantIds: ["coach", "player"] })));
+    await assertSucceeds(deleteDoc(doc(as("player"), "playerAssignments/player")));
+    await assertSucceeds(updateDoc(doc(coach(), "teams/t1"), { memberIds: ["coach"], captainIds: [] }));
+  });
+  test("asking to join for somebody else does not work", async () => {
+    await seed("teams/t1", team());
+    await assertFails(setDoc(doc(coach(), "matchRequests/join_t1_player"), join("player")));
+    await assertFails(setDoc(doc(coach(), "matchRequests/join_t1_player"), join("coach")));
+  });
+  test("visitors can look but not write", async () => {
+    await seed("teams/t1", team());
+    await assertSucceeds(getDoc(doc(visitor(), "teams/t1")));
+    await assertSucceeds(setDoc(doc(visitor(), "users/visitor"), { primaryRole: "Player" }));
+    await assertFails(setDoc(doc(visitor(), "teams/v"), team({ ownerId: "visitor", adminIds: ["visitor"], memberIds: ["visitor"] })));
+    await assertFails(setDoc(doc(visitor(), "publicProfiles/visitor_player"), { ownerId: "visitor", name: "Bot" }));
+    await assertFails(setDoc(doc(visitor(), "opportunities/o1"), { ownerId: "visitor", title: "Spam" }));
+  });
+  test("nobody can take another person's profile page", async () => {
+    await assertFails(setDoc(doc(as("stranger"), "publicProfiles/other_player"), { ownerId: "stranger", name: "Other" }));
+  });
+  test("a young member cannot move the day they gave their age", async () => {
+    await seed("users/child", young);
+    await assertFails(updateDoc(doc(as("child"), "users/child"), { "agreed.at": new Date(Date.now() - 900 * 864e5) }));
+  });
+  test("joining a league cannot push another team out", async () => {
+    await seed("teams/t1", team());
+    await seed("leagues/l1", { ownerId: "other", adminIds: ["other"], teamIds: ["t8", "t9"], name: "Cup", visibility: "public" });
+    const entry = ["leagueMemberships/l1_t1", { leagueId: "l1", teamId: "t1", joinedBy: "coach" }];
+    await assertFails(all(coach(), [entry, ["leagues/l1", { teamIds: ["t1"], lastJoinedTeamId: "t1" }, "update"]]));
+    await assertSucceeds(all(coach(), [entry, ["leagues/l1", { teamIds: ["t8", "t9", "t1"], lastJoinedTeamId: "t1" }, "update"]]));
+  });
+  test("nobody can post that another team is free", async () => {
+    await seed("teams/t1", team());
+    const post = (uid) => ({ ownerId: uid, teamId: "t1", teamName: "Mbare Lions", area: "Mbare" });
+    await assertFails(setDoc(doc(as("stranger"), "availabilityPosts/t1"), post("stranger")));
+    await assertSucceeds(setDoc(doc(coach(), "availabilityPosts/t1"), post("coach")));
+  });
+  test("notices cannot pretend to be Grassroots or carry links", async () => {
+    const notice = (more = {}) => ({ actorId: "stranger", ownerId: "other", read: false, type: "x", title: "New match challenge", body: "Fake FC wants to arrange a match.", relatedId: "", ...more });
+    await assertFails(setDoc(doc(as("stranger"), "notifications/n1"), notice({ title: "Grassroots: your account is closed" })));
+    await assertFails(setDoc(doc(as("stranger"), "notifications/n2"), notice({ body: "Sign in again at http://fake.site" })));
+    await assertSucceeds(setDoc(doc(as("stranger"), "notifications/n3"), notice()));
+  });
+  test("an organiser cannot put people on their list", async () => {
+    await seed("classes/c1", groupClass({ memberIds: ["other"], memberCount: 1 }));
+    await assertFails(updateDoc(doc(coach(), "classes/c1"), { memberIds: ["other", "player"], memberCount: 2 }));
+    await assertSucceeds(updateDoc(doc(coach(), "classes/c1"), { memberIds: [], memberCount: 0 }));
+  });
+  describe("the losing team confirms", () => {
+    const zero = { players: 0, matches: 0, wins: 0, losses: 0, points: 0, goalsFor: 0, goalsAgainst: 0, rankingScore: 30, tournamentsWon: 0 };
+    const first = { ...zero, matches: 1, wins: 1, points: 3, goalsFor: 2, goalsAgainst: 1, rankingScore: 33 };
+    const second = { ...zero, matches: 1, losses: 1, goalsFor: 1, goalsAgainst: 2 };
+    const finish = ["matches/m", { status: "completed", statsApplied: true }, "update"];
+    const side = (id, stats, points, more = {}) => [`teams/${id}`, { stats, statsByCompetition: { friendlies: { points }, ...more }, lastStatsMatchId: "m" }, "update"];
+    beforeEach(async () => {
+      await seed("teams/t1", team({ stats: zero }));
+      await seed("teams/t2", team({ id: "t2", ownerId: "other", adminIds: ["other"], memberIds: ["other"], stats: zero }));
+      await seed("matches/m", { createdBy: "other", participantUserIds: ["coach", "other"], participantTeamIds: ["t1", "t2"], homeTeamId: "t1", awayTeamId: "t2", status: "result_pending", result: { homeScore: 2, awayScore: 1 }, resultSubmittedBy: "coach", resultSubmittedByTeamId: "t1", resultConfirmationTeamId: "t2" });
+    });
+    test("honestly: both teams move", async () => {
+      await assertSucceeds(all(other(), [side("t1", first, 3), side("t2", second, 0), finish]));
+    });
+    test("but cannot leave the winner without points", async () => {
+      await assertFails(all(other(), [finish]));
+      await assertFails(all(other(), [side("t2", second, 0), finish]));
+    });
+    test("or wipe the winner's ranking or another league's table", async () => {
+      await assertFails(all(other(), [side("t1", { ...first, rankingScore: 0 }, 3), side("t2", second, 0), finish]));
+      await assertFails(all(other(), [side("t1", first, 0), side("t2", second, 0), finish]));
+      await assertFails(all(other(), [side("t1", first, 3, { competition_l9: { points: 0 } }), side("t2", second, 0), finish]));
+    });
   });
 });
