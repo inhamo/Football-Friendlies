@@ -139,7 +139,7 @@ test("coaches, classes, partners, groups, places, posts, chats and reports", asy
   app.iAm("Inno"); const old = await app.ensureDirectConversation("cy9", { ownerId: "dee9", name: "Dee" }); app.iAm("");
   const titled = async (uid) => { now(uid); return (await app.loadConversations(uid)).find((item) => item.id === old.id).title; };
   assert.equal(await titled("cy9"), "Dee"); assert.equal(await titled("dee9"), "Inno");
-  await behind((db) => setDoc(doc(db, "conversations", old.id), { names: {} }, { merge: true }).then(() => {})); await behind(async (db) => { const { names, ...rest } = (await getDoc(doc(db, "conversations", old.id))).data(); await setDoc(doc(db, "conversations", old.id), rest); });
+  await behind((db) => setDoc(doc(db, "conversations", old.id), { title: "Dee" }, { merge: true }));
   app.iAm("Dee"); assert.equal(await titled("dee9"), "Private chat");
   app.iAm("Inno"); now("cy9"); await app.sendConversationMessage(old.id, "cy9", "Hello");
   app.iAm("Dee"); assert.equal(await titled("dee9"), "Inno"); app.iAm("");

@@ -69,15 +69,27 @@ const records = (snapshot) =>
 // A private chat is named after the other person, on both phones.
 let myName = "";
 export const iAm = (name) => { myName = String(name || "").trim().slice(0, 40); };
+// Both names live in the title, one per line, in the order of participantIds:
+// the security rules have no room for another field.
+const pairNames = (chat) => (String(chat.title || "").includes("\n") ? String(chat.title).split("\n") : null);
 export function chatFor(uid, chat) {
   if (chat?.scope !== "direct") return chat;
-  const other = (chat.participantIds || []).find((id) => id !== uid);
-  const mine = [myName, firebaseAuth?.currentUser?.displayName, chat.names?.[uid]].filter(Boolean);
-  return { ...chat, title: chat.names?.[other] || (chat.title && !mine.includes(chat.title) ? chat.title : "Private chat") };
+  const other = (chat.participantIds || [])[0] === uid ? 1 : 0;
+  const names = pairNames(chat);
+  const mine = [myName, firebaseAuth?.currentUser?.displayName].filter(Boolean);
+  const title = names ? names[other] : mine.includes(chat.title) ? "" : chat.title;
+  return { ...chat, title: title || "Private chat" };
 }
+const oneLine = (name) => String(name || "").replace(/\s+/g, " ").trim().slice(0, 40);
 async function keepMyName(reference, chat, uid, name) {
-  if (chat.scope !== "direct" || !name || chat.names?.[uid] === name) return;
-  await updateDoc(reference, { [`names.${uid}`]: String(name).slice(0, 40) }).catch((error) => console.warn("name not kept", error?.message));
+  const clean = oneLine(name);
+  if (chat.scope !== "direct" || !clean) return;
+  const me = (chat.participantIds || [])[0] === uid ? 0 : 1;
+  const names = pairNames(chat) || ["", ""];
+  if (names[me] === clean) return;
+  if (!pairNames(chat) && chat.title !== clean) names[1 - me] = oneLine(chat.title);
+  names[me] = clean;
+  await updateDoc(reference, { title: names.join("\n") }).catch((error) => console.warn("name not kept", error?.message));
 }
 const unique = (values) => [...new Set(values.filter(Boolean))];
 const footballCategory = (record = {}) =>
@@ -1627,11 +1639,7 @@ export async function ensureDirectConversation(actorId, target, actorName = "") 
     reference,
     {
       scope: "direct",
-      title: target.name || target.organization || "Private conversation",
-      names: {
-        ...(target.name ? { [target.ownerId]: String(target.name).slice(0, 40) } : {}),
-        ...(actorName || myName ? { [actorId]: String(actorName || myName).slice(0, 40) } : {}),
-      },
+      title: conversationPair.map((uid) => oneLine(uid === actorId ? actorName || myName : target.name || target.organization)).join("\n"),
       participantIds,
       youthParticipantIds: youth ? [target.ownerId] : [],
       guardianIncluded: !youth || Boolean(guardianId),
