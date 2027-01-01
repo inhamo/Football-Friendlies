@@ -5002,7 +5002,7 @@ function SquadList({ team, members = [], joinRequests = [], publicProfiles = [],
     String(a.name || "").localeCompare(String(b.name || "")),
   );
   const invite = () => {
-    const text = `Join ${team?.name || "our team"} on Grassroots: open the app, go to Teams, search "${team?.name || ""}" and tap Join.`;
+    const text = `Join ${team?.name || "our team"} on Grassroots. Open https://alone-grassroots.pages.dev, go to Teams, search "${team?.name || ""}" and tap Join. It is free.`;
     Linking.openURL(`https://wa.me/?text=${encodeURIComponent(text)}`).catch(
       () => {},
     );
@@ -22558,6 +22558,7 @@ function MyHome({ best, team, teamPlace, teamMatch, action, quick = [], meets, p
         {me?.guest ? null : <StreakRow sport={info.key} />}
         <QuickRow items={[...quick, ["add-circle-outline", countsWins(info.key) ? "Add a result" : `Add a ${sessionWord(info.key, 1)}`, () => add()], ["location-outline", info.kind === "partner" ? "Courts" : "Places", openPlaces]].slice(0, 4)} />
         <NextUp sport={info.key} teamMatch={teamMatch} meets={meets} post={post} onAdd={add} />
+        <InviteFriend style={{ marginTop: 20 }} />
         <PicturesStrip />
         {children}
         {me?.guest ? (
@@ -22576,6 +22577,21 @@ function MyHome({ best, team, teamPlace, teamMatch, action, quick = [], meets, p
 
 // Written in two halves so robots that collect addresses do not find it.
 const HELP_AT = ["nhamo.innotaku", "gmail.com"].join("@");
+
+// Bring a friend to Grassroots. No team or game needed: WhatsApp opens with the words ready and the person picks who gets it.
+const INVITE_WORDS = "I am on Grassroots. It helps you find a game near you: football, netball, tennis, running and more. It is free and there is nothing to download. Open this and join me: https://alone-grassroots.pages.dev";
+function InviteFriend({ style }) {
+  return (
+    <Pressable onPress={() => Linking.openURL(`https://wa.me/?text=${encodeURIComponent(INVITE_WORDS)}`).catch(() => {})} style={[my.list, my.person, { minHeight: 60 }, style]} accessibilityRole="button" accessibilityLabel="Invite a friend on WhatsApp">
+      <Ionicons name="logo-whatsapp" size={26} color={C.green} />
+      <View style={{ flex: 1 }}>
+        <AppText style={my.rowTitle}>Invite a friend</AppText>
+        <AppText style={my.rowSub}>Send the link on WhatsApp</AppText>
+      </View>
+      <Ionicons name="chevron-forward" size={20} color={C.muted} />
+    </Pressable>
+  );
+}
 
 // The top of the Me tab: you, your sports, your games.
 function MeTop() {
@@ -22633,6 +22649,7 @@ function MeTop() {
           <View><AlertRow /><RemindRow />{me?.minor ? null : <OnlineSwitch />}<GenderRow /></View>
         </View>
       )}
+      <InviteFriend style={{ marginTop: 24 }} />
       <Pressable onPress={() => Linking.openURL(`mailto:${HELP_AT}?subject=Grassroots%20help`).catch(() => {})} style={[my.list, my.person, { marginTop: 12, minHeight: 60 }]} accessibilityRole="button">
         <Ionicons name="help-buoy-outline" size={24} color={C.redDark} />
         <AppText style={[my.rowTitle, { flex: 1 }]}>Contact Grassroots</AppText>
