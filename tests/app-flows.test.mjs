@@ -134,6 +134,15 @@ test("coaches, classes, partners, groups, places, posts, chats and reports", asy
   await app.confirmCommunityGround(ground.id, "bob"); await app.respondToOpportunity(post, "bob", "Player", "Is it free?"); await app.respondToOpportunity(post, "bob", "Player", "Hello?"); await app.reportOpportunity(post, "bob", "Spam");
   const chat = await app.ensureDirectConversation("bob", { ownerId: "ann", name: "Ann" }); await app.sendConversationMessage(chat.id, "bob", "Saturday?");
   now("ann"); await app.ensureDirectConversation("ann", { ownerId: "bob", name: "Bob" }); await app.sendConversationMessage(chat.id, "ann", "Yes");
+  // each person sees the other's name, also in a chat made before names were kept
+  now("cy9"); await joins("cy9"); await joins("dee9");
+  app.iAm("Inno"); const old = await app.ensureDirectConversation("cy9", { ownerId: "dee9", name: "Dee" }); app.iAm("");
+  const titled = async (uid) => { now(uid); return (await app.loadConversations(uid)).find((item) => item.id === old.id).title; };
+  assert.equal(await titled("cy9"), "Dee"); assert.equal(await titled("dee9"), "Inno");
+  await behind((db) => setDoc(doc(db, "conversations", old.id), { names: {} }, { merge: true }).then(() => {})); await behind(async (db) => { const { names, ...rest } = (await getDoc(doc(db, "conversations", old.id))).data(); await setDoc(doc(db, "conversations", old.id), rest); });
+  app.iAm("Dee"); assert.equal(await titled("dee9"), "Private chat");
+  app.iAm("Inno"); now("cy9"); await app.sendConversationMessage(old.id, "cy9", "Hello");
+  app.iAm("Dee"); assert.equal(await titled("dee9"), "Inno"); app.iAm("");
   await app.setConversationControl(chat.id, "ann", "mute", true); await app.setConversationControl(chat.id, "ann", "block", true); await app.setConversationControl(chat.id, "ann", "block", false);
   await app.reportConversation(chat.id, "ann", "Rude"); await app.reportPerson("ann", { uid: "bob", name: "Bob" }, "x"); await app.createSafeguardingReport("ann", null, { category: "x", urgency: "Soon", details: "y" });
   await app.updateClassStatus(lesson.id, "closed"); await app.updateOpportunityStatus(post.id, "closed");

@@ -66,6 +66,15 @@ const requireFirebase = () => {
 };
 const records = (snapshot) =>
   snapshot.docs.map((item) => ({ ...item.data(), id: item.id }));
+// A private chat is named after the other person, on both phones.
+let myName = "";
+export const iAm = (name) => { myName = String(name || "").trim().slice(0, 40); };
+export function chatFor(uid, chat) {
+  if (chat?.scope !== "direct") return chat;
+  const other = (chat.participantIds || []).find((id) => id !== uid);
+  const mine = [myName, firebaseAuth?.currentUser?.displayName, chat.names?.[uid]].filter(Boolean);
+  return { ...chat, title: chat.names?.[other] || (chat.title && !mine.includes(chat.title) ? chat.title : "Private chat") };
+}
 const unique = (values) => [...new Set(values.filter(Boolean))];
 const footballCategory = (record = {}) =>
   record.teamCategory || record.competitionCategory || "Mixed/Open";
@@ -1583,7 +1592,7 @@ export async function ensurePlayerConversation(team, profile) {
   return { id, scope: "player", participantIds };
 }
 
-export async function ensureDirectConversation(actorId, target) {
+export async function ensureDirectConversation(actorId, target, actorName = "") {
   requireFirebase();
   if (!actorId || !target?.ownerId)
     throw new Error("Choose someone to contact.");
@@ -1607,6 +1616,10 @@ export async function ensureDirectConversation(actorId, target) {
     {
       scope: "direct",
       title: target.name || target.organization || "Private conversation",
+      names: {
+        ...(target.name ? { [target.ownerId]: String(target.name).slice(0, 40) } : {}),
+        ...(actorName || myName ? { [actorId]: String(actorName || myName).slice(0, 40) } : {}),
+      },
       participantIds,
       youthParticipantIds: youth ? [target.ownerId] : [],
       guardianIncluded: !youth || Boolean(guardianId),
@@ -1629,7 +1642,7 @@ export async function loadConversations(uid) {
         where("participantIds", "array-contains", uid),
       ),
     ),
-  );
+  ).map((chat) => chatFor(uid, chat));
 }
 
 export function subscribeConversations(uid, onChange, onError = () => {}) {
@@ -1639,7 +1652,7 @@ export function subscribeConversations(uid, onChange, onError = () => {}) {
       collection(firestore, COLLECTIONS.conversations),
       where("participantIds", "array-contains", uid),
     ),
-    (snapshot) => onChange(records(snapshot)),
+    (snapshot) => onChange(records(snapshot).map((chat) => chatFor(uid, chat))),
     onError,
   );
 }
@@ -1699,6 +1712,7 @@ export const sendConversationMessage = once(async function sendConversationMessa
     lastMessageSenderId: senderId,
     lastMessageAt: serverTimestamp(),
     readBy: [senderId],
+    ...(conversation.scope === "direct" && myName ? { [`names.${senderId}`]: myName } : {}),
     updatedAt: serverTimestamp(),
   });
   await batch.commit();

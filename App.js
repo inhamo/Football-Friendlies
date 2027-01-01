@@ -103,6 +103,7 @@ import {
 } from "./services/database";
 import { firebaseConfigured } from "./services/firebaseClient";
 import {
+  iAm,
   addExistingPlayerToTeam,
   acceptTeamChallenge,
   approveRefereeForMatch,
@@ -10343,7 +10344,7 @@ function MoreDetail({
     Web: "Share your team, fixtures and results beyond the app.",
     Settings: "Control your team account, alerts and match preferences.",
     Notifications:
-      "Requests and updates from teams, players and football partners.",
+      "Requests and updates from teams, players and partners.",
   };
   if (section === "Stats")
     return (
@@ -10730,6 +10731,7 @@ function MoreDetail({
                       ? "Private team room"
                       : item.scope === "player"
                         ? "Private coach and player conversation"
+                        : item.scope === "direct" ? "Say hello"
                         : "Game logistics · coaches and captains")}
                 </AppText>
               </View>
@@ -15718,7 +15720,7 @@ function RoleWorkspace({
                     (conversation.scope === "player"
                       ? "Private player and coach chat"
                       : conversation.scope === "direct"
-                        ? "Private football conversation"
+                        ? "Say hello"
                         : "Team chat")}
                 </AppText>
               </View>
@@ -17450,7 +17452,7 @@ function App() {
   );
   const startDirectChat = async (profile) => {
     if (isMinor) throw new Error(ASK_PARENT);
-    await ensureDirectConversation(currentUid, profile);
+    await ensureDirectConversation(currentUid, profile, me.nick);
     setConversations(await loadConversations(currentUid, activeTeam?.id));
     setTab(userRole === "Coach" ? "Home" : "Chat");
     return profile;
@@ -18269,6 +18271,7 @@ function App() {
     plan: planGame,
     unplan: (id) => editJournal((now) => ({ next: now.next.filter((item) => item.id !== id), gone: [...now.gone, id].slice(-300) })),
   };
+  iAm(me.nick); // so the people you write to see your name
   // People the app already shows somewhere. Children are never listed.
   const newChats = conversations.filter((item) => !item.archived && conversationIsUnread(item, currentUid)).length;
   const facesFound = new Map();
