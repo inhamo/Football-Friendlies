@@ -12,6 +12,7 @@ import {
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut as firebaseSignOut,
+  updatePassword,
   updateProfile,
 } from "firebase/auth";
 import {
@@ -529,3 +530,23 @@ export async function renewAgreement() {
   if (!user) throw new Error("Sign in first.");
   await inTime(setDoc(doc(firestore, "users", user.uid), { agreed: { version: TERMS_VERSION, at: serverTimestamp() }, updatedAt: serverTimestamp() }, { merge: true }), 12000);
 }
+
+// A new password, for somebody already signed in who knows the old one.
+export async function changePassword(before, after) {
+  const user = firebaseAuth?.currentUser;
+  if (!user) throw new Error("Sign in first.");
+  if (String(after).length < 8) throw new Error("Use at least 8 characters.");
+  if (before === after) throw new Error("That is the same password. Choose a new one.");
+  if (await stolenPassword(after)) throw new Error("That password was stolen from another website, so people can guess it. Choose a different one.");
+  await proveItIsMe({ password: before });
+  try {
+    await updatePassword(user, after);
+  } catch (error) {
+    throw new Error(readableAuthError(error));
+  }
+}
+// The phone number or email this person signs in with.
+export const signInName = () => {
+  const email = firebaseAuth?.currentUser?.email || "";
+  return phoneNumberFromAuthEmail(email) || email;
+};

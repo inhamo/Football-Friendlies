@@ -82,10 +82,12 @@ import {
 } from "./services/locationData";
 import {
   addAccountRole,
+  changePassword,
   createAccount,
   deleteAccount,
   proveItIsMe,
   saveGender,
+  signInName,
   signInWays,
   saveAgreement,
   sendPasswordLink,
@@ -12962,7 +12964,7 @@ function More({
   onStartDirectChat,
   onOpenPublicRoute,
 }) {
-  const { go } = useContext(SportContext);
+  const { go, me: explorer } = useContext(SportContext);
   const [langOpen, setLangOpen] = useState(false);
   const [section, setSection] = useState(null);
   useEffect(() => {
@@ -13118,7 +13120,7 @@ function More({
       <RoleBarSection />
       <LanguageSheet visible={langOpen} close={() => setLangOpen(false)} />
       <View style={s.communityListSection}>
-        {items.map((item) => (
+        {items.filter((item) => explorer?.guest || !["Language and text size", "Terms & Conditions", "Privacy Policy"].includes(item[1])).map((item) => (
           <Pressable
             key={item[1]}
             onPress={() =>
@@ -13144,21 +13146,7 @@ function More({
             <Ionicons name="chevron-forward" color={C.muted} />
           </Pressable>
         ))}
-        <Pressable
-          onPress={onSignOut}
-          style={s.moreSignOut}
-          accessibilityRole="button"
-          accessibilityLabel="Sign out of Grassroots"
-        >
-          <Ionicons name="log-out-outline" size={20} color={C.danger} />
-          <View style={{ flex: 1 }}>
-            <AppText style={s.moreSignOutTitle}>Sign out</AppText>
-            <AppText style={s.moreSignOutCopy}>
-              Return to the sign-in screen
-            </AppText>
-          </View>
-        </Pressable>
-        <DeleteAccountAction />
+        {explorer?.guest ? <SignOutAction onSignOut={onSignOut} /> : null}
       </View>
     </ScrollView>
   );
@@ -15962,6 +15950,7 @@ function RoleWorkspace({
               />
             </>
           ) : null}
+          {explore.me?.guest ? <>
           <RoleAction
             icon="language-outline"
             title="Language and text size"
@@ -15985,6 +15974,7 @@ function RoleWorkspace({
             label="OPEN"
           />
           <SignOutAction onSignOut={onSignOut} />
+          </> : null}
           </View>
         </ScrollView>
       </View>
@@ -16783,8 +16773,14 @@ function App() {
   const alertKind = activeSport ? sportInfo(activeSport).kind : "";
   const loadMates = useCallback(async () => {
     if (!alertUid) return setMatesData(null);
+    AsyncStorage.getItem("grassroots.mine").then((kept) => {
+      const mine = kept && JSON.parse(kept);
+      if (mine?.uid === alertUid) setMatesData((now) => (now?.uid === alertUid ? now : mine));
+    }).catch(() => {});
     const said = await askMatch("", { do: "mine" }).catch(() => null);
-    if (Array.isArray(said?.items)) setMatesData({ ...said, uid: alertUid });
+    if (!Array.isArray(said?.items)) return;
+    setMatesData({ ...said, uid: alertUid });
+    AsyncStorage.setItem("grassroots.mine", JSON.stringify({ ...said, uid: alertUid })).catch(() => {});
   }, [alertUid]);
   useEffect(() => {
     loadMates();
@@ -17105,6 +17101,7 @@ function App() {
   };
   const signOut = async () => {
     await clearSession();
+    AsyncStorage.removeItem("grassroots.mine").catch(() => {});
     setCloudHydratedUid(null);
     setAuthSession(null);
     setUserRole(null);
@@ -18253,6 +18250,8 @@ function App() {
       setAuthSession((current) => (current?.type === "account" ? { ...current, user: { ...current.user, gender } } : current));
     },
     join: () => setAuthOpen(true),
+    leave: confirmSignOut,
+    read: openPublicRoute,
     journal: shownJournal,
     practice: journal.games.filter((game) => !alone(game)),
     setAbout: (sport, about) => editJournal((now) => ({ about: { ...(now.about || {}), [sport]: about } })),
@@ -22608,11 +22607,107 @@ function InviteFriend({ style }) {
   );
 }
 
+// Everything about your account, on one page.
+function AccountRow({ icon, title, value, onPress, line, danger }) {
+  const Box = onPress ? Pressable : View;
+  return (
+    <Box {...(onPress ? { onPress, accessibilityRole: "button", accessibilityLabel: value ? `${title}, ${value}` : title } : {})} style={[my.person, { minHeight: 60 }, line && my.personLine]}>
+      <Ionicons name={icon} size={24} color={danger ? C.danger : C.redDark} />
+      <AppText style={[my.rowTitle, { flexShrink: 0 }, danger && { color: C.danger }]}>{title}</AppText>
+      <AppText style={[my.rowSub, { flex: 1, textAlign: "right", marginTop: 0 }]} numberOfLines={1}>{value || ""}</AppText>
+      {onPress ? <Ionicons name="chevron-forward" size={20} color={C.muted} /> : null}
+    </Box>
+  );
+}
+function AccountPage({ close }) {
+  useBackLayer(close);
+  const { me, mates } = useContext(SportContext);
+  const onDelete = useContext(DeleteAccountContext);
+  const [sheet, setSheet] = useState("");
+  const shut = () => setSheet("");
+  const ways = signInWays();
+  const leave = (next) => { close(); setTimeout(next, 350); };
+  return (
+    <Modal visible animationType="slide" onRequestClose={close}>
+      <SafeAreaView style={[s.safe, { backgroundColor: C.cream }]}>
+        <View style={ex.countryTop}>
+          <Pressable onPress={close} style={ex.linkBtn} accessibilityRole="button" accessibilityLabel="Back"><Ionicons name="arrow-back" size={25} color={C.ink} /></Pressable>
+          <AppText style={[ex.sheetTitle, { flex: 1 }]}>Account</AppText>
+        </View>
+        <ScrollView contentContainerStyle={{ paddingBottom: 48 }} showsVerticalScrollIndicator={false}>
+          <View style={my.page}>
+            <AppText style={[my.title, { marginTop: 8, marginBottom: 10 }]}>You</AppText>
+            <View style={my.list}>
+              <AccountRow icon="person-outline" title="Name" value={me?.nick || "Add"} onPress={() => setSheet("name")} />
+              <AccountRow line icon="at-outline" title="Username" value={mates?.handle ? `@${mates.handle}` : mates?.ready ? "Choose" : ""} onPress={mates?.ready ? () => setSheet("handle") : undefined} />
+            </View>
+            <AppText style={[my.title, { marginTop: 26, marginBottom: 10 }]}>Signing in</AppText>
+            <View style={my.list}>
+              <AccountRow icon="key-outline" title={ways.includes("password") ? "You use" : ways.includes("google.com") ? "Google" : "Apple"} value={signInName()} />
+              {ways.includes("password") ? <AccountRow line icon="lock-closed-outline" title="Password" value="Change" onPress={() => setSheet("password")} /> : null}
+            </View>
+            <AppText style={[my.title, { marginTop: 26 }]}>Alerts and privacy</AppText>
+            <View><AlertRow /><RemindRow />{me?.minor ? null : <OnlineSwitch />}<GenderRow /></View>
+            <AppText style={[my.title, { marginTop: 26, marginBottom: 10 }]}>More</AppText>
+            <View style={my.list}>
+              <AccountRow icon="language-outline" title="Language and text size" onPress={() => setSheet("language")} />
+              <AccountRow line icon="document-text-outline" title="Terms" onPress={() => leave(() => me.read("terms"))} />
+              <AccountRow line icon="shield-checkmark-outline" title="Privacy" onPress={() => leave(() => me.read("privacy"))} />
+            </View>
+            <View style={[my.list, { marginTop: 26 }]}>
+              <AccountRow icon="log-out-outline" title="Sign out" onPress={me.leave} />
+              {onDelete ? <AccountRow line danger icon="trash-outline" title="Delete my account" onPress={() => leave(onDelete)} /> : null}
+            </View>
+          </View>
+        </ScrollView>
+        <NameSheet key={`name-${sheet}`} open={sheet === "name"} close={shut} />
+        {sheet === "handle" ? <HandleSheet close={shut} /> : null}
+        {sheet === "password" ? <PasswordSheet close={shut} /> : null}
+        <LanguageSheet visible={sheet === "language"} close={shut} />
+      </SafeAreaView>
+    </Modal>
+  );
+}
+function PasswordSheet({ close }) {
+  const [before, setBefore] = useState("");
+  const [after, setAfter] = useState("");
+  const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const save = async () => {
+    if (busy) return;
+    if (!before) return setProblem("Write the password you use now.");
+    if (after.length < 8) return setProblem("The new password needs at least 8 characters.");
+    setBusy(true);
+    setProblem("");
+    try {
+      await changePassword(before, after);
+      toast("Your password is changed.");
+      close();
+    } catch (error) {
+      setProblem(plainError(error) || "That did not work. Check your internet and try again.");
+      setBusy(false);
+    }
+  };
+  const field = { style: my.input, placeholderTextColor: C.muted, secureTextEntry: !show, autoCapitalize: "none", autoCorrect: false };
+  return (
+    <BottomSheet open close={() => (busy ? null : close())}>
+      <AppText style={my.sheetTitle}>Change your password</AppText>
+      <TextInput {...field} value={before} onChangeText={(text) => { setBefore(text); setProblem(""); }} placeholder="Password you use now" autoComplete="current-password" textContentType="password" accessibilityLabel="Password you use now" />
+      <TextInput {...field} value={after} onChangeText={(text) => { setAfter(text); setProblem(""); }} onSubmitEditing={save} placeholder="New password, at least 8" autoComplete="new-password" textContentType="newPassword" accessibilityLabel="New password" />
+      <Pressable onPress={() => setShow(!show)} style={my.edit} accessibilityRole="button"><AppText style={ex.linkText}>{show ? "Hide passwords" : "Show passwords"}</AppText></Pressable>
+      <AppText style={my.rowSub}>Never use your bank or mobile money PIN.</AppText>
+      {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
+      <MotionPressable style={[my.gold, busy && s.buttonDisabled]} disabled={busy} onPress={save} accessibilityRole="button">{busy ? <ActivityIndicator color={C.redDark} /> : null}<AppText style={my.goldText}>Save</AppText></MotionPressable>
+    </BottomSheet>
+  );
+}
+
 // The top of the Me tab: you, your sports, your games.
 function MeTop() {
   const { sport, me, pickSport, mates, openSport } = useContext(SportContext);
   const [naming, setNaming] = useState(false);
-  const [handling, setHandling] = useState(false);
+  const [account, setAccount] = useState(false);
   const [adding, setAdding] = useState(false);
   const info = sportInfo(sport || DEFAULT_SPORT);
   const record = recordFor(me?.journal, info.key);
@@ -22625,10 +22720,16 @@ function MeTop() {
         <Avatar name={me?.nick} size={76} color={sportColor(info.key)} onPress={() => setNaming(true)} />
         <View style={{ flex: 1 }}>
           <AppText style={my.meName} numberOfLines={2} maxSize={32}>{me?.nick || "Your name"}</AppText>
-          <Pressable onPress={() => setNaming(true)} style={my.edit} accessibilityRole="button"><AppText style={ex.linkText}>{me?.nick ? "Change name" : "Add your name"}</AppText></Pressable>
-          {me?.guest || !mates?.ready ? null : <Pressable onPress={() => setHandling(true)} style={my.edit} accessibilityRole="button"><AppText style={ex.linkText}>{mates.handle ? `@${mates.handle}` : "Choose a username"}</AppText></Pressable>}
+          {me?.guest ? <AppText style={my.rowSub}>Visitor</AppText> : <AppText style={my.rowSub} numberOfLines={1}>{mates?.handle ? `@${mates.handle}` : " "}</AppText>}
         </View>
       </View>
+      {me?.guest ? null : (
+        <Pressable onPress={() => setAccount(true)} style={[my.list, my.person, { minHeight: 60, marginBottom: 2 }]} accessibilityRole="button" accessibilityLabel="Account">
+          <Ionicons name="person-circle-outline" size={26} color={C.redDark} />
+          <View style={{ flex: 1 }}><AppText style={my.rowTitle}>Account</AppText><AppText style={my.rowSub} numberOfLines={1}>Name, password, alerts, sign out</AppText></View>
+          <Ionicons name="chevron-forward" size={20} color={C.muted} />
+        </Pressable>
+      )}
       {me?.guest ? (
         <MotionPressable style={my.gold} onPress={me.join} accessibilityRole="button">
           <Ionicons name="person-add" size={20} color={C.redDark} />
@@ -22658,19 +22759,13 @@ function MeTop() {
         {!shown.length ? <AppText style={[my.rowSub, { padding: 18 }]}>Nothing here yet. Your games, badges and streaks live here.</AppText> : null}
         <View style={[my.person, { minHeight: 52 }, my.personLine]}><AppText style={[ex.linkText, { flex: 1 }]}>See everything</AppText><Ionicons name="chevron-forward" size={20} color={C.red} /></View>
       </Pressable>
-      {me?.guest ? null : (
-        <View style={{ gap: 12, marginTop: 24 }}>
-          <AppText style={my.title}>My settings</AppText>
-          <View><AlertRow /><RemindRow />{me?.minor ? null : <OnlineSwitch />}<GenderRow /></View>
-        </View>
-      )}
       <InviteFriend style={{ marginTop: 24 }} />
       <Pressable onPress={() => Linking.openURL(`mailto:${HELP_AT}?subject=Grassroots%20help`).catch(() => {})} style={[my.list, my.person, { marginTop: 12, minHeight: 60 }]} accessibilityRole="button">
         <Ionicons name="help-buoy-outline" size={24} color={C.redDark} />
         <AppText style={[my.rowTitle, { flex: 1 }]}>Contact Grassroots</AppText>
         <Ionicons name="chevron-forward" size={20} color={C.muted} />
       </Pressable>
-      {handling ? <HandleSheet close={() => setHandling(false)} /> : null}
+      {account ? <AccountPage close={() => setAccount(false)} /> : null}
       <NameSheet key={`name-${naming}`} open={naming} close={() => setNaming(false)} />
       <AddGameSheet open={adding} close={() => setAdding(false)} />
     </View>

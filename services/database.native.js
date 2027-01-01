@@ -6,6 +6,8 @@ export {
   proveItIsMe,
   saveGender,
   signInWays,
+  signInName,
+  changePassword,
   getCurrentSession,
   initializeDatabase,
   removeAccountRole,
