@@ -2,7 +2,7 @@
 // database. Only the sport, time, place and number of players are in it.
 import { SPORT_KEYS } from "./sports";
 
-const SITE = "https://alone-grassroots.pages.dev";
+const SITE = "https://alonegrassroots.com";
 const text = (value, max) => String(value || "").replace(/[\u0000-\u001f~]/g, " ").trim().slice(0, max);
 
 export function gameLink(game, origin = SITE) {

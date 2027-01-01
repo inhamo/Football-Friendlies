@@ -3,7 +3,7 @@
 import { Platform } from "react-native";
 import { firebaseAuth } from "./firebaseClient";
 
-const BASE = Platform.OS === "web" ? "" : "https://alone-grassroots.pages.dev";
+const BASE = Platform.OS === "web" ? "" : "https://alonegrassroots.com";
 
 async function call(path, { method = "POST", headers = {}, body } = {}) {
   const user = firebaseAuth?.currentUser;

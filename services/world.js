@@ -87,7 +87,7 @@ const nominatim = (path, params) => {
         .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
         .join("&");
       const response = await fetch(`https://nominatim.openstreetmap.org/${path}?${search}`, {
-        headers: Platform.OS === "web" ? undefined : { "User-Agent": "Grassroots/1.0 (https://alone-grassroots.pages.dev)" },
+        headers: Platform.OS === "web" ? undefined : { "User-Agent": "Grassroots/1.0 (https://alonegrassroots.com)" },
         signal: controller?.signal,
       });
       if (!response.ok) throw new Error("Place search is not available");

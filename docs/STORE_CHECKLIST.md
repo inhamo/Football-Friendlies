@@ -1,10 +1,10 @@
 # Getting into Google Play and the App Store
 
 ## Links to paste
-- Privacy: https://alone-grassroots.pages.dev/privacy
-- Terms: https://alone-grassroots.pages.dev/terms
-- Delete account: https://alone-grassroots.pages.dev/delete-account
-- Child safety standards: https://alone-grassroots.pages.dev/child-safety
+- Privacy: https://alonegrassroots.com/privacy
+- Terms: https://alonegrassroots.com/terms
+- Delete account: https://alonegrassroots.com/delete-account
+- Child safety standards: https://alonegrassroots.com/child-safety
 
 ## Answers that must be true
 - People can write to each other, share pictures and see roughly how near others are: say YES to user content, messaging and shared location.

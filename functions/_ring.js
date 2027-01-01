@@ -1,7 +1,7 @@
 // Making a phone ring. Shared by functions/api/push.js and functions/api/match.js.
 import { buildPushPayload } from "@block65/webcrypto-web-push";
 
-const SITE = "https://alone-grassroots.pages.dev";
+const SITE = "https://alonegrassroots.com";
 // ---- our own sending key: made once, kept only in this database
 export async function keys(db) {
   const read = () => db.prepare("SELECT v FROM settings WHERE k = 'vapid'").first("v");

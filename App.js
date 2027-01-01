@@ -5002,7 +5002,7 @@ function SquadList({ team, members = [], joinRequests = [], publicProfiles = [],
     String(a.name || "").localeCompare(String(b.name || "")),
   );
   const invite = () => {
-    const text = `Join ${team?.name || "our team"} on Grassroots. Open https://alone-grassroots.pages.dev, go to Teams, search "${team?.name || ""}" and tap Join. It is free.`;
+    const text = `Join ${team?.name || "our team"} on Grassroots. Open https://alonegrassroots.com, go to Teams, search "${team?.name || ""}" and tap Join. It is free.`;
     Linking.openURL(`https://wa.me/?text=${encodeURIComponent(text)}`).catch(
       () => {},
     );
@@ -18795,7 +18795,7 @@ function shareClassOnWhatsApp(item) {
     `📅 ${(item.days || []).join(", ")}${item.time ? ` · ${item.time}` : ""}`,
     `📍 ${item.place}${item.area ? `, ${item.area}` : ""}`,
     item.price ? `💵 ${item.price}` : null,
-    `Join free on Grassroots: https://alone-grassroots.pages.dev`,
+    `Join free on Grassroots: https://alonegrassroots.com`,
   ].filter(Boolean);
   Linking.openURL(`https://wa.me/?text=${encodeURIComponent(lines.join("\n"))}`).catch(() => {});
 }
@@ -19123,7 +19123,7 @@ function PartnerCard({ post, mine, guest, onNeedAccount, onMessage, onEdit }) {
       `Level: ${levelWord(post.level, post.sport)} · ${post.format}`,
       `📅 ${(post.days || []).join(", ")}${post.time ? ` · ${post.time}` : ""}`,
       `📍 ${post.area}`,
-      "Reply on Grassroots: https://alone-grassroots.pages.dev",
+      "Reply on Grassroots: https://alonegrassroots.com",
     ];
     Linking.openURL(`https://wa.me/?text=${encodeURIComponent(lines.join("\n"))}`).catch(() => {});
   };
@@ -19282,7 +19282,7 @@ function GroupCard({ item, currentUid, guest, onNeedAccount, onSetMembership, on
       `📅 ${(item.days || []).join(", ")}${item.time ? ` · ${item.time}` : ""}`,
       `📍 ${item.place}${item.area ? `, ${item.area}` : ""}`,
       item.activity ? `🏁 ${item.activity}` : null,
-      `Join on Grassroots: https://alone-grassroots.pages.dev`,
+      `Join on Grassroots: https://alonegrassroots.com`,
     ].filter(Boolean);
     Linking.openURL(`https://wa.me/?text=${encodeURIComponent(lines.join("\n"))}`).catch(() => {});
   };
@@ -21353,7 +21353,7 @@ function GameCard({ game }) {
             <View>
               {line("alarm-outline", "Put it in my phone calendar", () => {
                 const q = { id: game.id, start: game.start, title: `${sportInfo(game.sport).label} with ${game.name}`, place: game.place, before: mates.remind || 15 };
-                return Linking.openURL(`https://alone-grassroots.pages.dev/game.ics?${Object.entries(q).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join("&")}`);
+                return Linking.openURL(`https://alonegrassroots.com/game.ics?${Object.entries(q).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join("&")}`);
               })}
               {!game.along && game.sport !== "boxing" && (game.withs || []).length < 2 ? line("person-add-outline", "Bring a friend", () => setSheet("bring")) : null}
               {line("close-circle-outline", game.along ? "I cannot play" : "Cancel the game", cancel, true)}
@@ -22594,7 +22594,7 @@ function MyHome({ best, team, teamPlace, teamMatch, action, quick = [], meets, p
 const HELP_AT = ["nhamo.innotaku", "gmail.com"].join("@");
 
 // Bring a friend to Grassroots. No team or game needed: WhatsApp opens with the words ready and the person picks who gets it.
-const INVITE_WORDS = "I am on Grassroots. It helps you find a game near you: football, netball, tennis, running and more. It is free and there is nothing to download. Open this and join me: https://alone-grassroots.pages.dev";
+const INVITE_WORDS = "I am on Grassroots. It helps you find a game near you: football, netball, tennis, running and more. It is free and there is nothing to download. Open this and join me: https://alonegrassroots.com";
 function InviteFriend({ style }) {
   return (
     <Pressable onPress={() => Linking.openURL(`https://wa.me/?text=${encodeURIComponent(INVITE_WORDS)}`).catch(() => {})} style={[my.list, my.person, { minHeight: 60 }, style]} accessibilityRole="button" accessibilityLabel="Invite a friend on WhatsApp">
