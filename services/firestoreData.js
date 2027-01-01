@@ -1,6 +1,7 @@
 import { tellPhones } from "./push";
 import { keepClean } from "./words";
 import { once } from "./once";
+import { WEIGHTS } from "./sports";
 import {
   addDoc,
   arrayRemove,
@@ -2747,10 +2748,12 @@ export const savePartnerPost = once(async function savePartnerPost(ownerId, valu
     time: cleanText(values.time, 20),
     note: cleanText(values.note, 300),
     with: ["Women", "Men", "Anyone"].includes(values.with) ? values.with : "Anyone",
+    ...(sport === "boxing" ? { weight: WEIGHTS.includes(values.weight) ? values.weight : "" } : {}),
     active: true,
     updatedAt: serverTimestamp(),
   };
   if (post.name.length < 2) throw new Error("Write your name.");
+  if (sport === "boxing" && !post.weight) throw new Error("Choose your weight.");
   if (post.area.length < 2) throw new Error("Write where you can play.");
   await setDoc(reference, post);
   return { ...post, id: reference.id };

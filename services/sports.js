@@ -3,7 +3,7 @@
 //
 // kind "team"    → teams, friendlies and leagues (the Teams and Matches tabs).
 // kind "partner" → one-on-one or doubles: find a partner at your level.
-// kind "group"   → clubs that meet up (run clubs, fitness groups).
+// kind "group"   → one-on-one too (race, spar, compete), plus clubs that meet up.
 // Every sport can have coaches and group classes.
 // Order follows how widely each sport is played in Zimbabwe: football first,
 // then the school and community sports (netball, cricket, rugby, hockey,
@@ -68,6 +68,25 @@ export const GROUP_ACTIVITY_HINT = {
 export const KIND_INFO = {
   team: { title: "Team sports", sub: "Teams play friendlies and leagues" },
   partner: { title: "Play with a partner", sub: "Singles or doubles at your level" },
-  group: { title: "Clubs and groups", sub: "Meet up and train together" },
+  group: { title: "Race, spar and train", sub: "Find a rival, or train with a group" },
 };
 export const SPORT_KEYS = SPORTS.map((sport) => sport.key);
+
+// Every sport that is not a team sport has one-on-one matches: a challenge, a
+// result both agree on, a rating and a table. This is what changes per sport.
+// score "sets"  → 6-4 6-3, or 10-9 for a boxing round
+// score "time"  → 24:10 v 25:02, the lower one wins
+// score "count" → 42 v 38, the higher one wins
+export const DUELS = {
+  tennis: { tab: "Players", people: "players", want: "I want to play tennis", go: "Play", ask: "Singles or doubles?", kinds: PARTNER_FORMATS, usual: "Either", score: "sets", unit: "Set", placeHint: "Courts or area, and town", noteHint: "For example, I have balls, need a hitting partner" },
+  athletics: { tab: "Rivals", people: "runners", want: "I want to race", go: "Race", ask: "Which race?", kinds: ["100 m", "400 m", "1 km", "5 km", "10 km", "21 km", "Any distance"], usual: "Any distance", score: "time", scoreHint: "Write times like 24:10. For a sprint, 0:12.4", placeHint: "Track, park or route, and town", noteHint: "For example, I run 5 km in about 28 minutes", care: "Run in daylight, on a track or a busy route." },
+  fitness: { tab: "Rivals", people: "people", want: "I want a challenge", go: "Compete", ask: "Which challenge?", kinds: ["Push-ups", "Squats", "Burpees", "Plank", "Any challenge"], usual: "Any challenge", score: "count", scoreHint: "How many each of you did. For a plank, count seconds.", placeHint: "Gym or park, and town", noteHint: "For example, I do 40 push-ups in a minute", care: "Warm up first. Stop if something hurts." },
+  swimming: { tab: "Rivals", people: "swimmers", want: "I want to race", go: "Race", ask: "Which race?", kinds: ["25 m", "50 m", "100 m", "200 m", "Any distance"], usual: "Any distance", score: "time", scoreHint: "Write times like 0:48.5", placeHint: "Pool, and town", noteHint: "For example, freestyle, 50 m in about 45 seconds", care: "Only in a pool with a lifeguard, never alone." },
+  boxing: { tab: "Rivals", people: "boxers", want: "I want to spar", go: "Spar", ask: "What kind?", kinds: ["Light sparring", "Body only", "Either"], usual: "Either", score: "sets", unit: "Round", scoreHint: "The coach's points for each round, like 10-9.", placeHint: "Boxing gym, and town", noteHint: "For example, 2 years training, southpaw", care: "At a boxing gym with a coach watching. Gloves, headguard and gum shield on. Stop at once if anyone is hurt or dizzy, and see a doctor.", promise: "A coach will be there, and we will both wear gloves, headguard and gum shield." },
+};
+export const oneOnOne = (sport) => Boolean(DUELS[sport]);
+export const duelOf = (sport) => DUELS[sport] || DUELS.tennis;
+export const isAnyKind = (kind) => /^(Either|Any)\b/.test(kind || "");
+// Boxers only meet their own weight or the next one.
+export const WEIGHTS = ["Under 57 kg", "57-63 kg", "63-71 kg", "71-80 kg", "80-92 kg", "Over 92 kg"];
+export const levelWord = (level, sport) => (level === "Club player" && sport !== "tennis" ? "Regular" : level);

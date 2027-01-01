@@ -62,7 +62,7 @@ import { Alert, DialogHost, toast } from "./components/Dialog";
 import { clearDraft, useDraftState, useKeptDraft } from "./services/drafts";
 import CourtArt from "./components/CourtArt";
 import { badgesFor } from "./services/badges";
-import { parseSets, winnerOf, writeSets } from "./services/setScore";
+import { readScore, writeSets } from "./services/setScore";
 import { canCall, clearCallNotice, inUse, makeLine, startRinging } from "./services/voiceCall";
 import { EMPTY_JOURNAL, canDraw, countsGoals, countsWins, mergeJournal, plansFor, recordFor, sessionWord } from "./services/journal";
 import { sportColor } from "./services/sportLooks";
@@ -202,9 +202,13 @@ import {
   isKidsClass,
   spotsLeft,
   PARTNER_LEVELS,
-  PARTNER_FORMATS,
   PARTNER_WITH,
   ownSide,
+  WEIGHTS,
+  duelOf,
+  isAnyKind,
+  levelWord,
+  oneOnOne,
   GROUP_PACES,
   GROUP_ACTIVITY_HINT,
   KIND_INFO,
@@ -402,7 +406,7 @@ function MotionPressable({ style, onPressIn, onPressOut, children, ...props }) {
   );
 }
 
-const LEGAL_EFFECTIVE_DATE = "31 December 2026";
+const LEGAL_EFFECTIVE_DATE = "1 January 2027";
 
 const TERMS_SECTIONS = [
   {
@@ -565,7 +569,7 @@ const PRIVACY_SECTIONS = [
   {
     title: "Information we collect",
     body: [
-      "Account information may include your name, phone number or email address, authentication details and selected roles. We also keep your username, your reminder setting, and your date of birth and gender (only you can see your date of birth; gender decides if you are matched with women or men and which player ranking you are listed in, so others may see it from that ranking), whether a parent or guardian said yes if you are under 18, and when you agreed to the Terms and this policy.",
+      "Account information may include your name, phone number or email address, authentication details and selected roles. We also keep your username, your reminder setting, your weight group if you box (other boxers see it), and your date of birth and gender (only you can see your date of birth; gender decides if you are matched with women or men and which player ranking you are listed in, so others may see it from that ranking), whether a parent or guardian said yes if you are under 18, and when you agreed to the Terms and this policy.",
       "Sports information may include the games and sessions you write down for yourself, which only you can see, and a team, position, age group, availability, area, venue, fixtures, results, statistics, photographs, video, referee information and profile details you choose to provide.",
       "If you use player matching, we keep who you said yes or no to, results, ratings, and what players say about each other's behaviour, paying and turning up. Your yes or no is private until both say yes. Your place is kept only to about five kilometres.",
       "Service information may include messages, reports, confirmations, device or browser information, approximate usage events and information stored on your device. Precise device location is requested only when a feature needs it and your device grants permission.",
@@ -16764,6 +16768,7 @@ function App() {
   const tabNow = useRef(tab);
   tabNow.current = tab;
   const openTab = useCallback((next, part) => {
+    if (next === "Groups") next = "Coaches"; // groups live on the Train page
     if (next === "Rankings") setRankStart(part || "Teams");
     const current = tabNow.current;
     setVisit((count) => count + 1);
@@ -17186,10 +17191,8 @@ function App() {
   );
   const facetNav = [
     ["Home", "home-outline"],
-    sportKind === "partner"
-      ? ["Partners", "people-outline", "Players"]
-      : ["Groups", "people-circle-outline"],
-    ["Coaches", "ribbon-outline"],
+    ["Partners", "people-outline", duelOf(activeSport).tab],
+    sportKind === "partner" ? ["Coaches", "ribbon-outline"] : ["Coaches", "people-circle-outline", "Train"],
     ["Chat", "chatbubbles-outline"],
     ["More", "person-outline", "Me"],
   ];
@@ -18988,12 +18991,14 @@ function PartnerForm({ sport, initial, profileName, onSave, onDelete, close }) {
   );
   const [name, setName] = useDraftState(draftKey, "name", initial?.name || profileName || "");
   const [level, setLevel] = useDraftState(draftKey, "level", initial?.level || "Beginner");
-  const [format, setFormat] = useDraftState(draftKey, "format", initial?.format || "Either");
+  const [format, setFormat] = useDraftState(draftKey, "format", initial?.format || duelOf(sport).usual);
   const [area, setArea] = useDraftState(draftKey, "area", initial?.area || "");
   const [days, setDays] = useDraftState(draftKey, "days", initial?.days || ["Sat"]);
   const [time, setTime] = useDraftState(draftKey, "time", initial?.time || "07:00");
   const [note, setNote] = useDraftState(draftKey, "note", initial?.note || "");
   const { me } = useContext(SportContext);
+  const duel = duelOf(sport);
+  const [weight, setWeight] = useDraftState(draftKey, "weight", initial?.weight || "");
   const [playWith, setPlayWith] = useDraftState(draftKey, "with", initial?.with || ownSide(me?.gender));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -19001,10 +19006,11 @@ function PartnerForm({ sport, initial, profileName, onSave, onDelete, close }) {
     setError("");
     if (name.trim().length < 2) return setError("Write your name.");
     if (area.trim().length < 2) return setError("Write where you can play.");
+    if (sport === "boxing" && !weight) return setError("Choose your weight.");
     if (!days.length) return setError("Choose at least one day.");
     setSaving(true);
     try {
-      await onSave({ sport, with: playWith, name, level, format, area, days, time, note });
+      await onSave({ sport, with: playWith, name, level, format, area, days, time, note, ...(sport === "boxing" ? { weight } : {}) });
       clearDraft(draftKey);
       close(true);
     } catch (problem) {
@@ -19020,8 +19026,8 @@ function PartnerForm({ sport, initial, profileName, onSave, onDelete, close }) {
           <Ionicons name="arrow-back" size={25} />
         </Pressable>
         <View style={{ flex: 1, marginLeft: 14 }}>
-          <AppText style={s.headerTitle}>I want to play {info.label.toLowerCase()}</AppText>
-          <AppText style={s.headerSub}>Players near you at your level will see this.</AppText>
+          <AppText style={s.headerTitle}>{duel.want}{sport === "tennis" ? "" : ` · ${info.label}`}</AppText>
+          <AppText style={s.headerSub}>People near you at your level will see this.</AppText>
         </View>
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 40 }}>
@@ -19029,20 +19035,27 @@ function PartnerForm({ sport, initial, profileName, onSave, onDelete, close }) {
           <FormLabel required>Your name</FormLabel>
           <TextInput value={name} onChangeText={setName} style={s.formInput} placeholder="Your name" placeholderTextColor={C.muted} maxLength={80} />
           <FormLabel required>Your level</FormLabel>
-          <QuickChoices options={PARTNER_LEVELS} value={level} onChange={setLevel} />
-          <FormLabel required>Singles or doubles?</FormLabel>
-          <QuickChoices options={PARTNER_FORMATS} value={format} onChange={setFormat} />
-          <FormLabel>Who do you want to play?</FormLabel>
+          <QuickChoices options={PARTNER_LEVELS.map((item) => levelWord(item, sport))} value={levelWord(level, sport)} onChange={(word) => setLevel(PARTNER_LEVELS.find((item) => levelWord(item, sport) === word))} />
+          {sport === "boxing" ? (
+            <>
+              <FormLabel required>Your weight</FormLabel>
+              <QuickChoices options={WEIGHTS} value={weight} onChange={setWeight} />
+              <AppText style={[my.rowSub, { marginTop: 8 }]}>You only meet people of your weight or the next one, and about your level.</AppText>
+            </>
+          ) : null}
+          <FormLabel required>{duel.ask}</FormLabel>
+          <QuickChoices options={duel.kinds} value={format} onChange={setFormat} />
+          <FormLabel>{sport === "tennis" ? "Who do you want to play?" : "Who do you want to meet?"}</FormLabel>
           <SideSwitch options={PARTNER_WITH} value={playWith} onChange={setPlayWith} />
           <AppText style={[my.rowSub, { marginTop: 8 }]}>{playWith === "Anyone" ? "Men and women who also chose Mixed, and players looking for you." : `You see ${playWith.toLowerCase()} only, and only ${playWith.toLowerCase()} see you.`}{me?.gender ? "" : " Say if you are male or female in Me, so others can find you."}</AppText>
-          <FormLabel required>Where can you play?</FormLabel>
-          <TextInput value={area} onChangeText={setArea} style={s.formInput} placeholder="Courts or area, and town" placeholderTextColor={C.muted} maxLength={160} />
+          <FormLabel required>{sport === "tennis" ? "Where can you play?" : "Where?"}</FormLabel>
+          <TextInput value={area} onChangeText={setArea} style={s.formInput} placeholder={duel.placeHint} placeholderTextColor={C.muted} maxLength={160} />
           <FormLabel required>Days</FormLabel>
           <DayChoices value={days} onChange={setDays} />
           <FormLabel>Time</FormLabel>
           <QuickChoices options={["06:00", "07:00", "09:00", "16:00", "17:30"]} value={time} onChange={setTime} />
           <FormLabel>Note (short)</FormLabel>
-          <TextInput value={note} onChangeText={setNote} style={s.formInput} placeholder="For example, I have balls, need a hitting partner" placeholderTextColor={C.muted} maxLength={300} />
+          <TextInput value={note} onChangeText={setNote} style={s.formInput} placeholder={duel.noteHint} placeholderTextColor={C.muted} maxLength={300} />
           {error ? <AppText style={tr.error}>{error}</AppText> : null}
           <MotionPressable onPress={save} disabled={saving} style={[s.saveLineupButton, saving && s.buttonDisabled]} accessibilityRole="button">
             {saving ? <ActivityIndicator color="white" /> : <Ionicons name="megaphone-outline" color="white" size={20} />}
@@ -19051,7 +19064,7 @@ function PartnerForm({ sport, initial, profileName, onSave, onDelete, close }) {
           {initial ? (
             <Pressable style={[tr.secondaryBtn, { marginTop: 12, justifyContent: "center" }]} onPress={async () => { await onDelete(sport); close(true); }} accessibilityRole="button">
               <Ionicons name="trash-outline" size={18} color={C.danger} />
-              <AppText style={[tr.secondaryText, { color: C.danger }]}>I found a partner, remove my post</AppText>
+              <AppText style={[tr.secondaryText, { color: C.danger }]}>Remove my post</AppText>
             </Pressable>
           ) : null}
         </View>
@@ -19082,8 +19095,8 @@ function PartnerCard({ post, mine, guest, onNeedAccount, onMessage, onEdit }) {
   const open = (mates?.items || []).find((item) => item.uid === post.ownerId && item.sport === post.sport && !item.along && ["ask", "yes"].includes(item.state));
   const share = () => {
     const lines = [
-      `${info.emoji} ${post.name} wants a ${info.label.toLowerCase()} partner`,
-      `Level: ${post.level} · ${post.format}`,
+      `${info.emoji} ${post.name} ${post.sport === "tennis" ? "wants a tennis partner" : `is looking for a ${info.label.toLowerCase()} match`}`,
+      `Level: ${levelWord(post.level, post.sport)} · ${post.format}`,
       `📅 ${(post.days || []).join(", ")}${post.time ? ` · ${post.time}` : ""}`,
       `📍 ${post.area}`,
       "Reply on Grassroots: https://alone-grassroots.pages.dev",
@@ -19096,7 +19109,7 @@ function PartnerCard({ post, mine, guest, onNeedAccount, onMessage, onEdit }) {
         <View style={tr.coachAvatar}><AppText style={tr.coachAvatarText}>{initials(post.name || "P")}</AppText><OnDot uid={mine ? "" : post.ownerId} /></View>
         <View style={{ flex: 1 }}>
           <AppText style={tr.cardTitle} numberOfLines={1}>{mine ? `${post.name} (you)` : post.name}</AppText>
-          <AppText style={tr.cardSub} numberOfLines={1}>{post.level} · {post.format}{["Women", "Men"].includes(post.with) ? ` · ${post.with} only` : ""}</AppText>
+          <AppText style={tr.cardSub} numberOfLines={1}>{levelWord(post.level, post.sport)}{post.weight ? ` · ${post.weight}` : ""} · {post.format}{["Women", "Men"].includes(post.with) ? ` · ${post.with} only` : ""}</AppText>
         </View>
         <View style={tr.levelBadge}><SportIcon sport={post.sport} size={22} /></View>
       </View>
@@ -19114,7 +19127,7 @@ function PartnerCard({ post, mine, guest, onNeedAccount, onMessage, onEdit }) {
             {open ? (
               <Pressable style={[tr.joinedBtn, { flexDirection: "row" }]} onPress={() => go("Partners")} accessibilityRole="button" accessibilityLabel={`Your game with ${post.name}`}>
                 <Ionicons name={open.state === "yes" ? "checkmark-circle" : "time-outline"} size={18} color={C.green} />
-                <AppText style={tr.joinedText}>{open.state === "yes" ? `Playing ${weekDay(open.day)}, ${open.time}` : open.mine ? "Challenged. Waiting" : "Challenged you. Answer"}</AppText>
+                <AppText style={tr.joinedText}>{open.state === "yes" ? `On ${weekDay(open.day)}, ${open.time}` : open.mine ? "Challenged. Waiting" : "Challenged you. Answer"}</AppText>
               </Pressable>
             ) : <MotionPressable style={tr.joinBtn} onPress={() => (guest ? onNeedAccount() : me?.minor ? toast(ASK_PARENT) : setDaring(true))} accessibilityRole="button" accessibilityLabel={`Challenge ${post.name}`}>
               <Ionicons name="flash" size={18} color={C.redDark} />
@@ -19130,7 +19143,7 @@ function PartnerCard({ post, mine, guest, onNeedAccount, onMessage, onEdit }) {
           <Ionicons name="logo-whatsapp" size={22} color={C.green} />
         </Pressable>
       </View>
-      {daring ? <ChallengeSheet person={{ uid: post.ownerId, name: post.name, days: post.days, time: post.time, area: post.area }} sport={post.sport} close={() => setDaring(false)} done={(words) => { setDaring(false); toast(words); }} /> : null}
+      {daring ? <ChallengeSheet person={{ uid: post.ownerId, name: post.name, days: post.days, time: post.time, area: post.area, format: post.format }} sport={post.sport} close={() => setDaring(false)} done={(words) => { setDaring(false); toast(words); }} /> : null}
     </View>
   );
 }
@@ -19925,7 +19938,7 @@ function SideSwitch({ options, value, onChange, disabled }) {
 }
 function HowRankings({ sport }) {
   const [open, setOpen] = useState(false);
-  const person = sportInfo(sport || DEFAULT_SPORT).kind === "partner";
+  const person = oneOnOne(sport || DEFAULT_SPORT);
   return (
     <>
       <Pressable onPress={() => setOpen(true)} style={[ex.linkBtn, { flexDirection: "row", gap: 8, alignItems: "center" }]} accessibilityRole="button">
@@ -19949,7 +19962,7 @@ function HowRankings({ sport }) {
         {(person ? RANK_PLAYER : RANK_TEAM).map(([icon, title, body]) => (
           <View key={title} style={{ flexDirection: "row", gap: 12 }}>
             <Ionicons name={icon} size={24} color={C.redDark} />
-            <View style={{ flex: 1 }}><AppText style={my.rowTitle}>{title}</AppText><AppText style={my.rowSub}>{body}</AppText></View>
+            <View style={{ flex: 1 }}><AppText style={my.rowTitle}>{title}</AppText><AppText style={my.rowSub}>{person && sport !== "tennis" ? body.replace("Club player", "Regular") : body}</AppText></View>
           </View>
         ))}
         <AppText style={my.rowSub}>Nobody can pay for a place. {person ? "Deleting your account does not wipe your number." : ""}</AppText>
@@ -20673,16 +20686,16 @@ function FindCard({ card, sport, onSwipe, busy }) {
           <View><View style={my.swipeFace}><AppText style={[my.swipeInitials, { color: card.revenge ? "#8E1B2E" : color }]} maxSize={38}>{initials(card.name)}</AppText></View><OnDot uid={card.uid} /></View>
           <View style={{ flex: 1 }}>
             <AppText style={my.swipeName} maxSize={28} numberOfLines={2}>{card.name}</AppText>
-            <AppText style={my.swipeSub} maxSize={17} numberOfLines={1}>{card.level}</AppText>
+            <AppText style={my.swipeSub} maxSize={17} numberOfLines={1}>{[levelWord(card.level, sport), card.weight, sport === "tennis" || isAnyKind(card.format) ? "" : card.format].filter(Boolean).join(" · ")}</AppText>
           </View>
-          <Animated.View style={[my.stamp, { opacity: x.interpolate({ inputRange: [0, 90], outputRange: [0, 1], extrapolate: "clamp" }) }]}><AppText style={my.stampText} maxSize={18}>PLAY</AppText></Animated.View>
+          <Animated.View style={[my.stamp, { opacity: x.interpolate({ inputRange: [0, 90], outputRange: [0, 1], extrapolate: "clamp" }) }]}><AppText style={my.stampText} maxSize={18}>{duelOf(sport).go.toUpperCase()}</AppText></Animated.View>
           <Animated.View style={[my.stamp, { opacity: x.interpolate({ inputRange: [-90, 0], outputRange: [1, 0], extrapolate: "clamp" }) }]}><AppText style={my.stampText} maxSize={18}>NOT NOW</AppText></Animated.View>
         </View>
         <View style={my.swipeBody}>
           <View style={my.whyRow}>{card.why.map((word) => <View key={word} style={[my.why, word === "Revenge game" && { backgroundColor: "#F8E2E5" }]}><AppText style={[my.whyText, word === "Revenge game" && { color: "#8E1B2E" }]} maxSize={16}>{word}</AppText></View>)}</View>
           <View style={{ flexDirection: "row", gap: 20 }}>
             <View><AppText style={my.swipeNumber} maxSize={26}>{card.rating || "New"}</AppText><AppText style={my.rowSub}>rating</AppText></View>
-            <View><AppText style={my.swipeNumber} maxSize={26}>{card.stars ? card.stars.toFixed(1) : "–"}{card.stars ? " ★" : ""}</AppText><AppText style={my.rowSub}>from players</AppText></View>
+            <View><AppText style={my.swipeNumber} maxSize={26}>{card.stars ? card.stars.toFixed(1) : "–"}</AppText><AppText style={my.rowSub}>stars</AppText></View>
             <View><AppText style={my.swipeNumber} maxSize={26}>{card.games}</AppText><AppText style={my.rowSub}>{card.games === 1 ? "game" : "games"}</AppText></View>
           </View>
           {good.map(([icon, words]) => <View key={words} style={my.goodRow}><Ionicons name={icon} size={20} color={C.green} /><AppText style={my.rowTitle}>{words}</AppText></View>)}
@@ -20693,7 +20706,7 @@ function FindCard({ card, sport, onSwipe, busy }) {
       </Animated.View>
       <View style={my.swipeButtons}>
         <Pressable onPress={() => leave(false)} disabled={busy} style={my.noBtn} accessibilityRole="button" accessibilityLabel={`Not now, ${card.name}`}><Ionicons name="close" size={26} color={C.ink} /><AppText style={my.noText} maxSize={18}>Not now</AppText></Pressable>
-        <Pressable onPress={() => leave(true)} disabled={busy} style={my.yesBtn} accessibilityRole="button" accessibilityLabel={`I want to play ${card.name}`}><Ionicons name="hand-right" size={22} color={C.redDark} /><AppText style={my.goldText} maxSize={19}>Play</AppText></Pressable>
+        <Pressable onPress={() => leave(true)} disabled={busy} style={my.yesBtn} accessibilityRole="button" accessibilityLabel={sport === "tennis" ? `I want to play ${card.name}` : `${duelOf(sport).go} with ${card.name}`}><Ionicons name="hand-right" size={22} color={C.redDark} /><AppText style={my.goldText} maxSize={19}>{duelOf(sport).go}</AppText></Pressable>
       </View>
     </View>
   );
@@ -20714,7 +20727,37 @@ function Choices({ options, value, onChange }) {
 const dareDays = (count) => Array.from({ length: count }, (_, n) => { const day = new Date(); day.setDate(day.getDate() + n); return day; });
 
 // The score, set by set, with big boxes. Tells the page who won.
-function SetScore({ them, onChange }) {
+function DuelScore({ sport, ...rest }) {
+  const duel = duelOf(sport);
+  return (
+    <View style={{ gap: 8 }}>
+      {duel.score === "sets" ? <SetScore unit={duel.unit} {...rest} /> : <PairScore kind={duel.score} {...rest} />}
+      {duel.scoreHint ? <AppText style={my.rowSub}>{duel.scoreHint}</AppText> : null}
+    </View>
+  );
+}
+// Two times, or two counts. The page sees for itself who won.
+function PairScore({ kind, them, onChange }) {
+  const [pair, setPair] = useState(["", ""]);
+  const change = (side, text) => {
+    const next = pair.map((old, i) => (i === side ? text.replace(kind === "time" ? /[^\d:.]/g : /\D/g, "").slice(0, kind === "time" ? 8 : 4) : old));
+    setPair(next);
+    const empty = !next[0] && !next[1];
+    const read = empty ? null : readScore(next.join(" v "), kind);
+    onChange(empty ? "" : next.join(" v "), read?.won || "", Boolean(empty || read));
+  };
+  return (
+    <View style={{ flexDirection: "row", gap: 8 }}>
+      {["You", them].map((who, side) => (
+        <View key={side} style={{ flex: 1, gap: 6 }}>
+          <AppText style={[my.rowTitle, { textAlign: "center" }]} numberOfLines={1}>{who}</AppText>
+          <TextInput value={pair[side]} onChangeText={(text) => change(side, text)} keyboardType={kind === "time" ? "numbers-and-punctuation" : "number-pad"} placeholder={kind === "time" ? "0:00" : "0"} placeholderTextColor={C.muted} selectTextOnFocus style={[my.input, { textAlign: "center", fontSize: 22 }]} accessibilityLabel={`${kind === "time" ? "Time" : "How many"}, ${who}`} />
+        </View>
+      ))}
+    </View>
+  );
+}
+function SetScore({ them, onChange, unit = "Set" }) {
   const [sets, setSets] = useState([["", ""]]);
   const boxes = useRef({});
   const change = (row, side, text) => {
@@ -20727,25 +20770,25 @@ function SetScore({ them, onChange }) {
   const tell = (list) => {
     const filled = list.filter((set) => set[0] || set[1]);
     const words = writeSets(filled);
-    const good = filled.length ? parseSets(words) : null;
-    onChange(words, good ? winnerOf(good) : "", Boolean(!filled.length || good));
+    const good = filled.length ? readScore(words, "sets") : null;
+    onChange(words, good ? good.won : "", Boolean(!filled.length || good));
   };
   return (
     <View style={{ gap: 8 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <AppText style={[my.rowSub, { width: 48 }]}> </AppText>
+        <AppText style={[my.rowSub, { width: unit === "Set" ? 48 : 72 }]}> </AppText>
         <AppText style={[my.rowTitle, { flex: 1, textAlign: "center" }]} numberOfLines={1}>You</AppText>
         <AppText style={[my.rowTitle, { flex: 1, textAlign: "center" }]} numberOfLines={1}>{them}</AppText>
       </View>
       {sets.map((set, row) => (
         <View key={row} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <AppText style={[my.rowSub, { width: 48 }]}>Set {row + 1}</AppText>
+          <AppText style={[my.rowSub, { width: unit === "Set" ? 48 : 72 }]}>{unit} {row + 1}</AppText>
           {[0, 1].map((side) => (
             <TextInput key={side} ref={(node) => { boxes.current[`${row}-${side}`] = node; }} value={set[side]} onChangeText={(text) => change(row, side, text)} keyboardType="number-pad" inputMode="numeric" maxLength={2} selectTextOnFocus style={[my.input, { flex: 1, textAlign: "center", fontSize: 24, fontFamily: F.black }]} accessibilityLabel={`Set ${row + 1}, ${side ? them : "you"}`} />
           ))}
         </View>
       ))}
-      {sets.length < 5 ? <Pressable onPress={() => setSets([...sets, ["", ""]])} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>Add a set</AppText></Pressable> : null}
+      {sets.length < 5 ? <Pressable onPress={() => setSets([...sets, ["", ""]])} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>Add a {unit.toLowerCase()}</AppText></Pressable> : null}
     </View>
   );
 }
@@ -20785,7 +20828,7 @@ function ResultSheet({ match, sport, close, done }) {
       setBusy(false);
     }
   };
-  const more = asks ? right === true && asks.won !== "none" : won && !["missed", "none"].includes(won);
+  const more = asks ? right === true && asks.won !== "none" : (won || duelOf(sport).score !== "sets") && !["missed", "none"].includes(won);
   return (
     <BottomSheet open close={close}>
       <AppText style={my.sheetTitle}>{asks ? `${name} sent a result` : `You and ${name}`}</AppText>
@@ -20805,9 +20848,9 @@ function ResultSheet({ match, sport, close, done }) {
         <>
           {!asks ? (
             <>
-              <AppText style={my.askLabel}>Score</AppText>
-              <SetScore them={name} onChange={(words, winner, fine) => { setScore(words); setScoreOk(fine); setProblem(""); if (winner) setWon(winner); }} />
-              <AppText style={my.rowSub}>The score helps us find players at your level.</AppText>
+              <AppText style={my.askLabel}>{duelOf(sport).score === "time" ? "Times" : "Score"}{match.what ? `, ${match.what}` : ""}</AppText>
+              <DuelScore sport={sport} them={name} onChange={(words, winner, fine) => { setScore(words); setScoreOk(fine); setProblem(""); if (winner) setWon(winner); }} />
+              <AppText style={my.rowSub}>The score helps us find people at your level.</AppText>
             </>
           ) : null}
           <AppText style={my.askLabel}>How did {name} behave?</AppText>
@@ -20926,7 +20969,7 @@ function FindPlayers({ onPost, onMessage, onSuits }) {
         <View style={[my.list, { padding: 22, gap: 12, alignItems: "center" }]}>
           <Ionicons name="people" size={40} color={sportColor(sport)} />
           <AppText style={my.sheetTitle}>Find your match</AppText>
-          <AppText style={[my.swipeInfo, { textAlign: "center" }]}>Say your level and free days. We find players like you.</AppText>
+          <AppText style={[my.swipeInfo, { textAlign: "center" }]}>Say your level and free days. We find {duelOf(sport).people} like you.</AppText>
           <MotionPressable style={[my.gold, { alignSelf: "stretch" }]} onPress={onPost} accessibilityRole="button"><AppText style={my.goldText}>Start</AppText></MotionPressable>
         </View>
       ) : top ? (
@@ -20953,7 +20996,7 @@ function FindPlayers({ onPost, onMessage, onSuits }) {
                   <View><Avatar name={person.name} size={46} color={sportColor(sport)} /><OnDot uid={person.uid} /></View>
                   <View style={{ flex: 1 }}>
                     <AppText style={my.rowTitle} numberOfLines={1}>{person.name}</AppText>
-                    <AppText style={my.rowSub} numberOfLines={2}>{[person.rating ? `Rating ${person.rating}` : person.level, person.played ? `played ${person.played}` : ""].filter(Boolean).join(" · ")}</AppText>
+                    <AppText style={my.rowSub} numberOfLines={2}>{[person.rating ? `Rating ${person.rating}` : levelWord(person.level, sport), person.played ? `played ${person.played}` : ""].filter(Boolean).join(" · ")}</AppText>
                   </View>
                   <Pressable onPress={() => setBad(person)} style={my.round} accessibilityRole="button" accessibilityLabel={`Report or block ${person.name}`}><Ionicons name="flag-outline" size={20} color={C.muted} /></Pressable>
                 </View>
@@ -20990,7 +21033,7 @@ function FindPlayers({ onPost, onMessage, onSuits }) {
         <View style={{ alignItems: "center", gap: 12, paddingVertical: 8 }}>
           <View style={{ flexDirection: "row" }}><Avatar name={me?.nick} size={78} color={C.redDark} /><View style={{ marginLeft: -16 }}><Avatar name={made?.name} size={78} color={sportColor(sport)} /></View></View>
           <AppText style={[my.sheetTitle, { fontSize: 30 }]}>It is a match!</AppText>
-          <AppText style={[my.swipeInfo, { textAlign: "center" }]}>You and {callName(made?.name)} both want to play. Agree a day and a place where other people are around.</AppText>
+          <AppText style={[my.swipeInfo, { textAlign: "center" }]}>You and {callName(made?.name)} {sport === "tennis" ? "both want to play" : "both said yes"}. Agree a day and a place where other people are around.</AppText>
         </View>
         <MotionPressable style={my.gold} onPress={() => { const person = made; setMade(null); setDaring(person); }} accessibilityRole="button"><AppText style={my.goldText}>Choose a day</AppText></MotionPressable>
         <Pressable onPress={() => chat(made)} style={my.doorSecond} accessibilityRole="button"><AppText style={my.doorSecondText}>Message {callName(made?.name)}</AppText></Pressable>
@@ -21039,6 +21082,35 @@ function PlacePick({ value, onChange, first }) {
 
 // Challenge a player on the days they posted, or ask for another day. Also used
 // to suggest a change.
+// What keeps both people safe. In boxing each of them has to promise it.
+function CareBox({ sport, safe, setSafe }) {
+  const duel = duelOf(sport);
+  if (!duel.care) return null;
+  return (
+    <View style={{ gap: 10, padding: 14, borderRadius: 16, backgroundColor: "#FFF6D9" }}>
+      <View style={my.goodRow}><Ionicons name="shield-checkmark-outline" size={22} color="#7A5300" /><AppText style={[my.rowSub, { flex: 1, color: C.ink }]}>{duel.care}</AppText></View>
+      {duel.promise ? (
+        <Pressable onPress={() => setSafe(!safe)} style={my.tick} accessibilityRole="checkbox" accessibilityState={{ checked: safe }} aria-checked={safe}>
+          <Ionicons name={safe ? "checkbox" : "square-outline"} size={28} color={safe ? C.green : C.ink} />
+          <AppText style={my.tickText}>{duel.promise}</AppText>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+function PromiseSheet({ game, close, yes }) {
+  const [safe, setSafe] = useState(false);
+  const [problem, setProblem] = useState("");
+  const go = () => (safe ? yes().catch((error) => setProblem(plainError(error) || "That did not work. Try again.")) : setProblem("Tick the safety box first."));
+  return (
+    <BottomSheet open close={close}>
+      <AppText style={my.sheetTitle}>Before you say yes</AppText>
+      <CareBox sport={game.sport} safe={safe} setSafe={(value) => { setSafe(value); setProblem(""); }} />
+      {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
+      <MotionPressable style={my.gold} onPress={go} accessibilityRole="button"><AppText style={my.goldText}>Accept</AppText></MotionPressable>
+    </BottomSheet>
+  );
+}
 function ChallengeSheet({ person, start, sport, close, done }) {
   const { mates } = useContext(SportContext);
   const usual = person.days || [];
@@ -21051,6 +21123,10 @@ function ChallengeSheet({ person, start, sport, close, done }) {
   const free = day ? times.filter((time) => open(day, time)) : [];
   const [time, setTime] = useState(start?.time || person.time || "");
   const [place, setPlace] = useState(start?.place || person.area || "");
+  const duel = duelOf(sport);
+  const whats = sport === "tennis" || start?.id ? [] : duel.kinds.filter((kind) => !isAnyKind(kind));
+  const [what, setWhat] = useState(whats.includes(person.format) ? person.format : "");
+  const [safe, setSafe] = useState(false);
   const [taken, setTaken] = useState([]);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
@@ -21066,12 +21142,14 @@ function ChallengeSheet({ person, start, sport, close, done }) {
   }, [day, place, sport]);
   const send = async () => {
     if (busy) return;
+    if (whats.length && !what) return setProblem(duel.ask);
     if (!day) return setProblem("Choose a day.");
     if (!now) return setProblem("Choose a time.");
-    if (place.trim().length < 2) return setProblem("Choose where you want to play.");
+    if (place.trim().length < 2) return setProblem("Choose the place.");
+    if (duel.promise && !safe) return setProblem("Tick the safety box first.");
     setBusy(true);
     try {
-      const terms = { day, time: now, place: place.trim(), start: startOf(day, now), otherDay: other };
+      const terms = { day, time: now, place: place.trim(), start: startOf(day, now), otherDay: other, what, safe };
       await askMatch(sport, start?.id ? { do: "answer", dare: start.id, say: "change", ...terms } : { do: "dare", who: person.uid, ...terms });
       await mates?.reload?.();
       done(start?.id ? `Sent. ${name} can say yes or no.` : `Challenge sent to ${name}.`);
@@ -21090,8 +21168,14 @@ function ChallengeSheet({ person, start, sport, close, done }) {
   return (
     <BottomSheet open close={close}>
       <AppText style={my.sheetTitle}>{start?.id ? "Suggest a change" : `Challenge ${name}`}</AppText>
+      {whats.length ? (
+        <>
+          <AppText style={my.askLabel}>{duel.ask}</AppText>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>{whats.map((kind) => chip(kind, what === kind, () => setWhat(kind), kind))}</View>
+        </>
+      ) : null}
       <AppText style={my.askLabel}>Day</AppText>
-      {usual.length ? <AppText style={my.rowSub}>{other ? `${name} usually plays ${usual.join(", ")}. You are asking for another day.` : `${name} plays ${usual.join(", ")}.`}</AppText> : null}
+      {usual.length ? <AppText style={my.rowSub}>{other ? `${name} is usually free ${usual.join(", ")}. You are asking for another day.` : `${name} is free ${usual.join(", ")}.`}</AppText> : null}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
         {days.map((key) => chip(key, day === key, () => setDay(key), key === today ? "Today" : `${weekDay(key)} ${Number(key.slice(8))}`))}
       </ScrollView>
@@ -21103,6 +21187,7 @@ function ChallengeSheet({ person, start, sport, close, done }) {
       <AppText style={my.askLabel}>Place</AppText>
       <PlacePick value={place} onChange={(text) => { setPlace(text); setProblem(""); }} first={person.area} />
       {taken.length ? <View style={my.goodRow}><Ionicons name="alert-circle-outline" size={20} color="#9A6A00" /><AppText style={[my.rowSub, { flex: 1 }]}>Other members play here that day at {taken.join(", ")}.</AppText></View> : null}
+      <CareBox sport={sport} safe={safe} setSafe={(value) => { setSafe(value); setProblem(""); }} />
       {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
       <MotionPressable style={my.gold} onPress={send} accessibilityRole="button"><AppText style={my.goldText}>Send</AppText></MotionPressable>
     </BottomSheet>
@@ -21170,7 +21255,7 @@ function GameCard({ game }) {
     await mates.reload();
     if (said) toast(said);
   };
-  const answer = (say) => ask({ do: "answer", dare: game.id, say }, say === "yes" ? "Game on! It is on both your Homes." : say === "no" ? `We told ${name}.` : "Challenge taken back.");
+  const answer = (say, safe) => ask({ do: "answer", dare: game.id, say, safe }, say === "yes" ? "Game on! It is on both your Homes." : say === "no" ? `We told ${name}.` : "Challenge taken back.");
   const cancel = () =>
     Alert.alert("Cancel this game?", game.along ? "The others are told you cannot play." : `It is cancelled for everyone, and ${name} is told.`, [
       { text: "Keep it", style: "cancel" },
@@ -21183,7 +21268,7 @@ function GameCard({ game }) {
   const title = off
     ? game.offMe ? "You cancelled this game" : game.along ? "This game was cancelled" : `${name} cancelled this game`
     : game.along ? (game.joined === "ask" ? "You are invited to play" : game.name)
-    : yes ? (game.next === "answer" ? `${name} sent the result` : game.next === "send" ? `How was it with ${name}?` : `You play ${name}`)
+    : yes ? (game.next === "answer" ? `${name} sent the result` : game.next === "send" ? `How was it with ${name}?` : game.sport === "tennis" ? `You play ${name}` : `You v ${name}`)
     : game.mine ? `You challenged ${name}` : `${name} challenges you!`;
   const day = new Date(`${game.day}T12:00:00`);
   const withs = (game.withs || []).filter((item) => item.state === "yes");
@@ -21205,7 +21290,7 @@ function GameCard({ game }) {
         </View>
         <View style={{ flex: 1 }}>
           <AppText style={my.rowTitle}>{title}</AppText>
-          <AppText style={[my.swipeInfo, off && { textDecorationLine: "line-through" }]}>{[game.day === dayKey(new Date()) ? "Today" : "", game.time, sportInfo(game.sport).label].filter(Boolean).join(" · ")}</AppText>
+          <AppText style={[my.swipeInfo, off && { textDecorationLine: "line-through" }]}>{[game.day === dayKey(new Date()) ? "Today" : "", game.time, sportInfo(game.sport).label, game.what].filter(Boolean).join(" · ")}</AppText>
           <AppText style={my.rowSub} numberOfLines={2}>{game.place}</AppText>
           {withs.length ? <AppText style={my.rowSub}>With {withs.map((item) => callName(item.name)).join(" and ")}</AppText> : null}
           {game.state === "ask" && game.otherDay && !game.mine ? <AppText style={[my.rowSub, { color: "#7A5300" }]}>Not one of your usual days</AppText> : null}
@@ -21223,7 +21308,7 @@ function GameCard({ game }) {
           </View>
         ) : (
           <>
-            <View style={my.btnRow}>{button("Accept", () => answer("yes"), true, "checkmark")}{button("No", () => answer("no"))}</View>
+            <View style={my.btnRow}>{button("Accept", () => (duelOf(game.sport).promise ? setSheet("promise") : answer("yes")), true, "checkmark")}{button("No", () => answer("no"))}</View>
             <Pressable onPress={() => setSheet("change")} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>Another day, time or place</AppText></Pressable>
           </>
         )
@@ -21246,13 +21331,14 @@ function GameCard({ game }) {
                 const q = { id: game.id, start: game.start, title: `${sportInfo(game.sport).label} with ${game.name}`, place: game.place, before: mates.remind || 15 };
                 return Linking.openURL(`https://alone-grassroots.pages.dev/game.ics?${Object.entries(q).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join("&")}`);
               })}
-              {!game.along && (game.withs || []).length < 2 ? line("person-add-outline", "Bring a friend", () => setSheet("bring")) : null}
+              {!game.along && game.sport !== "boxing" && (game.withs || []).length < 2 ? line("person-add-outline", "Bring a friend", () => setSheet("bring")) : null}
               {line("close-circle-outline", game.along ? "I cannot play" : "Cancel the game", cancel, true)}
             </View>
           ) : null}
         </>
       )}
       {sheet === "change" ? <ChallengeSheet person={{ uid: game.uid, name: game.name }} start={game} sport={game.sport} close={() => setSheet("")} done={(words) => { setSheet(""); toast(words); }} /> : null}
+      {sheet === "promise" ? <PromiseSheet game={game} close={() => setSheet("")} yes={() => answer("yes", true).then(() => setSheet(""))} /> : null}
       {sheet === "bring" ? <BringSheet game={game} close={() => setSheet("")} /> : null}
       {sheet === "result" ? <ResultSheet match={game} sport={game.sport} close={() => setSheet("")} done={(words) => { setSheet(""); toast(words); mates.reload(); }} /> : null}
     </View>
@@ -21329,7 +21415,9 @@ function SportPage({ close }) {
   const practice = (me?.practice || []).filter((game) => game.sport === info.key);
   const about = me?.journal?.about?.[info.key] || {};
   const played = SPORTS.map((item) => ({ ...item, played: recordFor(me?.journal, item.key).played })).filter((item) => item.played || item.key === info.key || me?.journal?.about?.[item.key]);
-  const numbers = countsWins(info.key)
+  const numbers = !countsWins(info.key) && record.last.length
+    ? [[record.played, sessionWord(info.key, record.played)], [record.won, "won"], [record.streak, "in a row"], [record.weekRun, record.weekRun === 1 ? "week" : "weeks"]]
+    : countsWins(info.key)
     ? [[record.played, "played"], [record.won, "won"], [record.streak, "in a row"], [record.weekRun, record.weekRun === 1 ? "week" : "weeks"]]
     : [[record.played, sessionWord(info.key, record.played)], [record.thisWeek, "this week"], [record.weekRun, record.weekRun === 1 ? "week" : "weeks"]];
   return (
@@ -21407,7 +21495,7 @@ function SportProfile({ close }) {
   const { sport, me, go } = useContext(SportContext);
   const info = sportInfo(sport || DEFAULT_SPORT);
   const [about, setAbout] = useState(me?.journal?.about?.[info.key] || {});
-  const asks = [["Level", "level", PARTNER_LEVELS], ...(PROFILE_ASKS[info.key] || [])];
+  const asks = [["Level", "level", PARTNER_LEVELS.map((item) => levelWord(item, info.key))], ...(PROFILE_ASKS[info.key] || [])];
   return (
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 40 }}>
       <View style={[my.page, { gap: 14, paddingTop: 12 }]}>
@@ -21430,7 +21518,7 @@ function SportProfile({ close }) {
         <TextInput value={about.club || ""} onChangeText={(club) => setAbout({ ...about, club })} maxLength={60} style={my.input} placeholder="Club or place you play (optional)" placeholderTextColor={C.muted} accessibilityLabel="Club or place you play" />
         <View style={my.goodRow}><Ionicons name="lock-closed" size={18} color={C.green} /><AppText style={my.rowSub}>Only you see this page.</AppText></View>
         <MotionPressable style={my.gold} onPress={() => { me.setAbout(info.key, about); toast("Saved."); close(); }} accessibilityRole="button"><AppText style={my.goldText}>Save</AppText></MotionPressable>
-        {info.kind === "partner" ? <Pressable onPress={() => { close(); go("Partners"); }} style={my.doorSecond} accessibilityRole="button"><AppText style={my.doorSecondText}>Change what players see</AppText></Pressable> : null}
+        {oneOnOne(info.key) ? <Pressable onPress={() => { close(); go("Partners"); }} style={my.doorSecond} accessibilityRole="button"><AppText style={my.doorSecondText}>Change what others see</AppText></Pressable> : null}
       </View>
     </ScrollView>
   );
@@ -22005,10 +22093,13 @@ function AddGameSheet({ open, close, start }) {
 }
 function AddGameForm({ me, mates, sport, close, start }) {
   useBackLayer(close);
-  const wins = countsWins(sport);
-  const person = sportInfo(sport).kind === "partner";
+  // a run or a session of your own, or a race or bout against somebody
+  const solo = sportInfo(sport).kind === "group";
+  const [versus, setVersus] = useState(false);
+  const wins = countsWins(sport) || versus;
+  const person = sportInfo(sport).kind === "partner" || versus;
   const [who, setWho] = useState(null);
-  const [outside, setOutside] = useState(Boolean(me?.guest || me?.minor));
+  const [outside, setOutside] = useState(Boolean(!solo && (me?.guest || me?.minor)));
   const [stars, setStars] = useState(0);
   const [problem, setProblem] = useState("");
   const past = Object.values(Object.fromEntries([...(mates?.history || []).map((game) => ({ uid: game.vsUid, name: game.vs, sport: game.sport }))].filter((item) => item.uid && item.sport === sport).map((item) => [item.uid, item]))).slice(0, 5);
@@ -22062,14 +22153,15 @@ function AddGameForm({ me, mates, sport, close, start }) {
       <View style={ex.countryTop}>
         <Pressable onPress={close} style={ex.linkBtn} accessibilityRole="button" accessibilityLabel="Back"><Ionicons name="arrow-back" size={25} color={C.ink} /></Pressable>
         <SportIcon sport={sport} size={24} color={sportColor(sport)} />
-        <AppText style={ex.sheetTitle}>{wins ? "Add a game" : `Add a ${sessionWord(sport, 1)}`}</AppText>
+        <AppText style={ex.sheetTitle}>{solo ? "Add a result" : wins ? "Add a game" : `Add a ${sessionWord(sport, 1)}`}</AppText>
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 40 }}>
       <View style={[my.page, { gap: 14, paddingTop: 8 }]}>
+      {solo && !me?.guest && !me?.minor ? <Choices options={[[false, "On my own"], [true, "Against someone"]]} value={versus} onChange={(value) => { setVersus(value); setResult(""); setScore(""); setProblem(""); }} /> : null}
       {person ? (
         <>
-          <AppText style={my.askLabel}>Who did you play?</AppText>
-          {me?.guest || me?.minor ? null : <Choices options={[[false, "Someone on Grassroots"], [true, "Someone else"]]} value={outside} onChange={(value) => { setOutside(value); setProblem(""); }} />}
+          <AppText style={my.askLabel}>{solo ? "Against who?" : "Who did you play?"}</AppText>
+          {solo || me?.guest || me?.minor ? null : <Choices options={[[false, "Someone on Grassroots"], [true, "Someone else"]]} value={outside} onChange={(value) => { setOutside(value); setProblem(""); }} />}
           {outside ? <AppText style={my.rowSub}>This is a private practice note. It does not change ratings or badges.</AppText> : who ? (
             <View style={[my.list, my.person]}>
               <Avatar name={who.name || who.handle} size={44} color={sportColor(sport)} />
@@ -22102,11 +22194,11 @@ function AddGameForm({ me, mates, sport, close, start }) {
       ) : null}
       {person ? (
         <>
-          <AppText style={my.askLabel}>Score</AppText>
-          <SetScore them={who ? callName(who.name || who.handle) : "Them"} onChange={(words, winner, fine) => { setScore(words); setScoreOk(fine); setProblem(""); if (winner) setResult({ me: "won", them: "lost", draw: "draw" }[winner]); }} />
+          <AppText style={my.askLabel}>{duelOf(sport).score === "time" ? "Times" : "Score"}</AppText>
+          <DuelScore sport={sport} them={who ? callName(who.name || who.handle) : "Them"} onChange={(words, winner, fine) => { setScore(words); setScoreOk(fine); setProblem(""); if (winner) setResult({ me: "won", them: "lost", draw: "draw" }[winner]); }} />
         </>
       ) : null}
-      {sport === "athletics" ? (
+      {sport === "athletics" && !versus ? (
         <View style={{ gap: 8 }}>
           <AppText style={my.ask}>How far?</AppText>
           {strip(["3", "5", "8", "10", "21.1"].map((item) => chip(item, `${item} km`, km === item, () => setKm(km === item ? "" : item))))}
@@ -22166,6 +22258,7 @@ function RecordCard({ sport, team, teamPlace, action }) {
     ? [[stats.wins || 0, "won"], [stats.points || 0, "points"]]
     : countsWins(sport)
       ? [[mine.won, "won"], countsGoals(sport) ? [mine.goals, mine.goals === 1 ? "goal" : "goals"] : [mine.streak, "in a row"]]
+      : mine.last.length ? [[mine.won, "won"], [mine.streak, "in a row"]]
       : sport === "athletics" ? [[mine.km, "km"], [mine.weekRun, mine.weekRun === 1 ? "week" : "weeks"]] : [[mine.thisWeek, "this week"], [mine.weekRun, mine.weekRun === 1 ? "week" : "weeks"]];
   const pop = useRef(new Animated.Value(1)).current;
   const before = useRef(main);
@@ -22200,7 +22293,7 @@ function RecordCard({ sport, team, teamPlace, action }) {
           </View>
         ))}
       </View>
-      {!team && countsWins(sport) ? <FormDots last={mine.last} /> : null}
+      {!team && (countsWins(sport) || mine.last.length) ? <FormDots last={mine.last} /> : null}
       {!main && !team ? <AppText style={my.start}>{action?.hint || (countsWins(sport) ? "Your first game starts it all." : `Your first ${sessionWord(sport, 1)} starts it all.`)}</AppText> : null}
       {action ? (
         <MotionPressable style={my.gold} onPress={action.press} accessibilityRole="button">
@@ -22372,7 +22465,7 @@ function BestMatch({ onPost, onSuits }) {
           <View><Avatar name={card.name} size={54} color={sportColor(sport)} /><OnDot uid={card.uid} /></View>
           <View style={{ flex: 1 }}>
             <AppText style={[my.rowTitle, { fontSize: 19 }]} numberOfLines={1}>{card.name}</AppText>
-            <AppText style={my.rowSub} numberOfLines={1}>{[card.rating ? `Rating ${card.rating}` : card.level, card.days.join(", "), card.time].filter(Boolean).join(" · ")}</AppText>
+            <AppText style={my.rowSub} numberOfLines={1}>{[card.rating ? `Rating ${card.rating}` : levelWord(card.level, sport), card.weight, card.days.join(", "), card.time].filter(Boolean).join(" · ")}</AppText>
           </View>
         </View>
         <View style={my.whyRow}>{card.why.map((word) => <View key={word} style={my.why}><AppText style={my.whyText} maxSize={16}>{word}</AppText></View>)}</View>
@@ -22956,10 +23049,12 @@ function SportFacet({
 }) {
   const explore = useContext(SportContext);
   const [form, setForm] = useState(null);
-  const [coachView, setCoachView] = useState("classes");
+  const [coachPick, setCoachView] = useState("");
+  const coachView = coachPick || (sportInfo(sport).kind === "group" ? "groups" : "classes");
   const [notice, setNotice] = useState("");
   const [suits, setSuits] = useState(null);
   const [turning, setTurning] = useState(false);
+  const duel = duelOf(sport);
   const info = sportInfo(sport);
   const openForm = (name) => (guest ? onNeedAccount() : explore.me?.minor && ["partner", "group", "trainer", "class"].includes(name) ? toast(ASK_PARENT) : setForm(name));
   const closeForm = (saved, message) => {
@@ -22974,7 +23069,7 @@ function SportFacet({
   if (form === "place")
     return <PlaceForm defaultSports={[sport]} onSave={onCreateGround} close={(saved) => closeForm(saved, "Place added. Thank you.")} />;
   if (form === "partner")
-    return <PartnerForm sport={sport} initial={myPartnerPost} profileName={profileName} onSave={onSavePartner} onDelete={onDeletePartner} close={(saved) => closeForm(saved, "Posted. Players near you can now ask you to play.")} />;
+    return <PartnerForm sport={sport} initial={myPartnerPost} profileName={profileName} onSave={onSavePartner} onDelete={onDeletePartner} close={(saved) => closeForm(saved, sport === "tennis" ? "Posted. Players near you can now ask you to play." : "Posted. People near you can now challenge you.")} />;
   if (form === "group")
     return <GroupForm sport={sport} profileName={profileName} onSave={onCreateGroup} close={(saved) => closeForm(saved, "Group started. Share it on WhatsApp so people join.")} />;
 
@@ -23004,7 +23099,7 @@ function SportFacet({
   ];
   const header = (
     <BrandHeader
-      title={section === "Partners" ? "PLAYERS" : section.toUpperCase()}
+      title={section === "Partners" ? duel.tab.toUpperCase() : info.kind === "group" ? "TRAIN" : section.toUpperCase()}
       notificationCount={notifications.filter((item) => !item.read).length}
     />
   );
@@ -23025,13 +23120,14 @@ function SportFacet({
     </View>
   ) : null;
   const spinner = loading && !trainers.length && !classes.length && !partnerPosts.length && !groups.length ? <SportWait /> : null;
-  const primary = info.kind === "partner"
-    ? { title: myPartnerPost ? "Your post is live" : "I want to play", body: myPartnerPost ? "Edit it, or remove it once you have a partner." : "Post your level, days and place. Players ask you to play.", icon: myPartnerPost ? "create-outline" : "add", action: () => openForm("partner") }
-    : { title: "Start a group", body: "Pick a meeting place, days and time. People near you join.", icon: "add", action: () => openForm("group") };
+  const startGroup = { title: "Start a group", body: "Pick a meeting place, days and time. People near you join.", icon: "add", action: () => openForm("group") };
+  const primary = oneOnOne(sport)
+    ? { title: myPartnerPost ? "Your post is live" : sport === "tennis" ? "I want to play" : duel.want, body: myPartnerPost ? "Edit it, or remove it." : "Post your level, days and place. People challenge you.", icon: myPartnerPost ? "create-outline" : "add", action: () => openForm("partner") }
+    : startGroup;
 
   let body = null;
   if (section === "Home") {
-    const partner = info.kind === "partner";
+    const partner = oneOnOne(sport);
     return (
       <MyHome
         action={partner
@@ -23046,10 +23142,9 @@ function SportFacet({
       >
         {spinner}
         {partner ? (
-          <PeopleNear kind="Players" items={sportPartners.filter((item) => item.ownerId !== currentUid)} onAll={() => onGoTo("Partners")} emptyTitle="Be the first" emptyBody="Post that you want to play" onEmpty={primary.action} />
-        ) : (
-          <PeopleNear kind="Groups" items={sportGroups} onAll={() => onGoTo("Groups")} emptyTitle={`Start the first ${info.label.toLowerCase()} group`} emptyBody="Pick a place, days and time" onEmpty={primary.action} />
-        )}
+          <PeopleNear kind="Players" items={sportPartners.filter((item) => item.ownerId !== currentUid)} onAll={() => onGoTo("Partners")} emptyTitle="Be the first" emptyBody={`Post: ${duel.want.toLowerCase().replace(/^i /, "I ")}`} onEmpty={primary.action} />
+        ) : null}
+        {info.kind === "group" ? <PeopleNear kind="Groups" items={sportGroups} onAll={() => onGoTo("Groups")} emptyTitle={`Start the first ${info.label.toLowerCase()} group`} emptyBody="Pick a place, days and time" onEmpty={startGroup.action} /> : null}
       </MyHome>
     );
   } else if (section === "Partners") {
@@ -23060,7 +23155,7 @@ function SportFacet({
         {myPartnerPost ? <View style={{ paddingHorizontal: 16, paddingBottom: 12 }}><SideSwitch options={PARTNER_WITH} value={side} onChange={changeSide} disabled={turning} /></View> : null}
         <FindPlayers key={`${sport}-${myPartnerPost ? "in" : "out"}-${side}`} onPost={primary.action} onMessage={onMessage} onSuits={setSuits} />
         <View style={[tr.list, { paddingTop: 26 }]}>
-          <AppText style={my.title}>{side === "Anyone" ? "All players" : side}</AppText>
+          <AppText style={my.title}>{side === "Anyone" ? `All ${duel.people}` : side}</AppText>
           {myPartnerPost || guest || explore.me?.minor || (suits && !suits.needsPost) ? <MotionPressable style={tr.bigCta} onPress={primary.action} accessibilityRole="button">
             <View style={tr.bigCtaIcon}><Ionicons name={primary.icon} size={24} color={C.redDark} /></View>
             <View style={{ flex: 1 }}>
@@ -23071,27 +23166,7 @@ function SportFacet({
           {spinner}
           {sportPartners.length ? sportPartners.map((post) => (
             <PartnerCard key={post.id} post={post} mine={post.ownerId === currentUid} {...shared} onMessage={onMessage} onEdit={() => openForm("partner")} />
-          )) : !loading ? <EmptyTrain icon="people-outline" title="No players posted yet." body={`Be the first. Post that you want to play ${info.label.toLowerCase()}.`} /> : null}
-        </View>
-      </>
-    );
-  } else if (section === "Groups") {
-    body = (
-      <>
-        {noticeBox}
-        {errorBox}
-        <View style={tr.list}>
-          <MotionPressable style={tr.bigCta} onPress={primary.action} accessibilityRole="button">
-            <View style={tr.bigCtaIcon}><Ionicons name="add" size={24} color={C.redDark} /></View>
-            <View style={{ flex: 1 }}>
-              <AppText style={tr.bigCtaTitle}>{primary.title}</AppText>
-              <AppText style={tr.bigCtaBody}>{primary.body}</AppText>
-            </View>
-          </MotionPressable>
-          {spinner}
-          {sportGroups.length ? sportGroups.map((item) => (
-            <GroupCard key={item.id} item={item} {...shared} onSetMembership={onSetGroupMembership} onDelete={onDeleteGroup} onMessage={onMessage} publicProfiles={publicProfiles} />
-          )) : !loading ? <EmptyTrain icon="people-circle-outline" title={`No ${info.label.toLowerCase()} groups yet.`} body="Start one and share it on WhatsApp." /> : null}
+          )) : !loading ? <EmptyTrain icon="people-outline" title="Nobody posted yet." body={`Be the first. Post: ${duel.want.toLowerCase().replace(/^i /, "I ")}.`} /> : null}
         </View>
       </>
     );
@@ -23100,7 +23175,7 @@ function SportFacet({
       <>
         {noticeBox}
         <View style={tr.segment}>
-          {[["classes", "Classes", "people-outline"], ["coaches", "Coaches", "ribbon-outline"]].map(([key, label, icon]) => (
+          {[...(info.kind === "group" ? [["groups", "Groups", "people-circle-outline"]] : []), ["classes", "Classes", "people-outline"], ["coaches", "Coaches", "ribbon-outline"]].map(([key, label, icon]) => (
             <Pressable key={key} onPress={() => setCoachView(key)} style={[tr.segmentItem, coachView === key && tr.segmentItemOn]} accessibilityRole="tab" accessibilityState={{ selected: coachView === key }}>
               <Ionicons name={icon} size={18} color={coachView === key ? C.white : C.redDark} />
               <AppText style={[tr.segmentText, coachView === key && tr.segmentTextOn]}>{label}</AppText>
@@ -23108,7 +23183,21 @@ function SportFacet({
           ))}
         </View>
         {errorBox}
-        <View style={tr.list}>
+        {coachView === "groups" ? (
+          <View style={tr.list}>
+            <MotionPressable style={tr.bigCta} onPress={startGroup.action} accessibilityRole="button">
+              <View style={tr.bigCtaIcon}><Ionicons name="add" size={24} color={C.redDark} /></View>
+              <View style={{ flex: 1 }}>
+                <AppText style={tr.bigCtaTitle}>{startGroup.title}</AppText>
+                <AppText style={tr.bigCtaBody}>{startGroup.body}</AppText>
+              </View>
+            </MotionPressable>
+            {spinner}
+            {sportGroups.length ? sportGroups.map((item) => (
+              <GroupCard key={item.id} item={item} {...shared} onSetMembership={onSetGroupMembership} onDelete={onDeleteGroup} onMessage={onMessage} publicProfiles={publicProfiles} />
+            )) : !loading ? <EmptyTrain icon="people-circle-outline" title={`No ${info.label.toLowerCase()} groups yet.`} body="Start one and share it on WhatsApp." /> : null}
+          </View>
+        ) : <View style={tr.list}>
           <MotionPressable style={tr.bigCta} onPress={() => openForm(coachesThis ? "class" : "trainer")} accessibilityRole="button">
             <View style={tr.bigCtaIcon}><Ionicons name={coachesThis ? "megaphone-outline" : "ribbon-outline"} size={22} color={C.redDark} /></View>
             <View style={{ flex: 1 }}>
@@ -23124,7 +23213,7 @@ function SportFacet({
             : sportCoaches.length ? sportCoaches.map((trainer) => (
                 <CoachCard key={trainer.id} trainer={trainer} classCount={classCount(trainer.ownerId)} {...shared} onMessage={onMessage} onReport={onReport} onEdit={() => openForm("trainer")} />
               )) : !loading ? <EmptyTrain icon="ribbon-outline" title={`No ${info.label.toLowerCase()} coaches yet.`} body="Coaches register free and get students near them." /> : null}
-        </View>
+        </View>}
       </>
     );
   }
@@ -23243,7 +23332,7 @@ const tr = StyleSheet.create({
   heroPrimaryText: { color: C.redDark, fontSize: 14, fontFamily: F.black },
   heroSecondary: { flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1.5, borderColor: "rgba(255,255,255,0.5)", paddingHorizontal: 16, minHeight: 46, borderRadius: 10 },
   heroSecondaryText: { color: C.white, fontSize: 14, fontFamily: F.bold },
-  notice: { flexDirection: "row", alignItems: "center", gap: 10, marginHorizontal: 16, marginTop: 12, padding: 12, borderRadius: 10, backgroundColor: "#F0FAF4", borderWidth: 1, borderColor: "#B8DEC8" },
+  notice: { flexDirection: "row", alignItems: "center", gap: 10, marginHorizontal: 16, marginVertical: 12, padding: 12, borderRadius: 10, backgroundColor: "#F0FAF4", borderWidth: 1, borderColor: "#B8DEC8" },
   noticeText: { flex: 1, color: "#17633B", fontSize: 13, fontFamily: F.semibold },
   joinedStrip: { marginHorizontal: 16, marginTop: 12, padding: 12, borderRadius: 12, backgroundColor: "#FFF8DD", borderWidth: 1, borderColor: "#F0DA8A" },
   joinedStripTitle: { fontSize: 11, fontFamily: F.black, color: "#7A5B00", letterSpacing: 1 },

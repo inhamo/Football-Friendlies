@@ -5,7 +5,8 @@ import { hasBadWords } from "../../services/words";
 import { note } from "../_ring";
 import { settle, count, STARTED } from "../_games";
 import { comeBack, leave } from "../_gone";
-import { flipScore, gapOf, parseSets, winnerOf, writeSets } from "../../services/setScore";
+import { flipScore, gapOf, readScore } from "../../services/setScore";
+import { DUELS, duelOf, isAnyKind, WEIGHTS } from "../../services/sports";
 import { deck, km, startRating } from "../_score";
 
 const DAY = 864e5;
@@ -17,7 +18,11 @@ const placeKey = (place) => String(place || "").toLowerCase().replace(/[^\p{L}\p
 // suit both sides, and a gender is never sent to anybody else.
 const WANTS = { Women: "female", Men: "male" };
 const onlyFor = (x, gender) => (WANTS[x] ? x : x === "Anyone" ? "" : { female: "Women", male: "Men" }[gender] || "");
-const suits = (me, them) => (!WANTS[me.wants] || WANTS[me.wants] === them.gender) && (!WANTS[them.wants] || WANTS[them.wants] === me.gender);
+// Boxers also need the same weight (or the next one) and about the same level,
+// because there a bad match hurts somebody.
+const LEVELS = ["Beginner", "Improver", "Club player", "Strong"];
+const fairFight = (me, them) => me.weight > 0 && them.weight > 0 && Math.abs(me.weight - them.weight) <= 1 && Math.abs(LEVELS.indexOf(me.level) - LEVELS.indexOf(them.level)) <= 1;
+const suits = (me, them) => (me.sport !== "boxing" || fairFight(me, them)) && (!WANTS[me.wants] || WANTS[me.wants] === them.gender) && (!WANTS[them.wants] || WANTS[them.wants] === me.gender);
 const NEED = 3; // marks from this many different people before anything is shown
 
 // What players said about each other. A game arranged here counts in full; one
@@ -43,7 +48,7 @@ const row = (p, marks = {}, month = 0) => ({ ...p, days: p.days ? p.days.split("
 // What other people may see. Good things are shown; a poor record only moves
 // someone down the pile, it is never written on their card.
 const card = (p) => ({
-  uid: p.uid, name: p.name, level: p.level, format: p.format, area: p.area, days: p.days, time: p.time, note: p.note,
+  uid: p.uid, name: p.name, weight: WEIGHTS[p.weight - 1] || "", level: p.level, format: p.format, area: p.area, days: p.days, time: p.time, note: p.note,
   rating: p.games >= NEED ? Math.round(p.elo) : null, games: p.games,
   stars: p.people >= NEED && p.starred ? Math.round((p.stars / p.starred) * 10) / 10 : null,
   pays: p.people >= NEED && p.payAsked >= NEED && p.paid / p.payAsked >= 0.9,
@@ -100,14 +105,14 @@ export function onRequest({ request, env }) {
         const game = open.find((g) => g.dare === d.id);
         const over = d.state === "yes" && now > d.start + STARTED;
         return {
-          id: d.id, sport: d.sport, mine: d.a === uid, uid: d.a === uid ? d.b : d.a, name: dareName(d), day: d.day, time: d.time, start: d.start, place: d.place, state: d.state,
+          id: d.id, sport: d.sport, mine: d.a === uid, uid: d.a === uid ? d.b : d.a, name: dareName(d), day: d.day, time: d.time, start: d.start, place: d.place, what: d.what || "", state: d.state,
           otherDay: Boolean(d.other_day), offMe: d.off_by === uid, again: d.disputes || 0,
           withs: withs.filter((w) => w.dare === d.id).map(({ dare, ...w }) => w),
           next: game ? (game.b === uid ? "answer" : "wait") : over ? "send" : "",
           asks: game && game.b === uid ? { game: game.id, won: won(game), score: seen(game) } : null,
         };
       });
-      const joined = along.map((d) => ({ id: d.id, sport: d.sport, along: true, joined: d.joined, uid: d.side, name: `${d.a_name} v ${d.b_name}`, day: d.day, time: d.time, start: d.start, place: d.place, state: d.state, withs: withs.filter((w) => w.dare === d.id).map(({ dare, ...w }) => w), next: "" }));
+      const joined = along.map((d) => ({ id: d.id, sport: d.sport, along: true, joined: d.joined, uid: d.side, name: `${d.a_name} v ${d.b_name}`, day: d.day, time: d.time, start: d.start, place: d.place, what: d.what || "", state: d.state, withs: withs.filter((w) => w.dare === d.id).map(({ dare, ...w }) => w), next: "" }));
       return json({
         items: [...items, ...joined],
         claims: claims.map((g) => ({ game: g.id, sport: g.sport, mine: g.a === uid, uid: g.a === uid ? g.b : g.a, name: g.a === uid ? g.b_name : g.a_name, day: g.day, won: won(g), score: seen(g) })),
@@ -193,11 +198,11 @@ export function onRequest({ request, env }) {
       const level = clean(post.level, 30);
       const back = !(await mine()) && (await comeBack(db, { uid, email }));
       await run(
-        `INSERT INTO players (uid, sport, name, level, format, area, town, lat, lon, days, time, note, elo, seen, gender, wants) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)
-         ON CONFLICT(uid, sport) DO UPDATE SET name=?3, format=?5, area=?6, town=?7, lat=?8, lon=?9, days=?10, time=?11, note=?12, seen=?14, live=1, gender=?15, wants=?16,
+        `INSERT INTO players (uid, sport, name, level, format, area, town, lat, lon, days, time, note, elo, seen, gender, wants, weight) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
+         ON CONFLICT(uid, sport) DO UPDATE SET name=?3, format=?5, area=?6, town=?7, lat=?8, lon=?9, days=?10, time=?11, note=?12, seen=?14, live=1, gender=?15, wants=?16, weight=?17,
          elo = CASE WHEN games = 0 THEN ?13 ELSE elo END, level = ?4`,
         uid, sport, clean(post.name, 40), level, clean(post.format, 20), clean(post.area, 80), clean(ask.town, 60).toLowerCase(), spot(ask.lat, 90), spot(ask.lon, 180),
-        (Array.isArray(post.days) ? post.days : []).map((d) => clean(d, 3)).slice(0, 7).join(","), clean(post.time, 5), clean(post.note, 140), startRating(level), now, gender, onlyFor(post.with, gender),
+        (Array.isArray(post.days) ? post.days : []).map((d) => clean(d, 3)).slice(0, 7).join(","), clean(post.time, 5), clean(post.note, 140), startRating(level), now, gender, onlyFor(post.with, gender), WEIGHTS.indexOf(post.weight) + 1,
       );
       const [players, history, mySwipes, likes, games, months, pairs, reals] = await Promise.all([
         all("SELECT * FROM players WHERE sport = ? AND (live = 1 AND seen > ? OR uid = ?) ORDER BY seen DESC LIMIT 400", sport, now - 60 * DAY, uid),
@@ -305,14 +310,32 @@ export function onRequest({ request, env }) {
     const blocked = (other) => one("SELECT 1 AS x FROM swipes WHERE sport = ?1 AND yes = -1 AND ((a = ?2 AND b = ?3) OR (a = ?3 AND b = ?2))", sport, uid, other);
     const say = (t) => `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(`${t.day}T12:00:00Z`).getUTCDay()]} ${Number(t.day.slice(8))}, ${t.time}, ${t.place}`;
     const rally = (id) => [...crypto.getRandomValues(new Uint8Array(id))].map((x) => x.toString(16).padStart(2, "0")).join("");
+    // sparring only with a coach there: both have to say so
+    const promised = () => {
+      if (duelOf(sport).promise && ask.safe !== true) throw new Refuse("Tick the safety box first.", 400);
+    };
+    // which race or contest it is, so both train for the same one
+    const chosen = () => {
+      const what = clean(ask.what, 20);
+      if (!DUELS[sport] || sport === "tennis") return "";
+      if (!DUELS[sport].kinds.includes(what) || isAnyKind(what)) throw new Refuse(DUELS[sport].ask, 400);
+      return what;
+    };
     if (ask.do === "dare") {
       needThem();
       const t = terms();
+      promised();
+      const what = chosen();
       const name = await grown();
       const post = await record(project, token, `partnerPosts/${them}_${sport}`).catch(() => null);
       if (!post || (await blocked(them))) throw new Refuse("That player is not taking challenges now.", 404);
       await finished();
       const theirs = onlyFor(post.with, (await one("SELECT gender FROM players WHERE uid = ? AND sport = ?", them, sport))?.gender);
+      if (sport === "boxing") {
+        const [a, b] = [await mine(), await one("SELECT weight, level FROM players WHERE uid = ? AND sport = ?", them, sport)];
+        if (!a?.weight) throw new Refuse("Say your own weight and level first.", 409);
+        if (!b || !fairFight(a, b)) throw new Refuse("You two are too far apart in weight or level to spar.", 409);
+      }
       if (!suits({ gender: myGender }, { wants: theirs })) throw new Refuse(`${clean(post.name, 40)} is looking to play ${theirs.toLowerCase()}.`, 409);
       const free = (Array.isArray(post.days) ? post.days : []).map((x) => clean(x, 3));
       const wanted = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(`${t.day}T12:00:00Z`).getUTCDay()];
@@ -323,8 +346,8 @@ export function onRequest({ request, env }) {
       const today = await one("SELECT COUNT(*) AS n FROM dares WHERE a = ? AND at > ?", uid, now - DAY);
       if (today.n >= 10) throw new Refuse("That is enough challenges for today.", 429);
       const id = rally(12);
-      await run("INSERT INTO dares (id, sport, a, b, a_name, b_name, day, time, place, at, start, spot, other_day) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", id, sport, uid, them, name, clean(post.name, 40) || "A player", t.day, t.time, t.place, now, t.start, t.key, otherDay ? 1 : 0);
-      await tell(them, { title: `${name} challenged you!`, body: `${otherDay ? "On another day: " : ""}${say(t)}. Do you accept?`, tag: `dare-${id}` });
+      await run("INSERT INTO dares (id, sport, a, b, a_name, b_name, day, time, place, at, start, spot, other_day, what) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, sport, uid, them, name, clean(post.name, 40) || "A player", t.day, t.time, t.place, now, t.start, t.key, otherDay ? 1 : 0, what);
+      await tell(them, { title: `${name} challenged you!`, body: `${what ? `${what}. ` : ""}${otherDay ? "On another day: " : ""}${say(t)}. Do you accept?`, tag: `dare-${id}` });
       return json({ ok: true });
     }
     // what someone acts on is no longer news to them
@@ -341,10 +364,11 @@ export function onRequest({ request, env }) {
       }
       if (ask.say === "no") {
         await run("UPDATE dares SET state = 'no' WHERE id = ? AND state = 'ask'", dare.id);
-        await tell(other, { title: `${dare.b_name} cannot play this time`, body: "Try another day or another player.", tag: `dare-${dare.id}` });
+        await tell(other, { title: `${dare.b_name} cannot make it this time`, body: "Try another day or someone else.", tag: `dare-${dare.id}` });
         return json({ ok: true });
       }
       await grown();
+      promised();
       if (ask.say === "yes" && dare.start < now) throw new Refuse("That time has passed. Suggest another one.", 409);
       await finished();
       if (await blocked(other)) throw new Refuse("That player is not taking challenges now.", 404);
@@ -429,14 +453,14 @@ export function onRequest({ request, env }) {
       const back = await one("SELECT yes FROM swipes WHERE sport = ? AND a = ? AND b = ?", sport, them, uid);
       if (back?.yes === 1) {
         const made = await run("INSERT INTO pairs (id, sport, a, b, at) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET open = 1, at = ?5 WHERE open = 0", pairId(sport, uid, them), sport, uid, them, now);
-        if (made.meta.changes) await tell(them, { title: `${self.name} wants to play you too!`, body: "It is a match. Agree a day.", tag: `match-${uid}` });
+        if (made.meta.changes) await tell(them, { title: `${self.name} wants to ${duelOf(sport).go.toLowerCase()}${sport === "tennis" ? "" : " with"} you too!`, body: "It is a match. Agree a day.", tag: `match-${uid}` });
         return json({ match: true, name: other.name });
       }
       // one quiet nudge a day, without saying who
       if (back?.yes !== -1) {
         const key = `want:${them}:${Math.floor(now / DAY)}`;
         const first = await run("INSERT OR IGNORE INTO sent (k, uid, at) VALUES (?, ?, ?)", key, uid, now);
-        if (first.meta.changes) await tell(them, { title: "Someone wants to play you", body: "Open Grassroots and see who is near you.", tag: "want" });
+        if (first.meta.changes) await tell(them, { title: sport === "tennis" ? "Someone wants to play you" : `Someone wants to ${duelOf(sport).go.toLowerCase()} with you`, body: "Open Grassroots and see who is near you.", tag: "want" });
       }
       return json({ match: false });
     }
@@ -453,10 +477,11 @@ export function onRequest({ request, env }) {
       const words = clean(ask.score, 30);
       ask.score = "";
       if (words && result !== "none") {
-        const sets = parseSets(words);
-        if (!sets) throw new Refuse("Write the score like 6-4 6-3.", 400);
-        if (winnerOf(sets) !== ask.won) throw new Refuse("The score does not match who won.", 400);
-        ask.score = writeSets(sets);
+        const how = duelOf(sport).score;
+        const read = readScore(words, how);
+        if (!read) throw new Refuse(how === "time" ? "Write the times like 24:10 v 25:02." : how === "count" ? "Write how many each of you did." : sport === "boxing" ? "Write the rounds like 10-9 10-9." : "Write the score like 6-4 6-3.", 400);
+        if (read.won !== ask.won) throw new Refuse("The score does not match who won.", 400);
+        ask.score = read.words;
       }
       return result;
     };

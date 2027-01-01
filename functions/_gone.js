@@ -31,7 +31,7 @@ export async function leave(db, { uid, email }, now) {
   const run = (sql) => db.prepare(sql).bind(uid);
   await db.batch([
     run("DELETE FROM players WHERE uid = ? AND games = 0"),
-    db.prepare("UPDATE OR REPLACE players SET uid = ?1, name = 'Former player', area = '', town = '', lat = NULL, lon = NULL, days = '', time = '', note = '', gender = '', wants = '', live = 0, seen = ?2 WHERE uid = ?3").bind(code, now, uid),
+    db.prepare("UPDATE OR REPLACE players SET uid = ?1, name = 'Former player', area = '', town = '', lat = NULL, lon = NULL, days = '', time = '', note = '', gender = '', wants = '', weight = 0, live = 0, seen = ?2 WHERE uid = ?3").bind(code, now, uid),
     run("DELETE FROM swipes WHERE (a = ?1 OR b = ?1) AND yes <> -1"),
     run("DELETE FROM marks WHERE game IN (SELECT id FROM games WHERE (a = ?1 OR b = ?1) AND state <> 'yes')"),
     run("DELETE FROM games WHERE (a = ?1 OR b = ?1) AND state <> 'yes'"),

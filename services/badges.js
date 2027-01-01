@@ -1,5 +1,5 @@
 // Badges of honour. Only games both players agreed on can earn a winning badge.
-import { countsWins, recordFor, sessionWord } from "./journal";
+import { recordFor, sessionWord } from "./journal";
 import { SPORTS } from "./sports";
 
 const bestRun = (list) => {
@@ -15,7 +15,7 @@ const bestRun = (list) => {
 
 export function badgesFor(journal, sport) {
   const record = recordFor(journal, sport);
-  const wins = countsWins(sport);
+  const wins = true; // every sport has games to win now
   const words = sessionWord(sport, 2);
   const rivals = new Set(record.list.map((game) => game.vsUid || game.vs).filter(Boolean)).size;
   const sports = SPORTS.filter((item) => recordFor(journal, item.key).played).length;

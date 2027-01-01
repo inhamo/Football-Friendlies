@@ -1,5 +1,7 @@
 // Who should you play next? Sixteen small answers, each between 0 and 1, added
 // up by importance. Everything here is plain arithmetic, so it can be tested.
+import { isAnyKind } from "../services/sports";
+
 const clamp = (x) => Math.max(0, Math.min(1, x));
 const DAY = 864e5;
 export const START = { Beginner: 900, Improver: 1050, "Club player": 1200, Strong: 1350 };
@@ -52,7 +54,7 @@ export function score(me, them, bond = {}, now = Date.now(), width = 1) {
     manners: clamp((fair(them.stars, them.starred, 4.1) - 1) / 4),
     days: mine.size && them.days.length ? clamp(shared.length / Math.min(2, mine.size)) : 0.4,
     time: h1 === null || h2 === null ? 0.5 : clamp(1 - Math.abs(h1 - h2) / 6),
-    format: me.format === them.format || me.format === "Either" || them.format === "Either" ? 1 : 0.1,
+    format: me.format === them.format || isAnyKind(me.format) || isAnyKind(them.format) ? 1 : 0.1,
     comes: clamp(fair(them.came, them.cameAsked, 0.9)),
     wantsYou: bond.likesMe ? 1 : 0.3,
     active: clamp(1 - quiet / 30),
