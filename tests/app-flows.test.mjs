@@ -23,7 +23,8 @@ registerHooks({
 
 let env, app;
 const now = (uid, token) => globalThis.useDb(env.authenticatedContext(uid, token).firestore());
-const read = (path) => env.withSecurityRulesDisabled(async (c) => (await getDoc(doc(c.firestore(), path))).data());
+const behind = async (work) => { let found; await env.withSecurityRulesDisabled(async (c) => { found = await work(c.firestore()); }); return found; };
+const read = (path) => behind(async (db) => (await getDoc(doc(db, path))).data());
 const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
 const quiet = async (work) => { try { return await work; } catch (error) { throw new Error(`${error.message}`); } };
 // what signing up writes (services/firebaseAuth.js, writeUserProfile)
@@ -81,7 +82,6 @@ test("teams, players, a friendly from challenge to ranking", async () => {
   now("ann"); const c = await app.createTeamChallenge("ann", t1, t2, { day: day(6), time: "15:00", venue: "Stodart" });
   now("bob"); const changed = await app.negotiateTeamChallenge(c, "bob", t2, t1, { day: day(7), time: "15:00", venue: "Stodart" });
   now("ann"); let { match } = await app.acceptTeamChallenge(changed, "ann", t1, t2);
-  await app.ensureCaptainConversation(t1, t2, match.id, c.id);
   assert.ok(await read(`conversations/match_${match.id}`), "the match chat opens");
   const fresh = async () => { match = { ...(await read(`matches/${match.id}`)), id: match.id }; return match; };
   await app.requestMatchReschedule(match, t1.id, "ann", day(8), "16:00", "Rain"); now("bob"); await app.respondMatchReschedule(await fresh(), t2.id, "bob", true);
@@ -104,7 +104,7 @@ test("teams, players, a friendly from challenge to ranking", async () => {
   now("ann"); const cup = await app.createLeagueRecord("ann", await app.loadTeamRecord(t1.id), league);
   now("bob"); await app.joinLeagueRecord(cup, await app.loadTeamRecord(t2.id), "bob"); await app.syncLeagueSchedule(cup.id, "bob").catch(() => {});
   now("ann"); await app.syncLeagueSchedule(cup.id, "ann");
-  const list = await env.withSecurityRulesDisabled(async (x) => (await x.firestore().collection("matches").where("competitionId", "==", cup.id).get()).docs.map((d) => ({ ...d.data(), id: d.id })));
+  const list = await behind(async (db) => (await db.collection("matches").where("competitionId", "==", cup.id).get()).docs.map((d) => ({ ...d.data(), id: d.id })));
   assert.ok(list.length, "league games exist");
   const g = list[0]; await app.completeMatchRecord(g.id, { homeScore: 3, awayScore: 1 }, t1.id, "ann"); now("bob"); await quiet(app.confirmMatchResultRecord(g.id, t2.id, "bob"));
   // leaving a team, and closing it
