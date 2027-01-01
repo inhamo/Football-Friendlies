@@ -111,7 +111,8 @@ export async function onRequest({ request, env }) {
     const key = say.once || say.quiet;
     const fresh = await db.prepare("INSERT OR IGNORE INTO sent (k, uid, at) VALUES (?, ?, ?)").bind(key, uid, now).run();
     if (!fresh.meta.changes) return json({ sent: 0 });
-    await db.prepare("DELETE FROM sent WHERE at < ?").bind(now - 48 * HOUR).run();
+    // alerts are forgotten after two days; the monthly limits need their memory
+    await db.prepare("DELETE FROM sent WHERE at < ?1 AND (at < ?2 OR NOT (k LIKE 'name:%' OR k LIKE 'gender:%' OR k LIKE 'recruit:%'))").bind(now - 48 * HOUR, now - 200 * 24 * HOUR).run();
     const to = [...new Set(say.to)].filter((x) => x && x !== uid).slice(0, 60);
     return json({ sent: await ring(db, to, { title: say.title, body: say.body, open: say.open, tag: `${ask.kind}-${ask.id}`.slice(0, 120) }) });
   } catch (problem) {

@@ -18,25 +18,39 @@ const youth = (team) => /^U\d/i.test(String(team?.ageGroup || "").trim()) || /yo
 export function plainJpeg(data) {
   if (data.length < 200 || data[0] !== 0xff || data[1] !== 0xd8) return null;
   const parts = [data.subarray(0, 2)];
+  const done = () => {
+    const out = new Uint8Array(parts.reduce((all, part) => all + part.length, 0));
+    let put = 0;
+    for (const part of parts) { out.set(part, put); put += part.length; }
+    return out;
+  };
   let at = 2;
-  while (at + 4 < data.length) {
+  let drawn = false;
+  while (at + 1 < data.length) {
     if (data[at] !== 0xff) return null;
     const mark = data[at + 1];
     if (mark === 0xff) { at += 1; continue; }
-    if (mark === 0xda) {
-      parts.push(data.subarray(at));
-      const out = new Uint8Array(parts.reduce((all, part) => all + part.length, 0));
-      let put = 0;
-      for (const part of parts) { out.set(part, put); put += part.length; }
-      return out;
-    }
+    // the picture ends here: some phones hide a second picture, a film or a place after it
+    if (mark === 0xd9) { parts.push(data.subarray(at, at + 2)); return drawn ? done() : null; }
+    if (at + 4 > data.length) return null;
     const size = 2 + data[at + 2] * 256 + data[at + 3];
-    if (size < 4) return null;
+    if (size < 4 || at + size > data.length) return null;
     // keep what draws the picture (tables, sizes, JFIF, colour); drop the rest
-    if (!(mark >= 0xe1 && mark <= 0xef && mark !== 0xe2 && mark !== 0xee) && mark !== 0xfe) parts.push(data.subarray(at, at + size));
+    const colour = mark === 0xe2 && String.fromCharCode(...data.subarray(at + 4, at + 15)) === "ICC_PROFILE";
+    if (mark === 0xda) {
+      let end = at + size;
+      while (end + 1 < data.length && !(data[end] === 0xff && data[end + 1] !== 0 && data[end + 1] !== 0xff && !(data[end + 1] >= 0xd0 && data[end + 1] <= 0xd7))) end += 1;
+      if (end + 1 >= data.length) end = data.length;
+      parts.push(data.subarray(at, end));
+      drawn = true;
+      at = end;
+      continue;
+    }
+    if (!(mark >= 0xe1 && mark <= 0xef && !colour && mark !== 0xee) && mark !== 0xfe) parts.push(data.subarray(at, at + size));
     at += size;
   }
-  return null;
+  // cut short on the way here: still a picture
+  return drawn ? done() : null;
 }
 
 export function onRequest({ request, env }) {

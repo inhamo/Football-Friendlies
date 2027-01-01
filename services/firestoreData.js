@@ -23,7 +23,7 @@ import {
   limit,
   orderBy,
 } from "firebase/firestore";
-import { firebaseConfigured, firestore } from "./firebaseClient";
+import { firebaseAuth, firebaseConfigured, firestore } from "./firebaseClient";
 import { FIREBASE_CONFIGURATION_ERROR } from "./firebaseConfig";
 
 export const COLLECTIONS = Object.freeze({
@@ -61,6 +61,7 @@ export const COLLECTIONS = Object.freeze({
 
 const requireFirebase = () => {
   if (!firebaseConfigured) throw new Error(FIREBASE_CONFIGURATION_ERROR);
+  if (firebaseAuth?.currentUser?.isAnonymous) throw new Error("Join free first.");
 };
 const records = (snapshot) =>
   snapshot.docs.map((item) => ({ ...item.data(), id: item.id }));
@@ -378,7 +379,9 @@ export async function loadAvailabilityPosts() {
 
 export const requestToJoinTeam = once(async function requestToJoinTeam(ownerId, team, profileId) {
   requireFirebase();
-  const reference = await addDoc(collection(firestore, COLLECTIONS.matchRequests), {
+  // one request per person and team; the team can only add people who asked
+  const reference = doc(firestore, COLLECTIONS.matchRequests, `join_${team.id}_${ownerId}`);
+  await setDoc(reference, {
     ownerId,
     recipientUserIds: unique([team.ownerId, ...(team.adminIds || [])]),
     teamId: team.id,
@@ -1555,18 +1558,20 @@ export async function ensurePlayerConversation(team, profile) {
     team.ownerId,
     ...(team.adminIds || []),
     profile.ownerId,
-    guardianId,
+    youth ? guardianId : "",
   ]);
+  if (youth && !guardianId)
+    throw new Error("This player is under 18. Use the team chat, or ask for their parent or guardian.");
   await setDoc(
     doc(firestore, COLLECTIONS.conversations, id),
     {
       scope: "player",
       teamId: team.id,
+      playerId: profile.ownerId,
       title: `${profile.name || "Player"} and ${team.name}`,
       participantIds,
       youthParticipantIds: youth ? [profile.ownerId] : [],
-      guardianIncluded:
-        !youth || Boolean(guardianId) || team.adminIds?.length > 0,
+      guardianIncluded: !youth || Boolean(guardianId),
       archived: false,
       active: true,
       closedAt: null,
@@ -1588,13 +1593,13 @@ export async function ensureDirectConversation(actorId, target) {
       Date.now() - new Date(target.dateOfBirth).getTime() <
         18 * 365.25 * 86400000);
   const guardianId =
-    target.guardianAccountId || target.approvedTeamAdultId || "";
+    target.guardianAccountId || "";
   if (youth && !guardianId)
     throw new Error(
-      "A guardian or approved team adult must be linked before private youth messaging.",
+      "This player is under 18. Only chat with their parent or guardian in the chat.",
     );
   const conversationPair = [actorId, target.ownerId].sort();
-  const participantIds = unique([...conversationPair, guardianId]);
+  const participantIds = unique([...conversationPair, youth ? guardianId : ""]);
   const id = `direct_${conversationPair.join("_")}`;
   await setDoc(
     doc(firestore, COLLECTIONS.conversations, id),

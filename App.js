@@ -10979,16 +10979,13 @@ function MoreDetail({
                           return;
                         }
                         try {
-                          await onAddPlayer(profile);
-                          Alert.alert(
-                            "Player added",
-                            `${profile.name} is now in your team.`,
-                          );
-                        } catch {
+                          const how = await onAddPlayer(profile);
+                          toast(how === "added" ? `${profile.name} is now in your team.` : `Invite sent to ${callName(profile.name)}.`);
+                        } catch (error) {
                           showActionError(
-                            "The player was not added.",
-                            "The squad update did not finish.",
-                            "Check the player’s team status and connection, then add again.",
+                            "The invite was not sent.",
+                            plainError(error) || "It did not finish.",
+                            "They can also find your team in Teams and ask to join.",
                           );
                         }
                       }}
@@ -11004,12 +11001,12 @@ function MoreDetail({
                           ? "REMOVE"
                           : assignedTeamName
                             ? "DISCUSS MOVE"
-                            : "ADD"}
+                            : teamJoinRequests.some((item) => item.ownerId === profile.ownerId && item.teamId === team?.id) ? "ADD" : "INVITE"}
                       </AppText>
                     </Pressable>
                   }
                   secondaryAction={
-                    !added ? (
+                    !added && !profile.isYouth ? (
                       <Pressable
                         style={s.outlineButton}
                         onPress={() => onStartPlayerChat(profile)}
@@ -11606,14 +11603,14 @@ function RoleToolScreen({
               )}
               <AppText style={s.saveLineupText}>
                 {inviteBusy
-                  ? "ADDING"
+                  ? "SENDING"
                   : sent
                     ? inviteType === "Player"
-                      ? "PLAYER ADDED"
+                      ? "DONE"
                       : "REQUEST SENT"
                     : selectedProfile
                       ? inviteType === "Player"
-                        ? "ADD PLAYER"
+                        ? "INVITE PLAYER"
                         : `SEND ${inviteType.toUpperCase()} REQUEST`
                       : "CHOOSE SOMEONE ABOVE"}
               </AppText>
@@ -17319,6 +17316,18 @@ function App() {
     ]);
     return refreshed;
   };
+  // Nobody is put in a team without saying so: somebody who asked is added,
+  // anybody else gets an invitation and decides for themselves.
+  const addOrInvite = async (profile) => {
+    const asked = teamJoinRequests.find((item) => item.ownerId === profile.ownerId && item.teamId === activeTeam?.id);
+    if (asked) {
+      await acceptTeamJoinRequest(asked, profile);
+      return "added";
+    }
+    if (!activeTeam?.id) throw new Error("Create a team before adding players.");
+    await askMatch("", { do: "recruit", who: profile.ownerId, kind: "team", id: activeTeam.id });
+    return "invited";
+  };
   const startPlayerChat = async (profile) => {
     if (isMinor) throw new Error(ASK_PARENT);
     if (!activeTeam?.id) throw new Error("Create a team first.");
@@ -18094,7 +18103,7 @@ function App() {
               onCreateTeam={createTeam}
               onUpdateTeam={updateTeam}
               publicProfiles={publicProfiles}
-              onAddPlayer={addPlayer}
+              onAddPlayer={addOrInvite}
               onRemovePlayer={removePlayer}
               teamJoinRequests={teamJoinRequests}
               onAcceptJoinRequest={acceptTeamJoinRequest}
@@ -21573,7 +21582,7 @@ function GenderRow() {
   if (!me?.setGender) return null;
   return (
     <View style={[my.alert, { flexDirection: "column", alignItems: "stretch" }]}>
-      <View style={my.goodRow}><Ionicons name="people-outline" size={26} color={C.redDark} /><View style={{ flex: 1 }}><AppText style={my.rowTitle}>I play as</AppText><AppText style={my.rowSub}>For your matches and your ranking table.</AppText></View></View>
+      <View style={my.goodRow}><Ionicons name="people-outline" size={26} color={C.redDark} /><View style={{ flex: 1 }}><AppText style={my.rowTitle}>I play as</AppText><AppText style={my.rowSub}>For your matches and your ranking table. You can change it once in six months.</AppText></View></View>
       <Choices options={[["female", "Woman"], ["male", "Man"], ["", "Not said"]]} value={me.gender} onChange={(gender) => me.setGender(gender).then(() => toast("Saved."), failed)} />
     </View>
   );

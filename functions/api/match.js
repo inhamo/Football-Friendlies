@@ -79,8 +79,21 @@ export function onRequest({ request, env }) {
       return json({ ok: true });
     }
     const tell = (who, words) => note(db, [who].flat(), { open: "Partners", ...words }).catch(() => 0);
+    // Women who only want to play women rely on this, so it cannot be switched
+    // back and forth: one change (a mistake), then it stays for six months.
+    const genderOf = async (profile) => {
+      const said = ["male", "female"].includes(profile.gender) ? profile.gender : "";
+      if (!said) return "";
+      const told = (await all("SELECT k FROM sent WHERE uid = ? AND k LIKE 'gender:%' AND at > ? ORDER BY at DESC LIMIT 3", uid, now - 180 * DAY)).map((x) => x.k.split(":")[2]);
+      if (told[0] === said) return said;
+      if (told.length >= 2) return told[0];
+      await run("INSERT OR IGNORE INTO sent (k, uid, at) VALUES (?, ?, ?)", `gender:${uid}:${said}:${now}`, uid, now);
+      if (told.length) await run("UPDATE players SET gender = ? WHERE uid = ? AND gender <> ''", said, uid);
+      return said;
+    };
     const holes = (list) => list.map(() => "?").join(",");
     const dareName = (d) => (d.a === uid ? d.b_name : d.a_name);
+    const dareOther = (d) => (d.a === uid ? d.b : d.a);
     if (ask.do === "mine") {
       // Everything on my calendar, in every sport. Both players read the same record.
       await settle(db, now, uid);
@@ -183,7 +196,7 @@ export function onRequest({ request, env }) {
     if (ask.do === "deck") {
       const profile = await record(project, token, `users/${uid}`);
       if (profile.agreed?.age !== "18+") throw new Refuse("Player matching is for members who are 18 or over.");
-      const gender = ["male", "female"].includes(profile.gender) ? profile.gender : "";
+      const gender = await genderOf(profile);
       const today = new Date(now - DAY / 2).toISOString().slice(0, 10);
       const dares = (await all("SELECT * FROM dares WHERE sport = ?1 AND (a = ?2 OR b = ?2) AND state IN ('ask','yes') AND day >= ?3 ORDER BY state, day LIMIT 20", sport, uid, today))
         .map((d) => ({ id: d.id, mine: d.a === uid, uid: d.a === uid ? d.b : d.a, name: d.a === uid ? d.b_name : d.a_name, day: d.day, time: d.time, place: d.place, state: d.state }));
@@ -248,7 +261,7 @@ export function onRequest({ request, env }) {
         const taste = liked.reduce((a, b) => a + b, 0) / liked.length;
         people.forEach((p) => { bond(p.uid).taste = taste; });
       }
-      const blocked = new Set([...likes, ...mySwipes].filter((x) => x.yes === -1).map((x) => x.a || x.b));
+      const blocked = new Set((await all("SELECT a, b FROM swipes WHERE yes = -1 AND (a = ?1 OR b = ?1)", uid)).map((x) => (x.a === uid ? x.b : x.a)));
       const swiped = Object.fromEntries(mySwipes.map((s) => [s.b, s]));
       const paired = new Set(pairs.map((p) => (p.a === uid ? p.b : p.a)));
       const free = people.filter((p) => {
@@ -304,10 +317,11 @@ export function onRequest({ request, env }) {
     const grown = async () => {
       const profile = await record(project, token, `users/${uid}`);
       if (profile.agreed?.age !== "18+") throw new Refuse("Player matching is for members who are 18 or over.");
-      myGender = clean(profile.gender, 10);
+      myGender = await genderOf(profile);
       return clean(profile.displayName, 40) || "A player";
     };
-    const blocked = (other) => one("SELECT 1 AS x FROM swipes WHERE sport = ?1 AND yes = -1 AND ((a = ?2 AND b = ?3) OR (a = ?3 AND b = ?2))", sport, uid, other);
+    // a block is about the person, so it holds in every sport
+    const blocked = (other, mine = uid) => one("SELECT 1 AS x FROM swipes WHERE yes = -1 AND ((a = ?1 AND b = ?2) OR (a = ?2 AND b = ?1))", mine, other);
     const say = (t) => `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(`${t.day}T12:00:00Z`).getUTCDay()]} ${Number(t.day.slice(8))}, ${t.time}, ${t.place}`;
     const rally = (id) => [...crypto.getRandomValues(new Uint8Array(id))].map((x) => x.toString(16).padStart(2, "0")).join("");
     // sparring only with a coach there: both have to say so
@@ -416,7 +430,7 @@ export function onRequest({ request, env }) {
       if (now > dare.start) throw new Refuse("That game has started.", 409);
       if ([dare.a, dare.b].includes(them)) throw new Refuse("They are already playing.", 409);
       const friend = await one("SELECT name, handle FROM names WHERE uid = ? AND grown = 1", them);
-      if (!friend || (await blocked(them)) || (await blocked(them === dare.a ? dare.b : dare.a))) throw new Refuse("That person cannot be invited.", 404);
+      if (!friend || (await blocked(them)) || (await blocked(them, dareOther(dare)))) throw new Refuse("That person cannot be invited.", 404);
       const there = await one("SELECT COUNT(*) AS n FROM joins WHERE dare = ? AND state IN ('ask','yes')", dare.id);
       if (there.n >= 2) throw new Refuse("Four players is the most for one game.", 409);
       const made = await run("INSERT INTO joins (dare, uid, name, side, state, at) VALUES (?1,?2,?3,?4,'ask',?5) ON CONFLICT(dare, uid) DO UPDATE SET side = ?4, state = 'ask', at = ?5 WHERE state = 'no'", dare.id, them, friend.name || friend.handle, uid, now);
@@ -444,11 +458,14 @@ export function onRequest({ request, env }) {
       needThem();
       const yes = ask.yes === true ? 1 : ask.yes === "never" ? -1 : 0;
       const other = await one("SELECT * FROM players WHERE uid = ? AND sport = ?", them, sport);
-      if (!other || (yes === 1 && !suits(self, other))) throw new Refuse("That player has gone.", 404);
+      if (!other || (yes === 1 && (!suits(self, other) || (await blocked(them))))) throw new Refuse("That player has gone.", 404);
       const today = await one("SELECT COUNT(*) AS n FROM swipes WHERE a = ? AND at > ?", uid, now - DAY);
       if (today.n >= 150) throw new Refuse("That is enough for today. More tomorrow.", 429);
       await run("INSERT INTO swipes (sport, a, b, yes, at) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(sport, a, b) DO UPDATE SET yes=?4, at=?5", sport, uid, them, yes, now);
-      if (yes === -1) await run("UPDATE pairs SET open = 0 WHERE id = ?", pairId(sport, uid, them));
+      if (yes === -1) {
+        await run("UPDATE pairs SET open = 0 WHERE (a = ?1 AND b = ?2) OR (a = ?2 AND b = ?1)", uid, them);
+        await run("UPDATE dares SET state = 'no' WHERE state = 'ask' AND ((a = ?1 AND b = ?2) OR (a = ?2 AND b = ?1))", uid, them);
+      }
       if (yes !== 1) return json({ match: false });
       const back = await one("SELECT yes FROM swipes WHERE sport = ? AND a = ? AND b = ?", sport, them, uid);
       if (back?.yes === 1) {

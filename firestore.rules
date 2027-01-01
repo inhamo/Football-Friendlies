@@ -160,6 +160,13 @@ service cloud.firestore {
     function numberIn(data, field) {
       return data.get(field, 0);
     }
+    // Only the table this game belongs to, and only by what it was worth.
+    function tableMoves(group, worth) {
+      let old = resource.data.get("statsByCompetition", {});
+      let next = request.resource.data.statsByCompetition;
+      return next.diff(old).affectedKeys().hasOnly([group])
+        && next[group].points == old.get(group, {}).get("points", 0) + worth;
+    }
     // A team's record moves only in the same step in which the other team
     // confirms a real result, and only by exactly what that result is worth.
     function verifiedMatchStatsUpdate(teamId) {
@@ -173,8 +180,6 @@ service cloud.firestore {
       let worth = mine > theirs ? 3 : (mine == theirs ? 1 : 0);
       let old = resource.data.get("stats", {});
       let next = request.resource.data.stats;
-      let group = was.get("competitionId", "") == "" ? "friendlies" : "competition_" + was.competitionId;
-      let table = request.resource.data.statsByCompetition;
       return signedIn()
         && was.get("statsApplied", false) != true
         && now.statsApplied == true
@@ -190,10 +195,7 @@ service cloud.firestore {
         && next.rankingScore <= numberIn(old, "rankingScore") + worth * 2
         && next.get("wins", 0) == numberIn(old, "wins") + (worth == 3 ? 1 : 0)
         && next.get("losses", 0) == numberIn(old, "losses") + (worth == 0 ? 1 : 0)
-        // only the table this game belongs to, and only by what it was worth
-        && table.diff(resource.data.get("statsByCompetition", {})).affectedKeys().hasOnly([group])
-        && table[group].points
-          == resource.data.get("statsByCompetition", {}).get(group, {}).get("points", 0) + worth
+        && tableMoves(was.get("competitionId", "") == "" ? "friendlies" : "competition_" + was.competitionId, worth)
         && next.get("tournamentsWon", 0) == numberIn(old, "tournamentsWon")
         && next.get("players", 0) == numberIn(old, "players");
     }
