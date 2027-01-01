@@ -75,6 +75,10 @@ export function chatFor(uid, chat) {
   const mine = [myName, firebaseAuth?.currentUser?.displayName, chat.names?.[uid]].filter(Boolean);
   return { ...chat, title: chat.names?.[other] || (chat.title && !mine.includes(chat.title) ? chat.title : "Private chat") };
 }
+async function keepMyName(reference, chat, uid, name) {
+  if (chat.scope !== "direct" || !name || chat.names?.[uid] === name) return;
+  await updateDoc(reference, { [`names.${uid}`]: String(name).slice(0, 40) }).catch((error) => console.warn("name not kept", error?.message));
+}
 const unique = (values) => [...new Set(values.filter(Boolean))];
 const footballCategory = (record = {}) =>
   record.teamCategory || record.competitionCategory || "Mixed/Open";
@@ -1611,8 +1615,16 @@ export async function ensureDirectConversation(actorId, target, actorName = "") 
   const conversationPair = [actorId, target.ownerId].sort();
   const participantIds = unique([...conversationPair, youth ? guardianId : ""]);
   const id = `direct_${conversationPair.join("_")}`;
+  const reference = doc(firestore, COLLECTIONS.conversations, id);
+  // already there: open it, and only write what is missing
+  const have = (await getDoc(reference).catch(() => null))?.data();
+  if (have) {
+    if (have.archived || have.active === false) await updateDoc(reference, { archived: false, active: true, closedAt: null, updatedAt: serverTimestamp() });
+    await keepMyName(reference, have, actorId, actorName || myName);
+    return { id, scope: "direct", participantIds };
+  }
   await setDoc(
-    doc(firestore, COLLECTIONS.conversations, id),
+    reference,
     {
       scope: "direct",
       title: target.name || target.organization || "Private conversation",
@@ -1716,8 +1728,7 @@ export const sendConversationMessage = once(async function sendConversationMessa
   });
   await batch.commit();
   // on its own, so a message never waits for it or fails with it
-  if (conversation.scope === "direct" && myName && conversation.names?.[senderId] !== myName)
-    await updateDoc(conversationRef, { [`names.${senderId}`]: myName }).catch((error) => console.warn("name not kept", error?.message));
+  await keepMyName(conversationRef, conversation, senderId, myName);
   tellPhones("message", id);
   return messageRef;
 });
