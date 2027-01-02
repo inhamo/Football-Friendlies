@@ -6,7 +6,7 @@ import { note } from "../_ring";
 import { settle, count, STARTED } from "../_games";
 import { comeBack, leave } from "../_gone";
 import { flipScore, gapOf, readScore } from "../../services/setScore";
-import { DUELS, duelOf, isAnyKind, WEIGHTS } from "../../services/sports";
+import { onCourt, DUELS, duelOf, isAnyKind, WEIGHTS } from "../../services/sports";
 import { deck, km, startRating } from "../_score";
 
 const DAY = 864e5;
@@ -331,7 +331,7 @@ export function onRequest({ request, env }) {
     // which race or contest it is, so both train for the same one
     const chosen = () => {
       const what = clean(ask.what, 20);
-      if (!DUELS[sport] || sport === "tennis") return "";
+      if (!DUELS[sport] || onCourt(sport)) return "";
       if (!DUELS[sport].kinds.includes(what) || isAnyKind(what)) throw new Refuse(DUELS[sport].ask, 400);
       return what;
     };
@@ -470,14 +470,14 @@ export function onRequest({ request, env }) {
       const back = await one("SELECT yes FROM swipes WHERE sport = ? AND a = ? AND b = ?", sport, them, uid);
       if (back?.yes === 1) {
         const made = await run("INSERT INTO pairs (id, sport, a, b, at) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET open = 1, at = ?5 WHERE open = 0", pairId(sport, uid, them), sport, uid, them, now);
-        if (made.meta.changes) await tell(them, { title: `${self.name} wants to ${duelOf(sport).go.toLowerCase()}${sport === "tennis" ? "" : " with"} you too!`, body: "It is a match. Agree a day.", tag: `match-${uid}` });
+        if (made.meta.changes) await tell(them, { title: `${self.name} wants to ${duelOf(sport).go.toLowerCase()}${onCourt(sport) ? "" : " with"} you too!`, body: "It is a match. Agree a day.", tag: `match-${uid}` });
         return json({ match: true, name: other.name });
       }
       // one quiet nudge a day, without saying who
       if (back?.yes !== -1) {
         const key = `want:${them}:${Math.floor(now / DAY)}`;
         const first = await run("INSERT OR IGNORE INTO sent (k, uid, at) VALUES (?, ?, ?)", key, uid, now);
-        if (first.meta.changes) await tell(them, { title: sport === "tennis" ? "Someone wants to play you" : `Someone wants to ${duelOf(sport).go.toLowerCase()} with you`, body: "Open Grassroots and see who is near you.", tag: "want" });
+        if (first.meta.changes) await tell(them, { title: onCourt(sport) ? "Someone wants to play you" : `Someone wants to ${duelOf(sport).go.toLowerCase()} with you`, body: "Open Grassroots and see who is near you.", tag: "want" });
       }
       return json({ match: false });
     }

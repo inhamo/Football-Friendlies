@@ -183,7 +183,7 @@ function drawPlayer(ink, p, { x, y, rot = 0, sx = 1, sy = 1, arm = 1 }) {
 }
 
 // ---------------------------------------------------------------- the sports
-const SHAPES = { football: "football", rugby: "rugby", netball: "netball", basketball: "basketball", volleyball: "volleyball", cricket: "cricket", hockey: "hockey", tennis: "tennis", boxing: "boxing", athletics: "watch", fitness: "plate", swimming: "ring" };
+const SHAPES = { football: "football", rugby: "rugby", netball: "netball", basketball: "basketball", volleyball: "volleyball", cricket: "cricket", hockey: "hockey", tennis: "tennis", padel: "tennis", boxing: "boxing", athletics: "watch", fitness: "plate", swimming: "ring" };
 
 // what he holds, drawn from the leading hand
 function drawTool(tool, ink, gold, { hands, fn }, tee = 0) {
@@ -206,6 +206,12 @@ function drawTool(tool, ink, gold, { hands, fn }, tee = 0) {
   } else if (tool === "stick") {
     line(at(-40), 19, at(300), 22, gold);
     line(at(300), 24, at(318, 76), 26, gold);
+  } else if (tool === "paddle") {
+    // a padel bat: short handle, solid face with holes
+    line(at(-40), 20, at(130), 17);
+    const ring = (len, side, rx, ry, way) => Array.from({ length: 30 }, (_, i) => at(len + ry * sin((way * 2 * PI * i) / 30), side + rx * cos((way * 2 * PI * i) / 30))).map((p) => fn(p[0], p[1]));
+    ink.poly(ring(232, 0, 100, 122, -1));
+    for (const [len, side] of [[232, 0], [232, -46], [232, 46], [284, -25], [284, 25], [180, -25], [180, 25]]) ink.poly(ring(len, side, 12, 12, 1));
   } else {
     line(at(-30), 18, at(110), 15);
     const c = at(225);
@@ -966,14 +972,14 @@ export function loaderLayers(sport, t, size, ink = INK) {
     const squash = k < 0.1 ? 1 - k / 0.1 : k > 0.93 ? (k - 0.93) / 0.07 : 0;
     const shape = SHAPES[sport] || "football";
     const r = 225 * ballSize(shape);
-    const kit = { tennis: ["racket", 225, 0.5], cricket: ["bat", 235, 0.75], hockey: ["stick", 300, 0.9] }[shape];
+    const kit = { tennis: ["racket", 225, 0.5], cricket: ["bat", 235, 0.75], hockey: ["stick", 300, 0.9], padel: ["paddle", 225, 0.5] }[sport === "padel" ? sport : shape];
     let floor = 0;
     if (kit) {
       // a small ball is kept up on its own racket, bat or stick, so its size reads
       const [tool, middle, flat] = kit;
       const big = tool === "stick" ? 1.45 : 1.9;
       const nudge = 34 * (1 - lift) ** 3;
-      floor = (tool === "racket" ? 150 : tool === "bat" ? 205 : 270) + nudge;
+      floor = (tool === "racket" || tool === "paddle" ? 150 : tool === "bat" ? 205 : 270) + nudge;
       drawTool(tool, dark, gold, { hands: [null, [0, 0, 82]], fn: (u, v) => [(u - middle) * big + (tool === "stick" ? 0 : 60), 150 + nudge + v * big * flat] });
     } else dark.ellipse(0, -14, 190 * (1 - 0.55 * lift), 20 * (1 - 0.4 * lift));
     drawSport(shape, gold, mark, 0, floor + r * (1 - 0.22 * squash) + 440 * lift, r, -t * 3.4, 1 + 0.18 * squash, 1 - 0.22 * squash, t);
@@ -1682,6 +1688,7 @@ const SCENES = {
   },
 };
 
+SCENES.padel = { ...SCENES.tennis, tool: "paddle" };
 for (const scene of Object.values(SCENES)) scene.camera = [...scene.shots, ...ENDING];
 
 // ---------------------------------------------------------------- one frame

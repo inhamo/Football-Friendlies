@@ -17,6 +17,7 @@ export const SPORTS = [
   { key: "basketball", icon: "basketball", label: "Basketball", emoji: "🏀", kind: "team" },
   { key: "volleyball", icon: "volleyball", label: "Volleyball", emoji: "🏐", kind: "team" },
   { key: "tennis", icon: "tennis", label: "Tennis", emoji: "🎾", kind: "partner" },
+  { key: "padel", icon: "table-tennis", label: "Padel", emoji: "🎾", kind: "partner" },
   { key: "athletics", icon: "run-fast", label: "Running", emoji: "🏃", kind: "group" },
   { key: "fitness", icon: "dumbbell", label: "Fitness", emoji: "💪", kind: "group" },
   { key: "swimming", icon: "swim", label: "Swimming", emoji: "🏊", kind: "group" },
@@ -79,6 +80,7 @@ export const SPORT_KEYS = SPORTS.map((sport) => sport.key);
 // score "count" → 42 v 38, the higher one wins
 export const DUELS = {
   tennis: { tab: "Players", people: "players", want: "I want to play tennis", go: "Play", ask: "Singles or doubles?", kinds: PARTNER_FORMATS, usual: "Either", score: "sets", unit: "Set", placeHint: "Courts or area, and town", noteHint: "For example, I have balls, need a hitting partner" },
+  padel: { tab: "Players", people: "players", want: "I want to play padel", go: "Play", ask: "Singles or doubles?", kinds: PARTNER_FORMATS, usual: "Doubles", score: "sets", unit: "Set", placeHint: "Courts or area, and town", noteHint: "For example, we are three and need one more" },
   athletics: { tab: "Rivals", people: "runners", want: "I want to race", go: "Race", ask: "Which race?", kinds: ["100 m", "400 m", "1 km", "5 km", "10 km", "21 km", "Any distance"], usual: "Any distance", score: "time", scoreHint: "Write times like 24:10. For a sprint, 0:12.4", placeHint: "Track, park or route, and town", noteHint: "For example, I run 5 km in about 28 minutes", care: "Run in daylight, on a track or a busy route." },
   fitness: { tab: "Rivals", people: "people", want: "I want a challenge", go: "Compete", ask: "Which challenge?", kinds: ["Push-ups", "Squats", "Burpees", "Plank", "Any challenge"], usual: "Any challenge", score: "count", scoreHint: "How many each of you did. For a plank, count seconds.", placeHint: "Gym or park, and town", noteHint: "For example, I do 40 push-ups in a minute", care: "Warm up first. Stop if something hurts." },
   swimming: { tab: "Rivals", people: "swimmers", want: "I want to race", go: "Race", ask: "Which race?", kinds: ["25 m", "50 m", "100 m", "200 m", "Any distance"], usual: "Any distance", score: "time", scoreHint: "Write times like 0:48.5", placeHint: "Pool, and town", noteHint: "For example, freestyle, 50 m in about 45 seconds", care: "Only in a pool with a lifeguard, never alone." },
@@ -86,7 +88,9 @@ export const DUELS = {
 };
 export const oneOnOne = (sport) => Boolean(DUELS[sport]);
 export const duelOf = (sport) => DUELS[sport] || DUELS.tennis;
+// tennis and padel: you "play" each other, singles or doubles, and score in sets
+export const onCourt = (sport) => sport === "tennis" || sport === "padel";
 export const isAnyKind = (kind) => /^(Either|Any)\b/.test(kind || "");
 // Boxers only meet their own weight or the next one.
 export const WEIGHTS = ["Under 57 kg", "57-63 kg", "63-71 kg", "71-80 kg", "80-92 kg", "Over 92 kg"];
-export const levelWord = (level, sport) => (level === "Club player" && sport !== "tennis" ? "Regular" : level);
+export const levelWord = (level, sport) => (level === "Club player" && !onCourt(sport) ? "Regular" : level);

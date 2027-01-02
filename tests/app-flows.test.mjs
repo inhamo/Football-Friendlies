@@ -128,7 +128,7 @@ test("coaches, classes, partners, groups, places, posts, chats and reports", asy
   const group = await app.createGroupRecord("ann", { sport: "athletics", name: "Runners", place: "Park", days: ["Sun"], time: "06:00" });
   const ground = await app.createCommunityGround("ann", null, { name: "Courts", area: "Harare", landmark: "Gate", sports: ["tennis"] });
   const post = await app.createOpportunityRecord("ann", null, { type: "Trial", title: "Keeper wanted", area: "Harare", details: "Come along" });
-  for (const sport of ["tennis", "boxing"]) { await app.savePartnerPost("ann", { sport, name: "Ann", level: "Improver", area: "Harare", days: ["Sat"], weight: "71-80 kg" }); await app.savePartnerPost("ann", { sport, name: "Ann", level: "Strong", area: "Harare", weight: "71-80 kg" }); }
+  for (const sport of ["tennis", "padel", "boxing"]) { await app.savePartnerPost("ann", { sport, name: "Ann", level: "Improver", area: "Harare", days: ["Sat"], weight: "71-80 kg" }); await app.savePartnerPost("ann", { sport, name: "Ann", level: "Strong", area: "Harare", weight: "71-80 kg" }); }
   now("bob");
   for (const yes of [true, false]) { await app.setClassMembership(lesson.id, "bob", yes); await app.setGroupMembership(group.id, "bob", yes); }
   await app.confirmCommunityGround(ground.id, "bob"); await app.respondToOpportunity(post, "bob", "Player", "Is it free?"); await app.respondToOpportunity(post, "bob", "Player", "Hello?"); await app.reportOpportunity(post, "bob", "Spam");

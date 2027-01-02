@@ -173,6 +173,7 @@ const SPORT_TAGS = {
   rugby: "rugby", rugby_union: "rugby", rugby_league: "rugby",
   hockey: "hockey", field_hockey: "hockey", basketball: "basketball",
   volleyball: "volleyball", beachvolleyball: "volleyball", tennis: "tennis",
+  padel: "padel", paddle_tennis: "padel",
   running: "athletics", athletics: "athletics", fitness: "fitness", gym: "fitness",
   swimming: "swimming", boxing: "boxing",
 };
