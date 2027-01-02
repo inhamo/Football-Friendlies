@@ -853,7 +853,6 @@ export function laybackLayers(t, vw, vh, ink = "#FFFFFF", head = LB_SKY, small =
     }
   }
   if (u > 0.3) face.ellipse(p[0], p[1], r * (1 + sq * 0.7), r * (1 - sq));
-  smallText(soft, "made by", (LB_WORD - 40) / 2, 1180, 300, 22, u, 1.25, 0.03);
   return [
     { d: soft.d, fill: small },
     { d: body.d, fill: ink },
@@ -898,7 +897,6 @@ export function aloneLayers(t, vw, vh) {
     if (p > 0.01) (i < 2 ? white : gold).outline(g.c, (px, py) => [ox + px * k, -620 + py * k * p]);
     x += g.a * k;
   });
-  smallText(soft, "made by", 0, 960, 230, 24, u, 0.05, 0.03);
   return [
     { d: soft.d, fill: "#B8BFCE" },
     { d: white.d, fill: "#FFFFFF" },

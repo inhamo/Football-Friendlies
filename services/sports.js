@@ -87,6 +87,9 @@ export const DUELS = {
   boxing: { tab: "Rivals", people: "boxers", want: "I want to spar", go: "Spar", ask: "What kind?", kinds: ["Light sparring", "Body only", "Either"], usual: "Either", score: "sets", unit: "Round", scoreHint: "The coach's points for each round, like 10-9.", placeHint: "Boxing gym, and town", noteHint: "For example, 2 years training, southpaw", care: "At a boxing gym with a coach watching. Gloves, headguard and gum shield on. Stop at once if anyone is hurt or dizzy, and see a doctor.", promise: "A coach will be there, and we will both wear gloves, headguard and gum shield." },
 };
 export const oneOnOne = (sport) => Boolean(DUELS[sport]);
+// "find someone to ...": nobody plays swimming
+export const doWith = (sport) => ({ tennis: "play", padel: "play", athletics: "run with", swimming: "swim with", fitness: "train with", boxing: "spar with" })[sport] || "play with";
+export const capital = (word) => word[0].toUpperCase() + word.slice(1);
 export const duelOf = (sport) => DUELS[sport] || DUELS.tennis;
 // tennis and padel: you "play" each other, singles or doubles, and score in sets
 export const onCourt = (sport) => sport === "tennis" || sport === "padel";

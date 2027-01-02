@@ -81,7 +81,7 @@ export default function BrandOpening({ onDone }) {
         finish();
       }}
       accessibilityRole="button"
-      accessibilityLabel="Grassroots, made by Layback and Alone. Loading. Tap to skip."
+      accessibilityLabel="Grassroots, loading. Tap to skip."
     >
       <StatusBar barStyle={frame.dark ? "light-content" : "dark-content"} />
       <Svg width={width} height={height}>

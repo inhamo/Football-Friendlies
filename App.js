@@ -193,7 +193,7 @@ import {
   respondToOpportunity,
 } from "./services/firestoreData";
 import { rankOpponentCandidates } from "./services/communityAlgorithms";
-import { onCourt,
+import { onCourt, doWith, capital,
   SPORTS,
   TEAM_SPORTS,
   DEFAULT_SPORT,
@@ -21053,7 +21053,7 @@ function FindPlayers({ onPost, onMessage, onSuits }) {
         <View style={[my.list, { padding: 24, gap: 8, alignItems: "center" }]}>
           <Ionicons name="checkmark-done-circle" size={42} color={C.green} />
           <AppText style={my.rowTitle}>You have seen everyone near you</AppText>
-          <AppText style={[my.rowSub, { textAlign: "center" }]}>New players appear here. We tell you when someone wants to play.</AppText>
+          <AppText style={[my.rowSub, { textAlign: "center" }]}>New {duelOf(sport).people} appear here. We tell you when someone wants to {doWith(sport)} you.</AppText>
           <Pressable onPress={load} style={[ex.linkBtn, { alignSelf: "center" }]} accessibilityRole="button"><AppText style={ex.linkText}>Look again</AppText></Pressable>
         </View>
       )}
@@ -21083,9 +21083,9 @@ function FindPlayers({ onPost, onMessage, onSuits }) {
       ) : null}
       {data && !data.needsPost ? (
         <View style={{ gap: 10, marginTop: 12 }}>
-          <AppText style={my.title}>Top players</AppText>
+          <AppText style={my.title}>Top {duelOf(sport).people}</AppText>
           <SideSwitch options={[["Women", "Women"], ["Men", "Men"], ["Mixed", "Mixed"]]} value={board} onChange={setTopKind} />
-          {data.wait ? <AppText style={my.rowSub}>Play {data.wait} more {data.wait === 1 ? "person" : "different people"} here to get your place.</AppText> : null}
+          {data.wait ? <AppText style={my.rowSub}>{onCourt(sport) ? "Play" : "Meet"} {data.wait} more {data.wait === 1 ? "person" : "different people"} here to get your place.</AppText> : null}
           <View style={my.list}>
             {!top10.length ? <AppText style={[my.rowSub, { padding: 18 }]}>Nobody here yet. The first name goes to the top.</AppText> : null}
             {top10.map((item, index) => (
@@ -21748,7 +21748,7 @@ function SeenFields({ card, setCard, duel }) {
   );
 }
 function SeenSheet({ close }) {
-  const { seen } = useContext(SportContext);
+  const { seen, sport } = useContext(SportContext);
   const { card, setCard, save, duel } = useSeenCard();
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
@@ -21767,7 +21767,7 @@ function SeenSheet({ close }) {
   };
   return (
     <BottomSheet open close={close}>
-      <AppText style={my.sheetTitle}>{duel ? "Let players find you" : "Let teams find you"}</AppText>
+      <AppText style={my.sheetTitle}>{duel ? `Let ${duelOf(sport).people} find you` : "Let teams find you"}</AppText>
       <SeenFields card={card} setCard={(next) => { setProblem(""); setCard(next); }} duel={duel} />
       {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
       <MotionPressable style={[my.gold, busy && { opacity: 0.6 }]} disabled={busy} onPress={() => run(save, "People can find you now.")} accessibilityRole="button"><AppText style={my.goldText}>{busy ? "Wait" : seen.mine ? "Save" : "Show me"}</AppText></MotionPressable>
@@ -21878,7 +21878,7 @@ function FirstSetup({ why, done }) {
   const hasNow = useRef(has);
   hasNow.current = has;
   const wants = [
-    me?.minor ? null : duel ? ["play", "person-add-outline", "Find someone to play", "Players see you and challenge you"] : ["play", "hand-left-outline", "Find a team", "Teams see you and write to you"],
+    me?.minor ? null : duel ? ["play", "person-add-outline", `Find someone to ${doWith(sport)}`, `${capital(duelOf(sport).people)} see you and challenge you`] : ["play", "hand-left-outline", "Find a team", "Teams see you and write to you"],
     duel ? null : ["team", "shield-outline", "Add my team", "Other teams see you and ask for a game"],
     me?.minor ? null : ["coach", "ribbon-outline", "I coach", "People who want lessons find you"],
   ].filter(Boolean);
@@ -21954,7 +21954,7 @@ function FirstSetup({ why, done }) {
   };
   const back = () => (page === "put" ? (setProblem(""), setPage("who")) : page === "last" && !hasNow.current ? setPage("who") : done());
   const step = { who: 0, put: 1, last: 2 }[page];
-  const title = page === "who" ? "What do you want?" : page === "last" ? (has ? "You are on!" : "One last thing") : want === "play" ? (duel ? "Let players find you" : "Let teams find you") : want === "team" ? "Add your team" : "Let people find you";
+  const title = page === "who" ? "What do you want?" : page === "last" ? (has ? "You are on!" : "One last thing") : want === "play" ? (duel ? `Let ${duelOf(sport).people} find you` : "Let teams find you") : want === "team" ? "Add your team" : "Let people find you";
   const extra = (icon, name, words, label, go, yes) => (
     <View key={name} style={[my.person, { minHeight: 76 }]}>
       <View style={[my.badgeIcon, { width: 46, height: 46, borderRadius: 23, backgroundColor: C.gold }]}><Ionicons name={icon} size={24} color={C.redDark} /></View>
@@ -21965,7 +21965,7 @@ function FirstSetup({ why, done }) {
   const extras = page !== "last" ? [] : [
     ["off", "on"].includes(alerts) ? extra("notifications-outline", "Alerts", "Your phone rings when someone wants you", busy ? "Wait" : "Turn on", ring, alerts === "on") : null,
     kind ? extra("phone-portrait-outline", "Put it on your phone", kind.startsWith("iphone") ? "Alerts only work from there" : "Open it like any other app", quick ? "Add" : "Show me", quick ? press : () => setSteps(true), added) : null,
-    extra("logo-whatsapp", "Tell a friend", "So you have someone to play", "Send", () => Linking.openURL(`https://wa.me/?text=${encodeURIComponent(INVITE_WORDS)}`).catch(() => {})),
+    extra("logo-whatsapp", "Tell a friend", `So you have someone to ${doWith(sport)}`, "Send", () => Linking.openURL(`https://wa.me/?text=${encodeURIComponent(INVITE_WORDS)}`).catch(() => {})),
   ].filter(Boolean);
   return (
     <Modal visible animationType="slide" onRequestClose={back}>
@@ -21991,7 +21991,7 @@ function FirstSetup({ why, done }) {
             {page === "last" ? (
               <>
                 <View style={my.list}>{extras.map((item, n) => <View key={item.key} style={n > 0 && my.personLine}>{item}</View>)}</View>
-                <AppText style={my.rowSub}>{[mates.handle ? `Friends find you as @${mates.handle}.` : "", me?.minor ? "Game reminders are on." : "Game reminders are on, and people see when you are online.", "Change it in Me."].filter(Boolean).join(" ")}</AppText>
+                <AppText style={my.rowSub}>{[mates.handle ? `Friends find you as @${mates.handle}.` : "", me?.minor ? "Reminders are on." : "Reminders are on, and people see when you are online.", "Change it in Me."].filter(Boolean).join(" ")}</AppText>
               </>
             ) : null}
             {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
@@ -22892,7 +22892,7 @@ function PeopleNear({ kind, items, onAll, emptyTitle, emptyBody, onEmpty }) {
   const sorted = [...items].sort((a, b) => String(b.area || "").toLowerCase().includes(town) - String(a.area || "").toLowerCase().includes(town));
   return (
     <View style={my.section}>
-      <NearTitle what={kind} onAll={items.length > 3 ? onAll : null} />
+      <NearTitle what={kind === "Players" ? capital(duelOf(sport).people) : kind} onAll={items.length > 3 ? onAll : null} />
       <View style={my.list}>
         {sorted.slice(0, 3).map((item, index) => (
           <Pressable key={item.id} onPress={onAll} style={[my.person, index > 0 && my.personLine]} accessibilityRole="button">
@@ -23142,7 +23142,7 @@ function MeTop() {
       {have.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingBottom: 12 }}>{have.map((badge) => <BadgeRow key={badge.key} badge={badge} />)}</ScrollView> : null}
       <Pressable onPress={openSport} style={my.list} accessibilityRole="button" accessibilityLabel={`Open my ${info.label.toLowerCase()}`}>
         {shown.map((game, index) => <HistoryRow key={game.id} game={game} line={index > 0} sport={info.key} />)}
-        {!shown.length ? <AppText style={[my.rowSub, { padding: 18 }]}>Nothing here yet. Your games, badges and streaks live here.</AppText> : null}
+        {!shown.length ? <AppText style={[my.rowSub, { padding: 18 }]}>Nothing here yet. Your {sessionWord(info.key, 2)}, badges and streaks live here.</AppText> : null}
         <View style={[my.person, { minHeight: 52 }, my.personLine]}><AppText style={[ex.linkText, { flex: 1 }]}>See everything</AppText><Ionicons name="chevron-forward" size={20} color={C.red} /></View>
       </Pressable>
       <InviteFriend style={{ marginTop: 24 }} />
@@ -23657,7 +23657,7 @@ function SportFacet({
     return (
       <MyHome
         action={partner
-          ? { title: "Find a match", icon: "people", press: () => (myPartnerPost || guest ? onGoTo("Partners") : primary.action()), hint: myPartnerPost ? "" : "Say your level and days. We show who suits you." }
+          ? { title: onCourt(sport) ? "Find a match" : `Find someone to ${doWith(sport)}`, icon: "people", press: () => (myPartnerPost || guest ? onGoTo("Partners") : primary.action()), hint: myPartnerPost ? "" : "Say your level and days. We show who suits you." }
           : { title: "Join a group", icon: "people", press: () => onGoTo("Groups") }}
         quick={[["flash-outline", partner ? "Invite a friend" : "Invite friends", () => explore.makeGame(null)]]}
         meets={mine}
