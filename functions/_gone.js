@@ -40,7 +40,7 @@ export async function leave(db, { uid, email }, now) {
     ...rename(db, uid, code),
     run("DELETE FROM joins WHERE uid = ?1 OR side = ?1 OR dare IN (SELECT id FROM dares WHERE a = ?1 OR b = ?1)"),
     ...["pairs", "dares", "calls"].map((table) => run(`DELETE FROM ${table} WHERE a = ?1 OR b = ?1`)),
-    ...["notes", "names", "prefs", "here"].map((table) => run(`DELETE FROM ${table} WHERE uid = ?`)),
+    ...["notes", "names", "prefs", "here", "members"].map((table) => run(`DELETE FROM ${table} WHERE uid = ?`)),
   ]);
   for (const game of planned)
     await note(db, [game.a === uid ? game.b : game.a], { title: "Your game is off", body: `${game.a === uid ? game.a_name : game.b_name} left Grassroots. ${game.time}, ${game.place}`, tag: `dare-${game.id}`, open: "Home" }).catch(() => 0);

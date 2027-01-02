@@ -29,7 +29,7 @@ import { useFonts } from "expo-font";
 import AsyncStorage from "./services/storage";
 import { canInstallNow, installNow, phoneKind } from "./services/homeScreen";
 import { forgetPush, keepPush, onPushNews, onPushOpen, openedForCall, pushState, restPush, turnOffPush, turnOnPush } from "./services/push";
-import { addPicture, askMatch, callPhone, forgetMatches, forgetPictures, loadPictures, pictureUri, removePicture, reportPicture, sayHere } from "./services/live";
+import { addPicture, askMatch, askMembers, callPhone, countVisit, forgetMatches, forgetPictures, loadPictures, pictureUri, removePicture, reportPicture, sayHere } from "./services/live";
 import { canAddPictures, shrink } from "./services/shrink";
 import BrandOpening from "./components/BrandOpening";
 import * as ImagePicker from "expo-image-picker";
@@ -410,7 +410,7 @@ function MotionPressable({ style, onPressIn, onPressOut, children, ...props }) {
   );
 }
 
-const LEGAL_EFFECTIVE_DATE = "1 January 2027";
+const LEGAL_EFFECTIVE_DATE = "2 January 2027";
 
 const TERMS_SECTIONS = [
   {
@@ -578,6 +578,8 @@ const PRIVACY_SECTIONS = [
       "If you use player matching, we keep who you said yes or no to, results, ratings, and what players say about each other's behaviour, paying and turning up. Your yes or no is private until both say yes. Your place is kept only to about five kilometres.",
       "Service information may include messages, reports, confirmations, device or browser information, approximate usage events and information stored on your device. Precise device location is requested only when a feature needs it and your device grants permission.",
       "If you turn on phone alerts, we keep the alert address your browser gives us, so we can reach that phone. It is removed when you turn alerts off, sign out or delete your account.",
+      "The person who runs Grassroots can see a list of members: your name, username, sport, the phone number or email you joined with, when you joined and last used the app, whether alerts are on, and whether you have put up a card, team or coach page. It is used to help members who are stuck, who may get a message about it. Your private chats, password and date of birth are not in it.",
+      "We count visits with a random number kept in your browser and the name of the website you came from. It is not linked to your name.",
       "While Grassroots is open, other members can see that you are online. You can switch this off on your Me page. Pictures you add to the board are seen by members, or only by the two teams when a youth team played. We remove hidden details such as where a picture was taken. You can remove your pictures at any time, and they are deleted with your account.",
     ],
   },
@@ -16006,6 +16008,7 @@ const soft = (name, request) =>
   });
 
 function App() {
+  useEffect(countVisit, []);
   const [tab, setTab] = useState("Home");
   const reducedMotion = useReducedMotionPreference();
   const screenMotion = useRef(new Animated.Value(1)).current;
@@ -16100,6 +16103,8 @@ function App() {
   const [callable, setCallable] = useState(false);
   const [sportPageOpen, setSportPageOpen] = useState(false);
   const [setup, setSetup] = useState(false);
+  const [guideStep, setGuideStep] = useState("");
+  const [owner, setOwner] = useState(false);
   const newsSeen = useRef("");
   // The phone remembers the yes too, so a slow connection never asks again.
   const [saidYes, setSaidYes] = useState(null);
@@ -16805,6 +16810,18 @@ function App() {
       setSetup((now) => now || "put");
     }).catch(() => {});
   }, [alertUid, matesReady, activeSport]);
+  // one line about this member for the owner's page, so somebody who is stuck gets help
+  const putOn = [partnerPosts.some((item) => item.ownerId === alertUid) && "card", activeTeam && "team", trainers.some((item) => item.ownerId === alertUid) && "coach"].filter(Boolean).join();
+  const ownName = roleData.Journal?.nick || authSession?.user?.name || "";
+  useEffect(() => {
+    if (!alertUid) setOwner(false);
+    if (!alertUid || !matesReady || !activeSport) return undefined;
+    // wait until it stands still, so a guide in progress is one line and not five
+    const wait = setTimeout(() => {
+      pushState().catch(() => "none").then((alerts) => askMembers({ do: "in", name: ownName, sport: activeSport, has: putOn ? putOn.split(",") : [], step: guideStep, alerts, minor: isMinor })).then((said) => setOwner(Boolean(said.owner))).catch(() => {});
+    }, listsReady ? 1500 : 8000);
+    return () => clearTimeout(wait);
+  }, [alertUid, matesReady, listsReady, activeSport, putOn, guideStep, ownName]);
   useEffect(() => {
     if (alertUid) keepPush().catch(() => {});
   }, [alertUid]);
@@ -18266,6 +18283,8 @@ function App() {
     join: () => setAuthOpen(true),
     leave: confirmSignOut,
     guide: () => setSetup("again"),
+    track: setGuideStep,
+    owner,
     put: () => setSetup("put"),
     read: openPublicRoute,
     journal: shownJournal,
@@ -21892,6 +21911,9 @@ function FirstSetup({ why, done }) {
   // know first whether they already have a card or a team
   const ready = listsReady || late;
   useEffect(() => {
+    if (page) me.track(page);
+  }, [page]);
+  useEffect(() => {
     if (!ready || page) return undefined;
     let here = true;
     if (!mates.handle) {
@@ -21952,7 +21974,8 @@ function FirstSetup({ why, done }) {
       setBusy(false);
     }
   };
-  const back = () => (page === "put" ? (setProblem(""), setPage("who")) : page === "last" && !hasNow.current ? setPage("who") : done());
+  const close = () => { me.track("done"); done(); };
+  const back = () => (page === "put" ? (setProblem(""), setPage("who")) : page === "last" && !hasNow.current ? setPage("who") : close());
   const step = { who: 0, put: 1, last: 2 }[page];
   const title = page === "who" ? "What do you want?" : page === "last" ? (has ? "You are on!" : "One last thing") : want === "play" ? (duel ? `Let ${duelOf(sport).people} find you` : "Let teams find you") : want === "team" ? "Add your team" : "Let people find you";
   const extra = (icon, name, words, label, go, yes) => (
@@ -21996,7 +22019,7 @@ function FirstSetup({ why, done }) {
             ) : null}
             {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
             <View style={{ flex: 1, minHeight: 12 }} />
-            {page === "who" ? null : <MotionPressable style={[my.gold, busy && { opacity: 0.6 }]} onPress={page === "last" ? done : put} disabled={busy && page === "put"} accessibilityRole="button"><AppText style={my.goldText}>{page === "last" ? "Start" : busy ? "Wait" : want === "coach" ? "I promise. Show me" : want === "team" ? "Add my team" : "Show me"}</AppText></MotionPressable>}
+            {page === "who" ? null : <MotionPressable style={[my.gold, busy && { opacity: 0.6 }]} onPress={page === "last" ? close : put} disabled={busy && page === "put"} accessibilityRole="button"><AppText style={my.goldText}>{page === "last" ? "Start" : busy ? "Wait" : want === "coach" ? "I promise. Show me" : want === "team" ? "Add my team" : "Show me"}</AppText></MotionPressable>}
             {page === "last" ? null : <Pressable onPress={last} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>{page === "who" ? "Just look around" : "Not now"}</AppText></Pressable>}
           </View>
         </ScrollView>
@@ -23089,11 +23112,109 @@ function PasswordSheet({ close }) {
   );
 }
 
+// For the owner only. The server checks who is asking; this page is just how it looks.
+const shortAgo = (at) => {
+  const day = (when) => new Date(when).toDateString();
+  const time = new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  if (day(at) === day(Date.now())) return `today ${time}`;
+  if (day(at) === day(Date.now() - 864e5)) return `yesterday ${time}`;
+  return new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+};
+const PUT_ON = { card: "Player card", team: "Team", coach: "Coach" };
+const quietFor = (person) => Date.now() - person.last > 3 * 864e5;
+const needsHelp = (person) => !person.me && (!person.has.length || !person.alerts || quietFor(person));
+function helpWords(person, from) {
+  const hello = `Hi ${callName(person.name) || "there"}, this is ${from || "Innocent"} from Grassroots.`;
+  const end = "If you get stuck, send me a screenshot and I will help you. https://alonegrassroots.com";
+  if (!person.has.length) return `${hello} Thank you for joining. Nobody can see you yet, because nothing is on. Open the app and press the yellow card "Nobody can see you yet". It takes one minute to put yourself or your team on. ${end}`;
+  if (!person.alerts) return `${hello} You are on, so people can find you. One more thing: open the app, press Me, then Account, and turn on Phone alerts. Then your phone rings when someone wants to play. ${end}`;
+  return `${hello} It has been a while. Open the app to see who is new near you. ${end}`;
+}
+function MembersPage({ close }) {
+  useBackLayer(close);
+  const { me } = useContext(SportContext);
+  const [data, setData] = useState(null);
+  const [problem, setProblem] = useState("");
+  const [view, setView] = useState("All");
+  const load = () => {
+    setProblem("");
+    askMembers({ do: "list" }).then(setData).catch((error) => setProblem(plainError(error) || "The list did not load. Try again."));
+  };
+  useEffect(load, []);
+  const people = data?.people || [];
+  const joined = (since) => people.filter((person) => person.first >= since).length;
+  const midnight = new Date().setHours(0, 0, 0, 0);
+  const shown = people.filter((person) => (view === "Need help" ? needsHelp(person) : view === "Teams" ? person.has.includes("team") : true));
+  const write = (person) => {
+    Linking.openURL(`https://wa.me/${person.phone}?text=${encodeURIComponent(helpWords(person, callName(me?.nick)))}`).catch(() => {});
+    askMembers({ do: "told", who: person.uid }).then(() => setData((now) => ({ ...now, people: now.people.map((item) => (item.uid === person.uid ? { ...item, told: Date.now() } : item)) }))).catch(() => {});
+  };
+  const tile = (number, words) => (
+    <View style={[my.list, { flex: 1, paddingVertical: 14, alignItems: "center" }]} accessible accessibilityLabel={`${number} ${words}`}>
+      <AppText style={[my.meName, { fontSize: 30, lineHeight: 34 }]} maxSize={34}>{number}</AppText>
+      <AppText style={[my.rowSub, { textAlign: "center" }]}>{words}</AppText>
+    </View>
+  );
+  return (
+    <Modal visible animationType="slide" onRequestClose={close}>
+      <SafeAreaView style={[s.safe, { backgroundColor: C.cream }]}>
+        <View style={ex.countryTop}>
+          <Pressable onPress={close} style={ex.linkBtn} accessibilityRole="button" accessibilityLabel="Back"><Ionicons name="arrow-back" size={25} color={C.ink} /></Pressable>
+          <AppText style={[ex.sheetTitle, { flex: 1 }]}>Members</AppText>
+          <Pressable onPress={load} style={ex.linkBtn} accessibilityRole="button" accessibilityLabel="Look again"><Ionicons name="refresh" size={24} color={C.redDark} /></Pressable>
+        </View>
+        <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+          <View style={[my.page, { gap: 12, paddingTop: 6 }]}>
+            {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
+            {!data && !problem ? <ActivityIndicator color={C.redDark} style={{ marginVertical: 50 }} /> : null}
+            {data ? (
+              <>
+                <View style={{ flexDirection: "row", gap: 8 }}>{tile(people.length, "members")}{tile(joined(midnight), "joined today")}{tile(joined(midnight - 6 * 864e5), "this week")}</View>
+                <View style={{ flexDirection: "row", gap: 8 }}>{tile(data.visits.today, "visitors today")}{tile(data.visits.week, "visitors this week")}</View>
+                {data.visits.from.length ? <AppText style={my.rowSub}>Came from: {data.visits.from.map((item) => `${item.src} ${item.n}`).join(", ")}</AppText> : null}
+                <QuickChoices options={["All", "Need help", "Teams"]} value={view} onChange={setView} />
+                {!shown.length ? <AppText style={[my.rowSub, { paddingVertical: 20 }]}>Nobody here.</AppText> : null}
+                {shown.map((person) => (
+                  <View key={person.uid} style={[my.list, { padding: 14, gap: 9 }]}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 11 }}>
+                      <Avatar name={person.name || "?"} size={44} color={sportColor(person.sport)} />
+                      <View style={{ flex: 1 }}>
+                        <AppText style={my.rowTitle} numberOfLines={1}>{person.name || "No name yet"}{person.me ? " (you)" : ""}</AppText>
+                        <AppText style={my.rowSub} numberOfLines={1}>{[person.handle && `@${person.handle}`, person.sport && sportInfo(person.sport).label, person.minor && "Under 18"].filter(Boolean).join(" · ")}</AppText>
+                      </View>
+                    </View>
+                    <AppText style={my.rowSub}>Joined {shortAgo(person.first)}. Last here {shortAgo(person.last)}.</AppText>
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
+                      {person.has.length ? person.has.map((item) => <OwnerTag key={item} good>{PUT_ON[item]}</OwnerTag>) : <OwnerTag>{person.step === "who" ? "Stopped at the first question" : person.step === "put" ? "Stopped at the form" : "Nothing on yet"}</OwnerTag>}
+                      <OwnerTag good={person.alerts}>{person.alerts ? "Alerts on" : "Alerts off"}</OwnerTag>
+                      {quietFor(person) ? <OwnerTag>Quiet for 3 days</OwnerTag> : null}
+                    </View>
+                    {person.me || person.minor ? null : person.phone ? (
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+                        <Pressable onPress={() => write(person)} style={[my.pillDark, { flexDirection: "row", alignItems: "center", gap: 7 }]} accessibilityRole="button" accessibilityLabel={`WhatsApp ${person.name}`}><Ionicons name="logo-whatsapp" size={18} color={C.white} /><AppText style={my.pillDarkText} maxSize={16}>WhatsApp</AppText></Pressable>
+                        <AppText style={[my.rowSub, { flex: 1 }]}>{person.told ? `You wrote ${shortAgo(person.told)}` : `+${person.phone}`}</AppText>
+                      </View>
+                    ) : person.email ? <AppText style={my.rowSub} selectable>{person.email}</AppText> : null}
+                  </View>
+                ))}
+              </>
+            ) : null}
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    </Modal>
+  );
+}
+function OwnerTag({ good, children }) {
+  return <View style={{ paddingHorizontal: 11, minHeight: 30, borderRadius: 15, justifyContent: "center", backgroundColor: good ? "#E3F1E8" : "#FBE6E8" }}><AppText style={{ fontSize: 14, fontFamily: F.bold, color: good ? C.green : "#A62435" }} maxSize={16}>{children}</AppText></View>;
+}
+
 // The top of the Me tab: you, your sports, your games.
 function MeTop() {
   const { sport, me, pickSport, mates, openSport } = useContext(SportContext);
   const [naming, setNaming] = useState(false);
   const [account, setAccount] = useState(false);
+  const [members, setMembers] = useState(false);
   const [adding, setAdding] = useState(false);
   const info = sportInfo(sport || DEFAULT_SPORT);
   const record = recordFor(me?.journal, info.key);
@@ -23116,6 +23237,13 @@ function MeTop() {
           <Ionicons name="chevron-forward" size={20} color={C.muted} />
         </Pressable>
       )}
+      {me?.owner ? (
+        <Pressable onPress={() => setMembers(true)} style={[my.list, my.person, { minHeight: 60, marginBottom: 2 }]} accessibilityRole="button" accessibilityLabel="Members">
+          <Ionicons name="people-circle-outline" size={26} color={C.redDark} />
+          <View style={{ flex: 1 }}><AppText style={my.rowTitle}>Members</AppText><AppText style={my.rowSub} numberOfLines={1}>Who joined, and who needs help</AppText></View>
+          <Ionicons name="chevron-forward" size={20} color={C.muted} />
+        </Pressable>
+      ) : null}
       {me?.guest ? (
         <MotionPressable style={my.gold} onPress={me.join} accessibilityRole="button">
           <Ionicons name="person-add" size={20} color={C.redDark} />
@@ -23152,6 +23280,7 @@ function MeTop() {
         <Ionicons name="chevron-forward" size={20} color={C.muted} />
       </Pressable>
       {account ? <AccountPage close={() => setAccount(false)} /> : null}
+      {members ? <MembersPage close={() => setMembers(false)} /> : null}
       <NameSheet key={`name-${naming}`} open={naming} close={() => setNaming(false)} />
       <AddGameSheet open={adding} close={() => setAdding(false)} />
     </View>

@@ -39,3 +39,36 @@ export const forgetPictures = () => call("/api/pictures", { body: JSON.stringify
 export const askMatch = (sport, ask) => call("/api/match", { body: JSON.stringify({ sport, ...ask }) });
 export const callPhone = (ask) => call("/api/call", { body: JSON.stringify(ask) });
 export const forgetMatches = () => call("/api/match", { body: JSON.stringify({ do: "forget" }) });
+
+// The owner's page (functions/api/members.js): each phone writes its own line.
+export const askMembers = (ask) => call("/api/members", { body: JSON.stringify(ask) });
+
+// One visit a day for each phone, counted after a real touch so robots are left out.
+const cameFrom = (() => {
+  if (Platform.OS !== "web" || typeof window === "undefined") return "";
+  try {
+    const said = new URLSearchParams(window.location.search).get("from");
+    const site = document.referrer ? new URL(document.referrer).hostname : "";
+    return said || (site === window.location.hostname ? "" : site.replace(/^www\./, ""));
+  } catch {
+    return "";
+  }
+})();
+export function countVisit() {
+  if (Platform.OS !== "web" || typeof window === "undefined" || navigator.webdriver) return;
+  const send = () => {
+    window.removeEventListener("pointerup", send);
+    setTimeout(() => {
+      try {
+        const day = new Date().toDateString();
+        if (localStorage.getItem("grassroots.visit") === day) return;
+        let id = localStorage.getItem("grassroots.visitor");
+        if (!id) localStorage.setItem("grassroots.visitor", (id = [...crypto.getRandomValues(new Uint8Array(9))].map((n) => n.toString(16).padStart(2, "0")).join("")));
+        fetch("/api/members", { method: "POST", body: JSON.stringify({ do: "visit", id, from: cameFrom }) }).then((said) => said.ok && localStorage.setItem("grassroots.visit", day)).catch(() => {});
+      } catch {
+        // a browser that keeps nothing is not counted
+      }
+    }, 2500);
+  };
+  window.addEventListener("pointerup", send);
+}
