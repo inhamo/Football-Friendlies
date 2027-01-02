@@ -13552,7 +13552,7 @@ function AuthGateway({
           {mode === "name" ? (
             <>
               <AppText style={s.signInTitle}>What is your name?</AppText>
-              <AppText style={s.signInCopy}>Other players will see it.</AppText>
+              <AppText style={s.signInCopy}>Your own name, not your team's. You add your team next.</AppText>
               <TextInput
                 value={name}
                 onChangeText={setName}
@@ -16788,14 +16788,21 @@ function App() {
   useEffect(() => {
     loadMates();
   }, [loadMates]);
-  // The first time: username, alerts, Home Screen, a friend. Shown once on each phone.
+  // The first time: shown once on each phone.
   const matesReady = Boolean(matesData && matesData.uid === alertUid);
   useEffect(() => {
     if (!alertUid || !matesReady || !activeSport) return;
     AsyncStorage.getItem(`grassroots.guide.${alertUid}`).then(async (done) => {
       if (!done) return setSetup("first");
       // a sport they open for the first time: only the card, so people there see them
-      if (!(await AsyncStorage.getItem(`grassroots.guide.${alertUid}.${activeSport}`))) setSetup((now) => now || "sport");
+      if (!(await AsyncStorage.getItem(`grassroots.guide.${alertUid}.${activeSport}`))) return setSetup((now) => now || "sport");
+      // still nothing on after a day: ask again, twice at most
+      const key = `grassroots.guide.ask.${alertUid}`;
+      const [times, last] = String((await AsyncStorage.getItem(key)) || "0:0").split(":").map(Number);
+      if (!last) return AsyncStorage.setItem(key, `0:${Date.now()}`);
+      if (times >= 2 || Date.now() - last < 864e5) return;
+      await AsyncStorage.setItem(key, `${times + 1}:${Date.now()}`);
+      setSetup((now) => now || "put");
     }).catch(() => {});
   }, [alertUid, matesReady, activeSport]);
   useEffect(() => {
@@ -18259,6 +18266,7 @@ function App() {
     join: () => setAuthOpen(true),
     leave: confirmSignOut,
     guide: () => setSetup("again"),
+    put: () => setSetup("put"),
     read: openPublicRoute,
     journal: shownJournal,
     practice: journal.games.filter((game) => !alone(game)),
@@ -18320,6 +18328,27 @@ function App() {
     openPlace: () => setPlacePickerOpen(true),
     go: openTab,
     hasTeam: Boolean(activeTeam),
+    trainer: myTrainer,
+    // the short way onto the app: a team or a coach page from one screen
+    putTeam: async ({ boss, name, who, area }) => {
+      const at = myPlace && !myPlace.guess ? myPlace : null;
+      const where = area.split(",").map((part) => part.trim()).filter(Boolean);
+      const city = at && area.toLowerCase().includes(at.city.toLowerCase()) ? at.city : where[where.length - 1];
+      const location = { country: myPlace?.country || "", province: at?.province || city, city, suburb: where.filter((part) => part !== city).join(", ") };
+      await createTeam({
+        name: name.trim(), sport: activeSport, area: teamLocationLabel(location), location,
+        ageGroup: who === "Under 17" ? "U17" : "Senior",
+        teamCategory: { Men: "Men's", Women: "Women's" }[who] || "Mixed/Open",
+        coachName: boss.trim(), sponsor: "",
+        crest: { shape: 0, color: C.red, label: initials(name.trim()) }, kits: [null, null, null],
+        ground: { name: "", coordinate: at ? { latitude: at.latitude, longitude: at.longitude } : { latitude: -17.8249, longitude: 31.053 }, pinned: false },
+      });
+      await changeMode("Coach");
+    },
+    putCoach: ({ area, price }) => saveTrainer({
+      ...(myTrainer || {}), name: myTrainer?.name || journal.nick || authSession.user?.name || "Coach",
+      sports: [...new Set([...(myTrainer?.sports || []), activeSport])], area: area.trim(), price: price.trim(), safeguardingPledge: true,
+    }),
     // one "here I am" card for each sport
     seen: {
       mine: partnerPosts.find((item) => item.ownerId === currentUid && item.sport === activeSport) || null,
@@ -21657,8 +21686,8 @@ function useInstall(after, again) {
   };
   return { kind, quick, press };
 }
-function HomeScreenSheet({ close }) {
-  const { kind, quick, press } = useInstall(close);
+function HomeScreenSheet({ close, again }) {
+  const { kind, quick, press } = useInstall(close, again);
   if (!kind) return null;
   return (
     <BottomSheet open close={close}>
@@ -21682,7 +21711,7 @@ function useSeenCard() {
   const { me, mates, sport, place, seen } = useContext(SportContext);
   const old = seen?.mine;
   const duel = oneOnOne(sport);
-  const [card, setCard] = useState(() => ({ pick: (duel ? old?.level : old?.format) || "", days: old?.days || [], area: old?.area || (place && !place.guess ? place.city : ""), weight: old?.weight || "" }));
+  const [card, setCard] = useState(() => ({ pick: (duel ? old?.level : old?.format) || "", days: old?.days || ["Sat", "Sun"], area: old?.area || (place && !place.guess ? place.city : ""), weight: old?.weight || "" }));
   const save = async () => {
     if (!card.pick) throw new Error(duel ? "Choose your level." : "Choose where you play.");
     if (sport === "boxing" && !card.weight) throw new Error("Choose your weight.");
@@ -21748,32 +21777,31 @@ function SeenSheet({ close }) {
 }
 // Team sports: people with no team, for the teams that need them.
 function FreePlayers() {
-  const { me, sport, mode, place, seen, online, hasTeam } = useContext(SportContext);
+  const { me, sport, place, seen, online } = useContext(SportContext);
   const [editing, setEditing] = useState(false);
   const [all, setAll] = useState(false);
   if (!seen || me?.guest) return null;
   const town = place && !place.guess ? place.city.toLowerCase() : "";
   const near = (item) => String(item.area || "").toLowerCase().includes(town);
   const people = [...seen.others].sort((a, b) => near(b) - near(a));
-  const canPost = !me?.minor && !hasTeam && mode !== "Coach" && mode !== "Referee";
-  if (!people.length && !canPost && !seen.mine) return null;
+  if (!people.length && !seen.mine) return null;
   const about = (item) => [item.format, (item.days || []).join(", "), item.area].filter(Boolean).join(" · ");
   return (
     <View style={my.section}>
       <AppText style={my.title}>Players looking for a team</AppText>
       <View style={my.list}>
-        {canPost || seen.mine ? (
-          <Pressable onPress={() => setEditing(true)} style={my.person} accessibilityRole="button" accessibilityLabel={seen.mine ? "Teams can see you. Change" : "Let teams find you"}>
-            <View style={[my.quickIconSmall, !seen.mine && { backgroundColor: C.gold }]}><Ionicons name={seen.mine ? "checkmark" : "hand-left-outline"} size={23} color={C.redDark} /></View>
+        {seen.mine ? (
+          <Pressable onPress={() => setEditing(true)} style={my.person} accessibilityRole="button" accessibilityLabel="Teams can see you. Change">
+            <View style={my.quickIconSmall}><Ionicons name="checkmark" size={23} color={C.redDark} /></View>
             <View style={{ flex: 1 }}>
-              <AppText style={my.rowTitle}>{seen.mine ? "Teams can see you" : "No team? Let teams find you"}</AppText>
-              <AppText style={my.rowSub} numberOfLines={1}>{seen.mine ? about(seen.mine) : "Say where you play and your free days"}</AppText>
+              <AppText style={my.rowTitle}>Teams can see you</AppText>
+              <AppText style={my.rowSub} numberOfLines={1}>{about(seen.mine)}</AppText>
             </View>
             <Ionicons name="chevron-forward" size={20} color={C.muted} />
           </Pressable>
         ) : null}
         {people.slice(0, all ? 60 : 4).map((item, index) => (
-          <View key={item.id} style={[my.person, (index > 0 || canPost || seen.mine) && my.personLine]}>
+          <View key={item.id} style={[my.person, (index > 0 || seen.mine) && my.personLine]}>
             <View><Avatar name={item.name} size={44} color={sportColor(sport)} /><OnDot uid={item.ownerId} /></View>
             <View style={{ flex: 1 }}>
               <AppText style={my.rowTitle} numberOfLines={1}>{item.name}</AppText>
@@ -21788,26 +21816,74 @@ function FreePlayers() {
     </View>
   );
 }
-// Once, after joining, one thing at a time: username, a card so others see you, alerts, Home Screen, a friend.
-// Reminders and showing online start switched on; each has its switch on Me.
-// An iPhone only allows alerts from the Home Screen, so they are asked about there.
-// why: "first" after joining, "sport" the first time in another sport, "again" when asked for on Me
+// A team in one screen. Badge, kits and ground can wait.
+function TeamFields({ team, setTeam }) {
+  const set = (more) => setTeam({ ...team, ...more });
+  return (
+    <View style={{ gap: 10 }}>
+      <AppText style={my.askLabel}>Your own name</AppText>
+      <TextInput value={team.boss} onChangeText={(boss) => set({ boss })} style={my.input} maxLength={24} placeholder="The person in charge" placeholderTextColor={C.muted} accessibilityLabel="Your own name" />
+      <AppText style={my.askLabel}>Team name</AppText>
+      <TextInput value={team.name} onChangeText={(name) => set({ name })} style={my.input} maxLength={60} placeholder="The name people know" placeholderTextColor={C.muted} accessibilityLabel="Team name" />
+      <AppText style={my.askLabel}>Who plays?</AppText>
+      <QuickChoices options={["Men", "Women", "Mixed", "Under 17"]} value={team.who} onChange={(who) => set({ who })} />
+      <AppText style={my.askLabel}>Where?</AppText>
+      <TextInput value={team.area} onChangeText={(area) => set({ area })} style={my.input} maxLength={80} placeholder="Area and town" placeholderTextColor={C.muted} accessibilityLabel="Where your team plays" />
+    </View>
+  );
+}
+function CoachFields({ coach, setCoach }) {
+  return (
+    <View style={{ gap: 10 }}>
+      <AppText style={my.askLabel}>Where do you coach?</AppText>
+      <TextInput value={coach.area} onChangeText={(area) => setCoach({ ...coach, area })} style={my.input} maxLength={120} placeholder="Area and town" placeholderTextColor={C.muted} accessibilityLabel="Where you coach" />
+      <AppText style={my.askLabel}>Price for one session</AppText>
+      <TextInput value={coach.price} onChangeText={(price) => setCoach({ ...coach, price })} style={my.input} maxLength={40} placeholder="For example $5. You can leave it out" placeholderTextColor={C.muted} accessibilityLabel="Price for one session" />
+      <AppText style={my.askLabel}>You promise</AppText>
+      {COACH_PROMISE.map(([icon, line]) => (
+        <View key={line} style={{ flexDirection: "row", gap: 9 }}>
+          <Ionicons name={icon} size={20} color={C.green} />
+          <AppText style={[my.rowSub, { flex: 1 }]}>{line}</AppText>
+        </View>
+      ))}
+    </View>
+  );
+}
+// Something on the app is how others see you: a player card, a team or a coach page.
+function usePutOn() {
+  const { me, seen, hasTeam, trainer, mode } = useContext(SportContext);
+  return Boolean(seen?.mine || hasTeam || trainer || mode === "Referee" || me?.guest);
+}
+// After joining: 1. what do you want, 2. put it on the app, 3. alerts, Home Screen and a friend.
+// The username is made from their name, and everything starts switched on; both can be changed on Me.
+// why: "first" after joining, "sport" the first time in another sport, "put" when they still have nothing on, "again" when asked for on Me
 function FirstSetup({ why, done }) {
   const again = why === "again";
-  const { mates, me, sport, seen, hasTeam, mode, listsReady } = useContext(SportContext);
+  const { mates, me, sport, place, seen, trainer, putTeam, putCoach, listsReady } = useContext(SportContext);
+  const known = place && !place.guess;
+  const info = sportInfo(sport);
+  const duel = oneOnOne(sport);
   const mine = useSeenCard();
-  const [pages, setPages] = useState(null);
-  const [at, setAt] = useState(0);
-  const [text, setText] = useState(mates.handle || handleFrom(me?.nick));
+  const [team, setTeam] = useState({ boss: me?.nick || "", name: "", who: me?.gender === "female" ? "Women" : "", area: known ? [place.suburb, place.city].filter(Boolean).join(", ") : "" });
+  const [coach, setCoach] = useState({ area: trainer?.area || (known ? place.city : ""), price: trainer?.price || "" });
+  const [page, setPage] = useState("");
+  const [want, setWant] = useState("");
+  const [alerts, setAlerts] = useState("none");
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
-  const open = useRef(0);
-  open.current = at;
-  const next = () => { setProblem(""); return at + 1 < pages.length ? setAt(at + 1) : done(); };
-  const { kind, quick, press } = useInstall(next, again);
-  const wantsCard = !me?.minor && (again || !seen?.mine) && (oneOnOne(sport) || (!hasTeam && !["Coach", "Referee"].includes(mode)));
-  const asksCard = useRef(false);
-  asksCard.current = wantsCard;
+  const [steps, setSteps] = useState(false);
+  const [added, setAdded] = useState(false);
+  const { kind, quick, press } = useInstall(() => setAdded(true), again);
+  const has = usePutOn();
+  const hasNow = useRef(has);
+  hasNow.current = has;
+  const wants = [
+    me?.minor ? null : duel ? ["play", "person-add-outline", "Find someone to play", "Players see you and challenge you"] : ["play", "hand-left-outline", "Find a team", "Teams see you and write to you"],
+    duel ? null : ["team", "shield-outline", "Add my team", "Other teams see you and ask for a game"],
+    me?.minor ? null : ["coach", "ribbon-outline", "I coach", "People who want lessons find you"],
+  ].filter(Boolean);
+  const whole = why === "first" || again;
+  const last = () => (whole ? setPage("last") : done());
   const [late, setLate] = useState(false);
   useEffect(() => {
     const wait = setTimeout(() => setLate(true), 5000);
@@ -21816,37 +21892,46 @@ function FirstSetup({ why, done }) {
   // know first whether they already have a card or a team
   const ready = listsReady || late;
   useEffect(() => {
-    if (!ready || pages) return undefined;
+    if (!ready || page) return undefined;
     let here = true;
-    pushState().catch(() => "none").then((alerts) => {
+    if (!mates.handle) {
+      const base = handleFrom(me?.nick);
+      const more = () => `${base.slice(0, 12)}${Math.floor(10 + Math.random() * 90)}`;
+      const take = (names) => (names.length ? mates.setHandle(names[0]).catch(() => take(names.slice(1))) : null);
+      take([...(base.length > 2 ? [base] : []), more(), more(), `player${Math.floor(1000 + Math.random() * 9000)}`]);
+    }
+    pushState().catch(() => "none").then((state) => {
       if (!here) return;
-      if (why === "sport") return asksCard.current ? setPages(["card"]) : done();
-      setPages([(again || !mates.handle) && "name", asksCard.current && "card", (alerts === "off" || (again && alerts === "on")) && "alerts", kind && "home", "friend"].filter(Boolean));
+      setAlerts(state);
+      if ((hasNow.current && !again) || !wants.length) return last();
+      setPage("who");
     });
     return () => { here = false; };
   }, [ready]);
-  if (!pages) return null;
-  const page = pages[at];
-  const saveName = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      if (text !== mates.handle) await mates.setHandle(text);
-      next();
-    } catch (error) {
-      setProblem(plainError(error) || "That did not work. Try again.");
-    } finally {
-      setBusy(false);
-    }
-  };
-  const showMe = async () => {
+  if (!page) return null;
+  const put = async () => {
     if (busy) return;
     setBusy(true);
     setProblem("");
     try {
-      await mine.save();
-      toast("People can find you now.");
-      next();
+      if (want === "play") await mine.save();
+      if (want === "team") {
+        const plain = (word) => word.toLowerCase().replace(/[^a-z0-9]/g, "");
+        if (team.boss.trim().length < 2) throw new Error("Write your own name.");
+        if (team.name.trim().length < 2) throw new Error("Write your team's name.");
+        // people often join with the team's name as their own
+        if (plain(team.boss) === plain(team.name)) throw new Error("These two names are the same. Write your own name at the top.");
+        if (!team.who) throw new Error("Choose who plays.");
+        if (team.area.trim().length < 2) throw new Error("Write your area or town.");
+        if (team.boss.trim() !== me?.nick) me.setNick(team.boss);
+        await putTeam(team);
+      }
+      if (want === "coach") {
+        if (coach.area.trim().length < 2) throw new Error("Write where you coach.");
+        await putCoach(coach);
+      }
+      toast(want === "team" ? `${team.name.trim()} is on Grassroots.` : "You are on Grassroots.");
+      last();
     } catch (error) {
       setProblem(plainError(error) || "Not saved. Try again.");
     } finally {
@@ -21858,60 +21943,82 @@ function FirstSetup({ why, done }) {
     setBusy(true);
     try {
       // a slow network must not hold anyone here
-      const now = await Promise.race([turnOnPush(), new Promise((late) => setTimeout(() => late("slow"), 20000))]);
-      if (open.current !== at) return;
-      toast(now === "on" ? "Alerts are on." : "Alerts are still off. You can turn them on in Me.");
-      next();
+      const now = await Promise.race([turnOnPush(), new Promise((slow) => setTimeout(() => slow("slow"), 20000))]);
+      setAlerts(now === "on" ? "on" : "off");
+      if (now !== "on") toast("Alerts are still off. Try again, or later in Me.");
     } catch (error) {
-      if (open.current === at) toast(plainError(error) || "Alerts did not turn on. Try again.");
+      toast(plainError(error) || "Alerts did not turn on. Try again.");
     } finally {
       setBusy(false);
     }
   };
-  const elsewhere = typeof navigator !== "undefined" && navigator.share ? () => navigator.share({ text: INVITE_WORDS }).then(done, () => {}) : null;
-  const look = {
-    name: ["person-outline", "Choose a username", "Friends find you with this.", "Next", saveName],
-    card: ["hand-left-outline", mine.duel ? "Let players find you" : "No team? Let teams find you", mine.duel ? "Without this, nobody sees you." : "Teams that need players see you and write to you.", "Show me", showMe],
-    alerts: ["notifications-outline", "Turn on alerts", "Your phone rings when someone wants to play you, sends you a message, or your game is near.", "Turn on alerts", ring],
-    home: ["phone-portrait-outline", "Put it on your phone", kind?.startsWith("iphone") ? "Then open Grassroots from your Home Screen and sign in once. Alerts only work from there." : "Then open Grassroots like any other app.", quick ? "Add to my phone" : "Next", quick ? press : next],
-    friend: ["people-outline", "Who do you play with?", "Send them the link, so you have someone to play. It is free.", "Send on WhatsApp", () => { Linking.openURL(`https://wa.me/?text=${encodeURIComponent(INVITE_WORDS)}`).catch(() => {}); done(); }],
-  }[page];
-  const [icon, title, words, yes, go] = look;
-  const skip = page === "friend" ? "Start playing" : page === "home" && !quick ? null : "Not now";
+  const back = () => (page === "put" ? (setProblem(""), setPage("who")) : page === "last" && !hasNow.current ? setPage("who") : done());
+  const step = { who: 0, put: 1, last: 2 }[page];
+  const title = page === "who" ? "What do you want?" : page === "last" ? (has ? "You are on!" : "One last thing") : want === "play" ? (duel ? "Let players find you" : "Let teams find you") : want === "team" ? "Add your team" : "Let people find you";
+  const extra = (icon, name, words, label, go, yes) => (
+    <View key={name} style={[my.person, { minHeight: 76 }]}>
+      <View style={[my.badgeIcon, { width: 46, height: 46, borderRadius: 23, backgroundColor: C.gold }]}><Ionicons name={icon} size={24} color={C.redDark} /></View>
+      <View style={{ flex: 1 }}><AppText style={my.rowTitle}>{name}</AppText><AppText style={my.rowSub}>{words}</AppText></View>
+      {yes ? <Ionicons name="checkmark-circle" size={28} color={C.green} accessibilityLabel="Done" /> : <Pressable onPress={go} disabled={busy} style={my.pillDark} accessibilityRole="button" accessibilityLabel={`${name}. ${label}`}><AppText style={my.pillDarkText} maxSize={16}>{label}</AppText></Pressable>}
+    </View>
+  );
+  const extras = page !== "last" ? [] : [
+    ["off", "on"].includes(alerts) ? extra("notifications-outline", "Alerts", "Your phone rings when someone wants you", busy ? "Wait" : "Turn on", ring, alerts === "on") : null,
+    kind ? extra("phone-portrait-outline", "Put it on your phone", kind.startsWith("iphone") ? "Alerts only work from there" : "Open it like any other app", quick ? "Add" : "Show me", quick ? press : () => setSteps(true), added) : null,
+    extra("logo-whatsapp", "Tell a friend", "So you have someone to play", "Send", () => Linking.openURL(`https://wa.me/?text=${encodeURIComponent(INVITE_WORDS)}`).catch(() => {})),
+  ].filter(Boolean);
   return (
-    <Modal visible animationType="slide" onRequestClose={() => (at ? setAt(at - 1) : next())}>
+    <Modal visible animationType="slide" onRequestClose={back}>
       <SafeAreaView style={[s.safe, { backgroundColor: C.cream }]}>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, paddingBottom: 28 }}>
           <View style={[my.page, { gap: 12, paddingTop: 20, flexGrow: 1 }]}>
-            <View style={{ flexDirection: "row", gap: 6 }} accessible accessibilityLabel={`Step ${at + 1} of ${pages.length}`}>
-              {pages.map((item, n) => <View key={item} style={{ flex: 1, height: 5, borderRadius: 3, backgroundColor: n <= at ? C.redDark : C.line }} />)}
+            <View style={{ flexDirection: "row", gap: 6 }} accessible accessibilityLabel={`Step ${step + 1} of ${whole ? 3 : 2}`}>
+              {(whole ? [0, 1, 2] : [0, 1]).map((n) => <View key={n} style={{ flex: 1, height: 5, borderRadius: 3, backgroundColor: n <= step ? C.redDark : C.line }} />)}
             </View>
-            <View style={[my.badgeIcon, { ...(page === "card" ? { width: 60, height: 60, borderRadius: 30, marginTop: 10 } : { width: 84, height: 84, borderRadius: 42, marginTop: 26 }), backgroundColor: C.gold }]}><Ionicons name={icon} size={page === "card" ? 30 : 42} color={C.redDark} /></View>
-            {page === "card" ? <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}><SportIcon sport={sport} size={20} color={C.redDark} /><AppText style={my.askLabel}>{sportInfo(sport).label}</AppText></View> : null}
+            {page === "put" ? <Pressable onPress={back} style={[ex.linkBtn, { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 6 }]} accessibilityRole="button" accessibilityLabel="Back"><Ionicons name="arrow-back" size={22} color={C.redDark} /><AppText style={ex.linkText}>Back</AppText></Pressable> : <View style={{ height: 8 }} />}
+            {page === "last" ? null : <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}><SportIcon sport={sport} size={20} color={C.redDark} /><AppText style={my.askLabel}>{info.label}</AppText></View>}
             <AppText style={[my.sheetTitle, { fontSize: 30, lineHeight: 36 }]}>{title}</AppText>
-            <AppText style={[my.rowSub, { fontSize: 17, lineHeight: 24 }]}>{words}</AppText>
-            {page === "name" ? (
+            {page === "who" ? wants.map(([key, icon, name, words]) => (
+              <MotionPressable key={key} onPress={() => { setWant(key); setPage("put"); }} style={[my.list, my.person, { minHeight: 88 }]} accessibilityRole="button" accessibilityLabel={`${name}. ${words}`}>
+                <View style={[my.badgeIcon, { width: 54, height: 54, borderRadius: 27, backgroundColor: C.gold }]}><Ionicons name={icon} size={28} color={C.redDark} /></View>
+                <View style={{ flex: 1 }}><AppText style={[my.rowTitle, { fontSize: 19 }]}>{name}</AppText><AppText style={my.rowSub}>{words}</AppText></View>
+                <Ionicons name="chevron-forward" size={22} color={C.muted} />
+              </MotionPressable>
+            )) : null}
+            {page === "put" && want === "play" ? <SeenFields {...mine} setCard={(next) => { setProblem(""); mine.setCard(next); }} /> : null}
+            {page === "put" && want === "team" ? <TeamFields team={team} setTeam={(next) => { setProblem(""); setTeam(next); }} /> : null}
+            {page === "put" && want === "coach" ? <CoachFields coach={coach} setCoach={(next) => { setProblem(""); setCoach(next); }} /> : null}
+            {page === "last" ? (
               <>
-                <HandleField value={text} onChange={(value) => { setText(value); setProblem(""); }} />
-                {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
-                <AppText style={my.rowSub}>{me?.minor ? "Game reminders are on. You can switch them off in Me." : "Game reminders are on, and people see when you are online. You can switch these off in Me."}</AppText>
+                <View style={my.list}>{extras.map((item, n) => <View key={item.key} style={n > 0 && my.personLine}>{item}</View>)}</View>
+                <AppText style={my.rowSub}>{[mates.handle ? `Friends find you as @${mates.handle}.` : "", me?.minor ? "Game reminders are on." : "Game reminders are on, and people see when you are online.", "Change it in Me."].filter(Boolean).join(" ")}</AppText>
               </>
             ) : null}
-            {page === "card" ? (
-              <>
-                <SeenFields {...mine} setCard={(next) => { setProblem(""); mine.setCard(next); }} />
-                {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
-              </>
-            ) : null}
-            {page === "home" && !quick ? <HomeSteps kind={kind} /> : null}
+            {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
             <View style={{ flex: 1, minHeight: 12 }} />
-            <MotionPressable style={[my.gold, busy && { opacity: 0.6 }]} onPress={go} disabled={busy} accessibilityRole="button"><AppText style={my.goldText}>{busy ? "Wait" : yes}</AppText></MotionPressable>
-            {page === "friend" && elsewhere ? <Pressable onPress={elsewhere} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>Send another way</AppText></Pressable> : null}
-            {skip ? <Pressable onPress={next} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>{skip}</AppText></Pressable> : null}
+            {page === "who" ? null : <MotionPressable style={[my.gold, busy && { opacity: 0.6 }]} onPress={page === "last" ? done : put} disabled={busy && page === "put"} accessibilityRole="button"><AppText style={my.goldText}>{page === "last" ? "Start" : busy ? "Wait" : want === "coach" ? "I promise. Show me" : want === "team" ? "Add my team" : "Show me"}</AppText></MotionPressable>}
+            {page === "last" ? null : <Pressable onPress={last} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>{page === "who" ? "Just look around" : "Not now"}</AppText></Pressable>}
           </View>
         </ScrollView>
+        {steps ? <HomeScreenSheet again={again} close={() => setSteps(false)} /> : null}
       </SafeAreaView>
     </Modal>
+  );
+}
+// On Home until they put something on.
+function PutSomethingOn() {
+  const { me, sport, listsReady } = useContext(SportContext);
+  const has = usePutOn();
+  if (has || !listsReady || (me?.minor && oneOnOne(sport))) return null;
+  return (
+    <Pressable onPress={me.put} style={[ex.gameCard, { marginHorizontal: 0, marginTop: 4, marginBottom: 14 }]} accessibilityRole="button">
+      <Ionicons name="eye-off-outline" size={28} color={C.redDark} />
+      <View style={{ flex: 1 }}>
+        <AppText style={ex.gameTitle}>Nobody can see you yet</AppText>
+        <AppText style={my.rowSub}>{oneOnOne(sport) ? "Put yourself on. It is two taps." : "Put yourself or your team on."}</AppText>
+      </View>
+      <Ionicons name="chevron-forward" size={20} color={C.redDark} />
+    </Pressable>
   );
 }
 // A new badge is shown once, the next time the app is open.
@@ -22841,6 +22948,7 @@ function MyHome({ best, team, teamPlace, teamMatch, action, quick = [], meets, p
           ) : null}
         </View>
         {notice}
+        <PutSomethingOn />
         <NewForMe />
         <GamesList most={4} title="Your games" />
         {best}
