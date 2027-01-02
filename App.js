@@ -16791,9 +16791,13 @@ function App() {
   // The first time: username, alerts, Home Screen, a friend. Shown once on each phone.
   const matesReady = Boolean(matesData && matesData.uid === alertUid);
   useEffect(() => {
-    if (!alertUid || !matesReady) return;
-    AsyncStorage.getItem(`grassroots.guide.${alertUid}`).then((done) => setSetup(!done)).catch(() => {});
-  }, [alertUid, matesReady]);
+    if (!alertUid || !matesReady || !activeSport) return;
+    AsyncStorage.getItem(`grassroots.guide.${alertUid}`).then(async (done) => {
+      if (!done) return setSetup("first");
+      // a sport they open for the first time: only the card, so people there see them
+      if (!(await AsyncStorage.getItem(`grassroots.guide.${alertUid}.${activeSport}`))) setSetup((now) => now || "sport");
+    }).catch(() => {});
+  }, [alertUid, matesReady, activeSport]);
   useEffect(() => {
     if (alertUid) keepPush().catch(() => {});
   }, [alertUid]);
@@ -18254,6 +18258,7 @@ function App() {
     },
     join: () => setAuthOpen(true),
     leave: confirmSignOut,
+    guide: () => setSetup("again"),
     read: openPublicRoute,
     journal: shownJournal,
     practice: journal.games.filter((game) => !alone(game)),
@@ -18416,7 +18421,7 @@ function App() {
         }}
       />
       {sportPageOpen ? <SportPage key={activeSport} close={() => setSportPageOpen(false)} /> : null}
-      {setup && shared && !callNow ? <FirstSetup done={() => { setSetup(false); AsyncStorage.setItem(`grassroots.guide.${currentUid}`, "1").catch(() => {}); }} /> : <BadgeNews uid={shared ? currentUid : ""} />}
+      {setup && shared && !callNow ? <FirstSetup key={`${setup}${activeSport}`} why={setup} done={() => { setSetup(false); [`grassroots.guide.${currentUid}`, `grassroots.guide.${currentUid}.${activeSport}`].forEach((item) => AsyncStorage.setItem(item, "1").catch(() => {})); }} /> : <BadgeNews uid={shared ? currentUid : ""} />}
     </SafeAreaView>
     </SportContext.Provider>
   );
@@ -19668,7 +19673,6 @@ function WelcomeScreen({ wide, onLookAround, onJoin, onOpenPublicRoute }) {
         <View style={wl.foot}>
           <Pressable onPress={() => onOpenPublicRoute("terms")} style={ex.linkBtn}><AppText style={ex.linkText}>Terms</AppText></Pressable>
           <Pressable onPress={() => onOpenPublicRoute("privacy")} style={ex.linkBtn}><AppText style={ex.linkText}>Privacy</AppText></Pressable>
-          <AppText style={ex.credit}>Made by Layback and Alone</AppText>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -21642,8 +21646,8 @@ function HomeSteps({ kind }) {
   );
 }
 // Android can do it in one press. Every other phone is shown where to press.
-function useInstall(after) {
-  const [kind] = useState(phoneKind);
+function useInstall(after, again) {
+  const [kind] = useState(() => phoneKind(again));
   const [quick, setQuick] = useState(canInstallNow);
   const press = async () => {
     const yes = await installNow().catch(() => false);
@@ -21786,7 +21790,9 @@ function FreePlayers() {
 // Once, after joining, one thing at a time: username, a card so others see you, alerts, Home Screen, a friend.
 // Reminders and showing online start switched on; each has its switch on Me.
 // An iPhone only allows alerts from the Home Screen, so they are asked about there.
-function FirstSetup({ done }) {
+// why: "first" after joining, "sport" the first time in another sport, "again" when asked for on Me
+function FirstSetup({ why, done }) {
+  const again = why === "again";
   const { mates, me, sport, seen, hasTeam, mode, listsReady } = useContext(SportContext);
   const mine = useSeenCard();
   const [pages, setPages] = useState(null);
@@ -21797,8 +21803,8 @@ function FirstSetup({ done }) {
   const open = useRef(0);
   open.current = at;
   const next = () => { setProblem(""); return at + 1 < pages.length ? setAt(at + 1) : done(); };
-  const { kind, quick, press } = useInstall(next);
-  const wantsCard = !me?.minor && !seen?.mine && (oneOnOne(sport) || (!hasTeam && !["Coach", "Referee"].includes(mode)));
+  const { kind, quick, press } = useInstall(next, again);
+  const wantsCard = !me?.minor && (again || !seen?.mine) && (oneOnOne(sport) || (!hasTeam && !["Coach", "Referee"].includes(mode)));
   const asksCard = useRef(false);
   asksCard.current = wantsCard;
   const [late, setLate] = useState(false);
@@ -21811,7 +21817,11 @@ function FirstSetup({ done }) {
   useEffect(() => {
     if (!ready || pages) return undefined;
     let here = true;
-    pushState().catch(() => "none").then((alerts) => here && setPages([!mates.handle && "name", asksCard.current && "card", alerts === "off" && "alerts", kind && "home", "friend"].filter(Boolean)));
+    pushState().catch(() => "none").then((alerts) => {
+      if (!here) return;
+      if (why === "sport") return asksCard.current ? setPages(["card"]) : done();
+      setPages([(again || !mates.handle) && "name", asksCard.current && "card", (alerts === "off" || (again && alerts === "on")) && "alerts", kind && "home", "friend"].filter(Boolean));
+    });
     return () => { here = false; };
   }, [ready]);
   if (!pages) return null;
@@ -21820,7 +21830,7 @@ function FirstSetup({ done }) {
     if (busy) return;
     setBusy(true);
     try {
-      await mates.setHandle(text);
+      if (text !== mates.handle) await mates.setHandle(text);
       next();
     } catch (error) {
       setProblem(plainError(error) || "That did not work. Try again.");
@@ -21876,6 +21886,7 @@ function FirstSetup({ done }) {
               {pages.map((item, n) => <View key={item} style={{ flex: 1, height: 5, borderRadius: 3, backgroundColor: n <= at ? C.redDark : C.line }} />)}
             </View>
             <View style={[my.badgeIcon, { ...(page === "card" ? { width: 60, height: 60, borderRadius: 30, marginTop: 10 } : { width: 84, height: 84, borderRadius: 42, marginTop: 26 }), backgroundColor: C.gold }]}><Ionicons name={icon} size={page === "card" ? 30 : 42} color={C.redDark} /></View>
+            {page === "card" ? <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}><SportIcon sport={sport} size={20} color={C.redDark} /><AppText style={my.askLabel}>{sportInfo(sport).label}</AppText></View> : null}
             <AppText style={[my.sheetTitle, { fontSize: 30, lineHeight: 36 }]}>{title}</AppText>
             <AppText style={[my.rowSub, { fontSize: 17, lineHeight: 24 }]}>{words}</AppText>
             {page === "name" ? (
@@ -22916,6 +22927,7 @@ function AccountPage({ close }) {
             <AppText style={[my.title, { marginTop: 26, marginBottom: 10 }]}>More</AppText>
             <View style={my.list}>
               <AccountRow icon="language-outline" title="Language and text size" onPress={() => setSheet("language")} />
+              <AccountRow line icon="play-circle-outline" title="See the first steps again" onPress={() => leave(me.guide)} />
               <AccountRow line icon="document-text-outline" title="Terms" onPress={() => leave(() => me.read("terms"))} />
               <AccountRow line icon="shield-checkmark-outline" title="Privacy" onPress={() => leave(() => me.read("privacy"))} />
             </View>
@@ -23288,6 +23300,7 @@ function ExploreHome({ team, teams = [], leagues = [], data, notifications = [],
 
 const row = { flexDirection: "row", alignItems: "center" };
 const ex = StyleSheet.create({
+  credit: { fontSize: 14, fontFamily: F.regular, color: C.muted },
   grab: { height: 26, marginTop: -12, marginBottom: 2, alignItems: "center", justifyContent: "center", cursor: "grab", userSelect: "none", touchAction: "none" },
   grabBar: { width: 44, height: 5, borderRadius: 3, backgroundColor: "#C9CEDA" },
   week: { padding: 14, borderRadius: 20, borderCurve: "continuous", backgroundColor: C.white, borderWidth: 1, borderColor: C.line, gap: 12 },
@@ -23366,7 +23379,6 @@ const ex = StyleSheet.create({
   placeName: { fontSize: 16, fontFamily: F.bold, color: C.ink },
   placeSub: { fontSize: 14, fontFamily: F.medium, color: C.muted, marginTop: 1 },
   hint: { fontSize: 15, lineHeight: 21, fontFamily: F.medium, color: C.muted },
-  credit: { fontSize: 14, fontFamily: F.regular, color: C.muted },
   linkBtn: { minHeight: 44, minWidth: 44, justifyContent: "center", alignSelf: "flex-start" },
   linkText: { fontSize: 15, fontFamily: F.bold, color: C.red },
   emptyBtn: { marginTop: 14, minHeight: 46, paddingHorizontal: 18, borderRadius: 12, backgroundColor: C.gold, alignItems: "center", justifyContent: "center" },

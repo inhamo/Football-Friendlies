@@ -3,9 +3,10 @@
 const inside = /FBAN|FBAV|FB_IAB|Instagram|TikTok|musical_ly|Bytedance|Snapchat|Twitter|Line\/|; wv\)/i;
 
 // "iphone" | "iphone-chrome" | "iphone-inside" | "android" | "samsung" | "android-inside", or null: already there, or a computer
-export function phoneKind() {
+// again: show the steps even when it is there already
+export function phoneKind(again) {
   if (typeof window === "undefined") return null;
-  if (window.matchMedia?.("(display-mode: standalone)").matches || navigator.standalone === true) return null;
+  if (!again && (window.matchMedia?.("(display-mode: standalone)").matches || navigator.standalone === true)) return null;
   const phone = navigator.userAgent;
   if (/iPhone|iPad|iPod/.test(phone) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) {
     if (inside.test(phone) || !/Safari\//.test(phone)) return "iphone-inside";
