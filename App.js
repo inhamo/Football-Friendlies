@@ -27,6 +27,7 @@ import createIconSet from "@expo/vector-icons/createIconSet";
 import { Asset } from "expo-asset";
 import { useFonts } from "expo-font";
 import AsyncStorage from "./services/storage";
+import { canInstallNow, installNow, phoneKind } from "./services/homeScreen";
 import { forgetPush, keepPush, onPushNews, onPushOpen, openedForCall, pushState, restPush, turnOffPush, turnOnPush } from "./services/push";
 import { addPicture, askMatch, callPhone, forgetMatches, forgetPictures, loadPictures, pictureUri, removePicture, reportPicture, sayHere } from "./services/live";
 import { canAddPictures, shrink } from "./services/shrink";
@@ -16787,11 +16788,11 @@ function App() {
   useEffect(() => {
     loadMates();
   }, [loadMates]);
-  // The first time: username, alerts, reminders. Shown once on each phone.
+  // The first time: username, alerts, Home Screen, a friend. Shown once on each phone.
   const matesReady = Boolean(matesData && matesData.uid === alertUid);
   useEffect(() => {
     if (!alertUid || !matesReady) return;
-    AsyncStorage.getItem(`grassroots.setup.${alertUid}`).then((done) => setSetup(!done)).catch(() => {});
+    AsyncStorage.getItem(`grassroots.guide.${alertUid}`).then((done) => setSetup(!done)).catch(() => {});
   }, [alertUid, matesReady]);
   useEffect(() => {
     if (alertUid) keepPush().catch(() => {});
@@ -18403,7 +18404,7 @@ function App() {
         }}
       />
       {sportPageOpen ? <SportPage key={activeSport} close={() => setSportPageOpen(false)} /> : null}
-      {setup && shared && !callNow ? <FirstSetup done={() => { setSetup(false); AsyncStorage.setItem(`grassroots.setup.${currentUid}`, "1").catch(() => {}); }} /> : <BadgeNews uid={shared ? currentUid : ""} />}
+      {setup && shared && !callNow ? <FirstSetup done={() => { setSetup(false); AsyncStorage.setItem(`grassroots.guide.${currentUid}`, "1").catch(() => {}); }} /> : <BadgeNews uid={shared ? currentUid : ""} />}
     </SafeAreaView>
     </SportContext.Provider>
   );
@@ -21604,36 +21605,132 @@ function GenderRow() {
     </View>
   );
 }
-// Once, after joining: a username, alerts, reminders, and whether you show online.
+// How to put Grassroots on the Home Screen, in the words of the phone in your hand.
+const HOME_STEPS = {
+  iphone: [["share-outline", "Press Share at the bottom", "Not there? Press the three dots first."], ["add-circle-outline", "Press Add to Home Screen", "Move down the list to find it."], ["checkmark-circle-outline", "Press Add", ""]],
+  "iphone-chrome": [["share-outline", "Press Share at the top", "It is next to the web address."], ["add-circle-outline", "Press Add to Home Screen", "Move down the list to find it."], ["checkmark-circle-outline", "Press Add", ""]],
+  "iphone-inside": [["ellipsis-horizontal", "Press the three dots", "Or the Share button."], ["compass-outline", "Press Open in Safari", "Or Open in browser."], ["log-in-outline", "Sign in there", "We show you the rest."]],
+  android: [["ellipsis-vertical", "Press the three dots at the top", ""], ["add-circle-outline", "Press Add to Home screen", "Some phones say Install app."], ["checkmark-circle-outline", "Press Install or Add", ""]],
+  samsung: [["menu-outline", "Press the three lines at the bottom", ""], ["add-circle-outline", "Press Add page to", "Then Home screen."], ["checkmark-circle-outline", "Press Add", ""]],
+  "android-inside": [["ellipsis-vertical", "Press the three dots", ""], ["globe-outline", "Press Open in browser", "Or Open in Chrome."], ["log-in-outline", "Sign in there", "We show you the rest."]],
+};
+function HomeSteps({ kind }) {
+  return (
+    <View style={my.list}>
+      {HOME_STEPS[kind].map(([icon, title, more], at) => (
+        <View key={title} style={[my.person, { minHeight: 72 }, at > 0 && my.personLine]}>
+          <View style={[my.badgeIcon, { width: 46, height: 46, borderRadius: 23, backgroundColor: C.gold }]}><Ionicons name={icon} size={25} color={C.redDark} /></View>
+          <View style={{ flex: 1 }}>
+            <AppText style={my.rowTitle}>{`${at + 1}. ${title}`}</AppText>
+            {more ? <AppText style={my.rowSub}>{more}</AppText> : null}
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}
+// Android can do it in one press. Every other phone is shown where to press.
+function useInstall(after) {
+  const [kind] = useState(phoneKind);
+  const [quick, setQuick] = useState(canInstallNow);
+  const press = async () => {
+    const yes = await installNow().catch(() => false);
+    setQuick(false);
+    if (yes) { toast("Grassroots is on your phone."); after?.(); }
+  };
+  return { kind, quick, press };
+}
+function HomeScreenSheet({ close }) {
+  const { kind, quick, press } = useInstall(close);
+  if (!kind) return null;
+  return (
+    <BottomSheet open close={close}>
+      <AppText style={my.sheetTitle}>Put it on your phone</AppText>
+      <AppText style={[my.rowSub, { marginBottom: 12 }]}>Then open Grassroots like any other app.</AppText>
+      {quick ? <MotionPressable style={my.gold} onPress={press} accessibilityRole="button"><AppText style={my.goldText}>Add to my phone</AppText></MotionPressable> : <HomeSteps kind={kind} />}
+    </BottomSheet>
+  );
+}
+// Once, after joining, one thing at a time: username, alerts, Home Screen, a friend.
+// Reminders and showing online start switched on; each has its switch on Me.
+// An iPhone only allows alerts from the Home Screen, so they are asked about there.
 function FirstSetup({ done }) {
   const { mates, me } = useContext(SportContext);
+  const [pages, setPages] = useState(null);
+  const [at, setAt] = useState(0);
   const [text, setText] = useState(mates.handle || handleFrom(me?.nick));
   const [problem, setProblem] = useState("");
-  const save = async () => {
-    if (text !== mates.handle) {
-      try {
-        await mates.setHandle(text);
-      } catch (error) {
-        return setProblem(plainError(error) || "That did not work. Try again.");
-      }
+  const [busy, setBusy] = useState(false);
+  const open = useRef(0);
+  open.current = at;
+  const next = () => (at + 1 < pages.length ? setAt(at + 1) : done());
+  const { kind, quick, press } = useInstall(next);
+  useEffect(() => {
+    let here = true;
+    pushState().catch(() => "none").then((alerts) => here && setPages([!mates.handle && "name", alerts === "off" && "alerts", kind && "home", "friend"].filter(Boolean)));
+    return () => { here = false; };
+  }, []);
+  if (!pages) return null;
+  const page = pages[at];
+  const saveName = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await mates.setHandle(text);
+      next();
+    } catch (error) {
+      setProblem(plainError(error) || "That did not work. Try again.");
+    } finally {
+      setBusy(false);
     }
-    done();
   };
+  const ring = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      // a slow network must not hold anyone here
+      const now = await Promise.race([turnOnPush(), new Promise((late) => setTimeout(() => late("slow"), 20000))]);
+      if (open.current !== at) return;
+      toast(now === "on" ? "Alerts are on." : "Alerts are still off. You can turn them on in Me.");
+      next();
+    } catch (error) {
+      if (open.current === at) toast(plainError(error) || "Alerts did not turn on. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const elsewhere = typeof navigator !== "undefined" && navigator.share ? () => navigator.share({ text: INVITE_WORDS }).then(done, () => {}) : null;
+  const look = {
+    name: ["person-outline", "Choose a username", "Friends find you with this.", "Next", saveName],
+    alerts: ["notifications-outline", "Turn on alerts", "Your phone rings when someone wants to play you, sends you a message, or your game is near.", "Turn on alerts", ring],
+    home: ["phone-portrait-outline", "Put it on your phone", kind?.startsWith("iphone") ? "Then open Grassroots from your Home Screen and sign in once. Alerts only work from there." : "Then open Grassroots like any other app.", quick ? "Add to my phone" : "Next", quick ? press : next],
+    friend: ["people-outline", "Who do you play with?", "Send them the link, so you have someone to play. It is free.", "Send on WhatsApp", () => { Linking.openURL(`https://wa.me/?text=${encodeURIComponent(INVITE_WORDS)}`).catch(() => {}); done(); }],
+  }[page];
+  const [icon, title, words, yes, go] = look;
+  const skip = page === "friend" ? "Start playing" : page === "home" && !quick ? null : "Not now";
   return (
-    <Modal visible animationType="slide" onRequestClose={done}>
+    <Modal visible animationType="slide" onRequestClose={() => (at ? setAt(at - 1) : next())}>
       <SafeAreaView style={[s.safe, { backgroundColor: C.cream }]}>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 40 }}>
-          <View style={[my.page, { gap: 12, paddingTop: 26 }]}>
-            <AppText style={[my.sheetTitle, { fontSize: 30 }]}>Set it up your way</AppText>
-            <AppText style={my.rowSub}>You can change all of this later in Me.</AppText>
-            <AppText style={[my.askLabel, { marginTop: 10 }]}>Choose a username</AppText>
-            <HandleField value={text} onChange={(next) => { setText(next); setProblem(""); }} />
-            {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
-            <AlertRow />
-            <RemindRow />
-            {me?.minor ? null : <OnlineSwitch />}
-            <MotionPressable style={[my.gold, { marginTop: 12 }]} onPress={save} accessibilityRole="button"><AppText style={my.goldText}>Done</AppText></MotionPressable>
-            <Pressable onPress={done} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>Later</AppText></Pressable>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, paddingBottom: 28 }}>
+          <View style={[my.page, { gap: 12, paddingTop: 20, flexGrow: 1 }]}>
+            <View style={{ flexDirection: "row", gap: 6 }} accessible accessibilityLabel={`Step ${at + 1} of ${pages.length}`}>
+              {pages.map((item, n) => <View key={item} style={{ flex: 1, height: 5, borderRadius: 3, backgroundColor: n <= at ? C.redDark : C.line }} />)}
+            </View>
+            <View style={[my.badgeIcon, { width: 84, height: 84, borderRadius: 42, backgroundColor: C.gold, marginTop: 26 }]}><Ionicons name={icon} size={42} color={C.redDark} /></View>
+            <AppText style={[my.sheetTitle, { fontSize: 30, lineHeight: 36 }]}>{title}</AppText>
+            <AppText style={[my.rowSub, { fontSize: 17, lineHeight: 24 }]}>{words}</AppText>
+            {page === "name" ? (
+              <>
+                <HandleField value={text} onChange={(value) => { setText(value); setProblem(""); }} />
+                {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
+                <AppText style={my.rowSub}>{me?.minor ? "Game reminders are on. You can switch them off in Me." : "Game reminders are on, and people see when you are online. You can switch these off in Me."}</AppText>
+              </>
+            ) : null}
+            {page === "home" && !quick ? <HomeSteps kind={kind} /> : null}
+            <View style={{ flex: 1, minHeight: 12 }} />
+            <MotionPressable style={[my.gold, busy && { opacity: 0.6 }]} onPress={go} disabled={busy} accessibilityRole="button"><AppText style={my.goldText}>{busy ? "Wait" : yes}</AppText></MotionPressable>
+            {page === "friend" && elsewhere ? <Pressable onPress={elsewhere} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>Send another way</AppText></Pressable> : null}
+            {skip ? <Pressable onPress={next} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>{skip}</AppText></Pressable> : null}
           </View>
         </ScrollView>
       </SafeAreaView>
@@ -22780,6 +22877,7 @@ function AlertRow({ home }) {
   const [state, setState] = useState(null);
   const [busy, setBusy] = useState(false);
   const [hidden, setHidden] = useState(Boolean(home));
+  const [show, setShow] = useState(false);
   useEffect(() => {
     let here = true;
     pushState().then((now) => here && setState(now)).catch(() => {});
@@ -22804,7 +22902,7 @@ function AlertRow({ home }) {
     off: "Your phone rings for challenges, messages and games.",
     on: "This phone rings for challenges, messages and games.",
     blocked: "Blocked. Open your browser's site settings and allow notifications.",
-    install: "On iPhone: press Share, then Add to Home Screen. Open Grassroots from there.",
+    install: "First put Grassroots on your Home Screen.",
   }[state];
   return (
     <View style={my.alert}>
@@ -22818,6 +22916,8 @@ function AlertRow({ home }) {
           <AppText style={my.pillDarkText} maxSize={16}>{busy ? "Wait" : state === "on" ? "Turn off" : "Turn on"}</AppText>
         </Pressable>
       ) : null}
+      {state === "install" ? <Pressable onPress={() => setShow(true)} style={my.pillDark} accessibilityRole="button" accessibilityLabel="Show me how"><AppText style={my.pillDarkText} maxSize={16}>Show me</AppText></Pressable> : null}
+      {show ? <HomeScreenSheet close={() => setShow(false)} /> : null}
       {home ? (
         <Pressable onPress={() => { setHidden(true); AsyncStorage.setItem("grassroots.alertsLater", "1").catch(() => {}); }} style={my.round} accessibilityRole="button" accessibilityLabel="Not now"><Ionicons name="close" size={20} color={C.muted} /></Pressable>
       ) : null}

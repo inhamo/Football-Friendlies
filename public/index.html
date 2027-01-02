@@ -44,6 +44,11 @@
          replaced and stay blank. Fetch the new page instead, at most 4 times. -->
     <div id="late" hidden style="position:fixed;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:24px;background:#0B1F4B;color:#fff;font:600 19px/1.5 system-ui,sans-serif"></div>
     <script>
+      // Android asks "install?" when it likes. Keep the question for the page that explains it.
+      window.addEventListener("beforeinstallprompt", function (e) { e.preventDefault(); window.askInstall = e; });
+      window.addEventListener("appinstalled", function () { window.askInstall = null; });
+    </script>
+    <script>
       (function () {
         var done = false;
         function late(event) {
