@@ -18314,6 +18314,18 @@ function App() {
     place: myPlace,
     openPlace: () => setPlacePickerOpen(true),
     go: openTab,
+    hasTeam: Boolean(activeTeam),
+    // one "here I am" card for each sport
+    seen: {
+      mine: partnerPosts.find((item) => item.ownerId === currentUid && item.sport === activeSport) || null,
+      others: partnerPosts.filter((item) => item.ownerId !== currentUid && item.sport === activeSport),
+      save: async (values) => {
+        await savePartner(values);
+        // tennis, running and the like: into the player matching at once
+        if (oneOnOne(values.sport)) askMatch(values.sport, { do: "deck", ...(myPlace && !myPlace.guess ? { town: `${myPlace.city}, ${myPlace.iso || myPlace.country}`, lat: myPlace.latitude, lon: myPlace.longitude } : {}) }).catch(() => {});
+      },
+      remove: () => removePartner(activeSport),
+    },
     changeMode,
     leaveMode,
     mode: roleNow,
@@ -21651,11 +21663,132 @@ function HomeScreenSheet({ close }) {
     </BottomSheet>
   );
 }
-// Once, after joining, one thing at a time: username, alerts, Home Screen, a friend.
+// "Here I am": how other people find somebody who has just joined. Two taps.
+const POSITIONS = {
+  football: ["Goalkeeper", "Defender", "Midfielder", "Striker", "Anywhere"],
+  netball: ["Shooter", "Centre", "Defender", "Anywhere"],
+  cricket: ["Batter", "Bowler", "Wicketkeeper", "All-rounder"],
+  rugby: ["Forward", "Back", "Anywhere"],
+  hockey: ["Goalkeeper", "Defender", "Midfielder", "Forward", "Anywhere"],
+  basketball: ["Guard", "Forward", "Centre", "Anywhere"],
+  volleyball: ["Setter", "Hitter", "Libero", "Anywhere"],
+};
+function useSeenCard() {
+  const { me, mates, sport, place, seen } = useContext(SportContext);
+  const old = seen?.mine;
+  const duel = oneOnOne(sport);
+  const [card, setCard] = useState(() => ({ pick: (duel ? old?.level : old?.format) || "", days: old?.days || [], area: old?.area || (place && !place.guess ? place.city : ""), weight: old?.weight || "" }));
+  const save = async () => {
+    if (!card.pick) throw new Error(duel ? "Choose your level." : "Choose where you play.");
+    if (sport === "boxing" && !card.weight) throw new Error("Choose your weight.");
+    if (!card.days.length) throw new Error("Choose at least one day.");
+    if (card.area.trim().length < 2) throw new Error("Write your area or town.");
+    await seen.save({
+      sport,
+      name: me?.nick || mates?.handle || "Player",
+      level: duel ? card.pick : "",
+      format: duel ? old?.format || duelOf(sport).usual : card.pick,
+      days: WEEK_DAYS.filter((day) => card.days.includes(day)),
+      time: old?.time || "",
+      note: old?.note || "",
+      area: card.area.trim(),
+      with: old?.with || ownSide(me?.gender),
+      ...(sport === "boxing" ? { weight: card.weight } : {}),
+    });
+  };
+  return { card, setCard, save, duel };
+}
+function SeenFields({ card, setCard, duel }) {
+  const { sport } = useContext(SportContext);
+  const set = (more) => setCard((now) => ({ ...now, ...more }));
+  return (
+    <View style={{ gap: 10 }}>
+      <AppText style={my.askLabel}>{duel ? "Your level" : "Where do you play?"}</AppText>
+      <QuickChoices options={duel ? PARTNER_LEVELS.map((item) => levelWord(item, sport)) : POSITIONS[sport]} value={duel ? levelWord(card.pick, sport) : card.pick} onChange={(word) => set({ pick: duel ? PARTNER_LEVELS.find((item) => levelWord(item, sport) === word) : word })} />
+      {sport === "boxing" ? <><AppText style={my.askLabel}>Your weight</AppText><QuickChoices options={WEIGHTS} value={card.weight} onChange={(weight) => set({ weight })} /></> : null}
+      <AppText style={my.askLabel}>Free days</AppText>
+      <DayChoices value={card.days} onChange={(days) => set({ days })} />
+      <AppText style={my.askLabel}>Your area</AppText>
+      <TextInput value={card.area} onChangeText={(area) => set({ area })} style={my.input} maxLength={80} placeholder="Area and town" placeholderTextColor={C.muted} accessibilityLabel="Your area" />
+    </View>
+  );
+}
+function SeenSheet({ close }) {
+  const { seen } = useContext(SportContext);
+  const { card, setCard, save, duel } = useSeenCard();
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  const run = async (work, words) => {
+    if (busy) return;
+    setBusy(true);
+    setProblem("");
+    try {
+      await work();
+      toast(words);
+      close();
+    } catch (error) {
+      setProblem(plainError(error) || "Not saved. Try again.");
+      setBusy(false);
+    }
+  };
+  return (
+    <BottomSheet open close={close}>
+      <AppText style={my.sheetTitle}>{duel ? "Let players find you" : "Let teams find you"}</AppText>
+      <SeenFields card={card} setCard={(next) => { setProblem(""); setCard(next); }} duel={duel} />
+      {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
+      <MotionPressable style={[my.gold, busy && { opacity: 0.6 }]} disabled={busy} onPress={() => run(save, "People can find you now.")} accessibilityRole="button"><AppText style={my.goldText}>{busy ? "Wait" : seen.mine ? "Save" : "Show me"}</AppText></MotionPressable>
+      {seen.mine ? <Pressable onPress={() => run(seen.remove, "You are not in the list any more.")} style={ex.linkBtn} accessibilityRole="button"><AppText style={[ex.linkText, { color: C.danger }]}>Take me off the list</AppText></Pressable> : null}
+    </BottomSheet>
+  );
+}
+// Team sports: people with no team, for the teams that need them.
+function FreePlayers() {
+  const { me, sport, mode, place, seen, online, hasTeam } = useContext(SportContext);
+  const [editing, setEditing] = useState(false);
+  const [all, setAll] = useState(false);
+  if (!seen || me?.guest) return null;
+  const town = place && !place.guess ? place.city.toLowerCase() : "";
+  const near = (item) => String(item.area || "").toLowerCase().includes(town);
+  const people = [...seen.others].sort((a, b) => near(b) - near(a));
+  const canPost = !me?.minor && !hasTeam && mode !== "Coach" && mode !== "Referee";
+  if (!people.length && !canPost && !seen.mine) return null;
+  const about = (item) => [item.format, (item.days || []).join(", "), item.area].filter(Boolean).join(" · ");
+  return (
+    <View style={my.section}>
+      <AppText style={my.title}>Players looking for a team</AppText>
+      <View style={my.list}>
+        {canPost || seen.mine ? (
+          <Pressable onPress={() => setEditing(true)} style={my.person} accessibilityRole="button" accessibilityLabel={seen.mine ? "Teams can see you. Change" : "Let teams find you"}>
+            <View style={[my.quickIconSmall, !seen.mine && { backgroundColor: C.gold }]}><Ionicons name={seen.mine ? "checkmark" : "hand-left-outline"} size={23} color={C.redDark} /></View>
+            <View style={{ flex: 1 }}>
+              <AppText style={my.rowTitle}>{seen.mine ? "Teams can see you" : "No team? Let teams find you"}</AppText>
+              <AppText style={my.rowSub} numberOfLines={1}>{seen.mine ? about(seen.mine) : "Say where you play and your free days"}</AppText>
+            </View>
+            <Ionicons name="chevron-forward" size={20} color={C.muted} />
+          </Pressable>
+        ) : null}
+        {people.slice(0, all ? 60 : 4).map((item, index) => (
+          <View key={item.id} style={[my.person, (index > 0 || canPost || seen.mine) && my.personLine]}>
+            <View><Avatar name={item.name} size={44} color={sportColor(sport)} /><OnDot uid={item.ownerId} /></View>
+            <View style={{ flex: 1 }}>
+              <AppText style={my.rowTitle} numberOfLines={1}>{item.name}</AppText>
+              <AppText style={my.rowSub} numberOfLines={2}>{about(item)}</AppText>
+            </View>
+            {me?.minor ? null : <Pressable onPress={() => Promise.resolve(online.message({ uid: item.ownerId, name: item.name })).catch((error) => toast(plainError(error) || "The chat did not open. Try again."))} style={my.pillDark} accessibilityRole="button" accessibilityLabel={`Message ${item.name}`}><AppText style={my.pillDarkText} maxSize={16}>Message</AppText></Pressable>}
+          </View>
+        ))}
+      </View>
+      {people.length > 4 && !all ? <Pressable onPress={() => setAll(true)} style={ex.linkBtn} accessibilityRole="button"><AppText style={ex.linkText}>See all {people.length}</AppText></Pressable> : null}
+      {editing ? <SeenSheet close={() => setEditing(false)} /> : null}
+    </View>
+  );
+}
+// Once, after joining, one thing at a time: username, a card so others see you, alerts, Home Screen, a friend.
 // Reminders and showing online start switched on; each has its switch on Me.
 // An iPhone only allows alerts from the Home Screen, so they are asked about there.
 function FirstSetup({ done }) {
-  const { mates, me } = useContext(SportContext);
+  const { mates, me, sport, seen, hasTeam, mode, listsReady } = useContext(SportContext);
+  const mine = useSeenCard();
   const [pages, setPages] = useState(null);
   const [at, setAt] = useState(0);
   const [text, setText] = useState(mates.handle || handleFrom(me?.nick));
@@ -21663,13 +21796,24 @@ function FirstSetup({ done }) {
   const [busy, setBusy] = useState(false);
   const open = useRef(0);
   open.current = at;
-  const next = () => (at + 1 < pages.length ? setAt(at + 1) : done());
+  const next = () => { setProblem(""); return at + 1 < pages.length ? setAt(at + 1) : done(); };
   const { kind, quick, press } = useInstall(next);
+  const wantsCard = !me?.minor && !seen?.mine && (oneOnOne(sport) || (!hasTeam && !["Coach", "Referee"].includes(mode)));
+  const asksCard = useRef(false);
+  asksCard.current = wantsCard;
+  const [late, setLate] = useState(false);
   useEffect(() => {
-    let here = true;
-    pushState().catch(() => "none").then((alerts) => here && setPages([!mates.handle && "name", alerts === "off" && "alerts", kind && "home", "friend"].filter(Boolean)));
-    return () => { here = false; };
+    const wait = setTimeout(() => setLate(true), 5000);
+    return () => clearTimeout(wait);
   }, []);
+  // know first whether they already have a card or a team
+  const ready = listsReady || late;
+  useEffect(() => {
+    if (!ready || pages) return undefined;
+    let here = true;
+    pushState().catch(() => "none").then((alerts) => here && setPages([!mates.handle && "name", asksCard.current && "card", alerts === "off" && "alerts", kind && "home", "friend"].filter(Boolean)));
+    return () => { here = false; };
+  }, [ready]);
   if (!pages) return null;
   const page = pages[at];
   const saveName = async () => {
@@ -21680,6 +21824,20 @@ function FirstSetup({ done }) {
       next();
     } catch (error) {
       setProblem(plainError(error) || "That did not work. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const showMe = async () => {
+    if (busy) return;
+    setBusy(true);
+    setProblem("");
+    try {
+      await mine.save();
+      toast("People can find you now.");
+      next();
+    } catch (error) {
+      setProblem(plainError(error) || "Not saved. Try again.");
     } finally {
       setBusy(false);
     }
@@ -21702,6 +21860,7 @@ function FirstSetup({ done }) {
   const elsewhere = typeof navigator !== "undefined" && navigator.share ? () => navigator.share({ text: INVITE_WORDS }).then(done, () => {}) : null;
   const look = {
     name: ["person-outline", "Choose a username", "Friends find you with this.", "Next", saveName],
+    card: ["hand-left-outline", mine.duel ? "Let players find you" : "No team? Let teams find you", mine.duel ? "Without this, nobody sees you." : "Teams that need players see you and write to you.", "Show me", showMe],
     alerts: ["notifications-outline", "Turn on alerts", "Your phone rings when someone wants to play you, sends you a message, or your game is near.", "Turn on alerts", ring],
     home: ["phone-portrait-outline", "Put it on your phone", kind?.startsWith("iphone") ? "Then open Grassroots from your Home Screen and sign in once. Alerts only work from there." : "Then open Grassroots like any other app.", quick ? "Add to my phone" : "Next", quick ? press : next],
     friend: ["people-outline", "Who do you play with?", "Send them the link, so you have someone to play. It is free.", "Send on WhatsApp", () => { Linking.openURL(`https://wa.me/?text=${encodeURIComponent(INVITE_WORDS)}`).catch(() => {}); done(); }],
@@ -21716,7 +21875,7 @@ function FirstSetup({ done }) {
             <View style={{ flexDirection: "row", gap: 6 }} accessible accessibilityLabel={`Step ${at + 1} of ${pages.length}`}>
               {pages.map((item, n) => <View key={item} style={{ flex: 1, height: 5, borderRadius: 3, backgroundColor: n <= at ? C.redDark : C.line }} />)}
             </View>
-            <View style={[my.badgeIcon, { width: 84, height: 84, borderRadius: 42, backgroundColor: C.gold, marginTop: 26 }]}><Ionicons name={icon} size={42} color={C.redDark} /></View>
+            <View style={[my.badgeIcon, { ...(page === "card" ? { width: 60, height: 60, borderRadius: 30, marginTop: 10 } : { width: 84, height: 84, borderRadius: 42, marginTop: 26 }), backgroundColor: C.gold }]}><Ionicons name={icon} size={page === "card" ? 30 : 42} color={C.redDark} /></View>
             <AppText style={[my.sheetTitle, { fontSize: 30, lineHeight: 36 }]}>{title}</AppText>
             <AppText style={[my.rowSub, { fontSize: 17, lineHeight: 24 }]}>{words}</AppText>
             {page === "name" ? (
@@ -21724,6 +21883,12 @@ function FirstSetup({ done }) {
                 <HandleField value={text} onChange={(value) => { setText(value); setProblem(""); }} />
                 {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
                 <AppText style={my.rowSub}>{me?.minor ? "Game reminders are on. You can switch them off in Me." : "Game reminders are on, and people see when you are online. You can switch these off in Me."}</AppText>
+              </>
+            ) : null}
+            {page === "card" ? (
+              <>
+                <SeenFields {...mine} setCard={(next) => { setProblem(""); mine.setCard(next); }} />
+                {problem ? <AppText style={[my.rowSub, { color: "#A62435" }]} accessibilityRole="alert">{problem}</AppText> : null}
               </>
             ) : null}
             {page === "home" && !quick ? <HomeSteps kind={kind} /> : null}
@@ -23115,6 +23280,7 @@ function ExploreHome({ team, teams = [], leagues = [], data, notifications = [],
       onNotifications={onNotifications}
     >
       {coaching && !me?.guest ? <AlertRow home /> : null}
+      <FreePlayers />
       <RankingsPreview teams={teams} team={team} leagues={leagues} />
     </MyHome>
   );
@@ -23375,7 +23541,7 @@ function SportFacet({
         quick={[["flash-outline", partner ? "Invite a friend" : "Invite friends", () => explore.makeGame(null)]]}
         meets={mine}
         post={myPartnerPost}
-        best={partner ? <BestMatch onPost={primary.action} onSuits={setSuits} /> : null}
+        best={partner ? <BestMatch key={myPartnerPost ? "in" : "out"} onPost={primary.action} onSuits={setSuits} /> : null}
         notifications={notifications}
         notice={<>{noticeBox}{errorBox}</>}
       >

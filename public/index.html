@@ -95,7 +95,7 @@
           clearTimeout(later);
           if (open && !was) {
             page.classList.add("typing");
-            requestAnimationFrame(show);
+            requestAnimationFrame(keep);
           } else if (!open && was && !finger) {
             later = setTimeout(function () { if (!finger) page.classList.remove("typing"); }, 220);
           }
@@ -107,10 +107,17 @@
           var at = e.getBoundingClientRect(), top = view.offsetTop;
           if (at.top < top + 60 || at.bottom > top + view.height - 16) e.scrollIntoView({ block: "center" });
         }
+        // a page may still be sliding in, or the keyboard still coming up: look again
+        var looks = [];
+        function keep() {
+          looks.forEach(clearTimeout);
+          looks = [60, 300, 600, 1000, 1500].map(function (wait) { return setTimeout(function () { if (!finger) show(); }, wait); });
+        }
         if (view) {
           view.addEventListener("resize", fit);
           view.addEventListener("scroll", fit);
-          document.addEventListener("focusin", function () { fit(); setTimeout(show, 60); });
+          document.addEventListener("focusin", function () { fit(); keep(); });
+          document.addEventListener("input", function () { setTimeout(show, 30); });
           document.addEventListener("focusout", function () { setTimeout(fit, 60); });
         }
         // pressing Send must not take the keyboard away
