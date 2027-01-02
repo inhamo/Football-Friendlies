@@ -22593,7 +22593,7 @@ function MyHome({ best, team, teamPlace, teamMatch, action, quick = [], meets, p
 }
 
 // Written in two halves so robots that collect addresses do not find it.
-const HELP_AT = ["nhamo.innotaku", "gmail.com"].join("@");
+const HELP_AT = "hello@alonegrassroots.com";
 
 // Bring a friend to Grassroots. No team or game needed: WhatsApp opens with the words ready and the person picks who gets it.
 const INVITE_WORDS = "I am on Grassroots. It helps you find a game near you: football, netball, tennis, running and more. It is free and there is nothing to download. Open this and join me: https://alonegrassroots.com";
